@@ -1,0 +1,20 @@
+build/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.log
+*.state
+*.user
+.vs/
+out/
+
+# Local notes and internal scripts
+AGENTS.md
+ARCHITECTURE.md
+CODING_STANDARDS.md
+ROADMAP.md
+LOG.md
+ModernCore_Architecture.png
+tools/
