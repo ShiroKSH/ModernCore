@@ -1,0 +1,83 @@
+ModernCore Proprietary Source-Available License (All Rights Reserved)
+
+Copyright (c) 2026 Softik Inquisitor (https://t.me/softik_inquisitor)
+All rights reserved.
+
+NOTICE: THIS IS PROPRIETARY SOFTWARE, NOT OPEN-SOURCE SOFTWARE.
+This repository is published strictly for public viewing, code inspection, and
+security auditing. No open-source license (such as MIT, BSD, Apache, or GPL)
+is granted, implied, or waived.
+
+1. Exclusive Ownership
+All source code, HLSL/DXBC shaders, binary patches, hooking pipelines, engine
+architecture, algorithms, documentation, UI assets, and compiled binaries in
+this repository ("ModernCore") are the sole and exclusive intellectual property
+of Softik Inquisitor ("Author"), protected under international copyright law
+(including the Berne Convention), Title 17 of the United States Code (including
+the DMCA and 17 U.S.C. Section 1202), and Part IV of the Civil Code of the
+Russian Federation (Articles 1229, 1259, 1261, 1270, 1300, and 1301).
+
+2. Strictly Limited Permitted Use
+Subject to full compliance with this License, the Author grants you ONLY:
+(a) the non-transferable right to view and read the source code on GitHub (and
+    to use standard GitHub platform features such as viewing or forking
+    strictly to the minimum extent required by the GitHub Terms of Service);
+(b) the personal, non-commercial, revocable right to download and run official
+    unmodified binaries released directly by the Author for personal gameplay.
+
+No other rights or licenses are granted by implication, estoppel, or otherwise.
+
+3. Strict Prohibitions (Without Explicit Prior Written License from Author)
+Without an explicit, signed prior written license from the Author, you are
+STRICTLY PROHIBITED from:
+(a) Copying, reproducing, extracting, porting, translating into another
+    programming language, or reusing any file, function, shader, algorithm, or
+    subsystem of ModernCore in any other project, mod, plugin, or software;
+(b) Modifying, patching, rebranding, or creating derivative works based on
+    ModernCore or any part thereof;
+(c) Compiling and redistributing modified or unmodified binaries (including
+    .asi, .dll, or packed builds) on any website, forum, Discord, Telegram,
+    YouTube, file host, or repository;
+(d) Embedding, bundling, shipping, or integrating ModernCore (in whole or in
+    part, in source or binary form) inside any third-party game launcher,
+    SA-MP/CR-MP/GTA:SA server client, RP project, modpack, cheat, or any
+    commercial or non-commercial distribution;
+(e) Selling, sublicensing, renting, leasing, or monetizing ModernCore or any
+    derivative work (directly or indirectly, including via donations, server
+    monetization, paywalled modpacks, or ad-monetized mirrors);
+(f) Removing, obscuring, falsifying, or altering any copyright notice, file
+    header, author attribution, license file, or binary metadata (which
+    constitutes an unlawful removal of Copyright Management Information under
+    17 U.S.C. Section 1202 and Article 1300 of the Civil Code of the Russian
+    Federation);
+(g) Scraping, indexing, or using any part of this codebase or its shaders to
+    train, fine-tune, or evaluate any artificial intelligence, machine learning,
+    or code-generation model or dataset.
+
+4. Enforcement & Remedies
+Any breach of this License automatically and immediately terminates all rights
+granted under Section 2. The Author reserves the right to pursue all available
+technical and legal remedies without prior notice, including DMCA takedown
+notices (GitHub, YouTube, Discord, hosting providers, CDN/registrar abuse),
+cease-and-desist actions, injunctive relief, statutory damages, and full
+compensation for damages and legal costs under applicable law.
+
+5. Submissions & Contributions
+Any issue report, pull request, suggestion, or diagnostic log submitted to this
+repository or its community channels does not grant the submitter any ownership
+or co-authorship rights in ModernCore.
+
+6. Commercial & Project Licensing
+Game projects, launcher developers, studios, and organizations wishing to
+license ModernCore or any of its subsystems must obtain a written commercial
+license directly from the Author:
+- Telegram: https://t.me/softik_inquisitor
+- Discord:  https://discord.gg/a9tQ66UfpX
+
+7. No Warranty / Limitation of Liability
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT
+OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

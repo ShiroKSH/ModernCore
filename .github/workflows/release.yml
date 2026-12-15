@@ -1,0 +1,126 @@
+# Copyright (c) 2026 Softik Inquisitor (@softik_inquisitor) - All Rights Reserved. Proprietary (see LICENSE).
+name: Immutable Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0-beta)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Determine release metadata
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ inputs.tag }}".Trim()
+            $pre = if ("${{ inputs.prerelease }}" -eq "true") { "true" } else { "false" }
+          } else {
+            $tag = "${{ github.ref_name }}"
+            $pre = if ($tag -match "(alpha|beta|rc)") { "true" } else { "false" }
+          }
+          if (-not $tag.StartsWith("v")) {
+            Write-Error "Release tag must start with 'v' (got '$tag')."
+            exit 1
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$pre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build ASI (MSVC x86 /W4 /WX)
+        shell: cmd
+        run: |
+          call build.bat || exit /b 1
+
+      - name: Stage release artifacts & SHA-256 checksums
+        shell: pwsh
+        run: |
+          $dir = "dist"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+
+          $asiName = "ModernCore(tg @softik_inquisitor).asi"
+          Copy-Item -Force "build\ModernCore.asi" "$dir\$asiName"
+
+          $h1 = (Get-FileHash "$dir\$asiName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$h1  $asiName" | Set-Content -Path "$dir\SHA256SUMS.txt" -Encoding ASCII
+
+          @(
+            "## ModernCore ${{ steps.meta.outputs.tag }}"
+            ""
+            "Built automatically on GitHub Actions from commit ``${{ github.sha }}`` using MSVC x86 (``/W4 /WX /GR- /EHs-c-``)."
+            "This is an **Immutable Release**: binary and tag cannot be modified or swapped after publishing."
+            ""
+            "### Download"
+            "- **``$asiName``**"
+            ""
+            "### SHA-256"
+            '```text'
+            "$h1  $asiName"
+            '```'
+            ""
+            "### Verify Build Provenance"
+            '```bash'
+            "gh attestation verify `"$asiName`" --owner ${{ github.repository_owner }}"
+            '```'
+            ""
+            "Telegram: https://t.me/softik_inquisitor | YouTube: https://www.youtube.com/@softikq | Discord: https://discord.gg/jhhMMRGEu"
+          ) | Set-Content -Path "$dir\RELEASE_NOTES.md" -Encoding UTF8
+
+      - name: Attest Build Provenance (SLSA)
+        if: github.event.repository.private == false
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.asi
+            dist/SHA256SUMS.txt
+
+      - name: Create Draft Release & Publish Immutable Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $preArgs = @()
+          if ("${{ steps.meta.outputs.prerelease }}" -eq "true") {
+            $preArgs += "--prerelease"
+          }
+
+          gh release create $tag `
+            "dist/ModernCore(tg @softik_inquisitor).asi" `
+            "dist/SHA256SUMS.txt" `
+            --target "${{ github.sha }}" `
+            --title "ModernCore $tag" `
+            --notes-file "dist/RELEASE_NOTES.md" `
+            --draft `
+            @preArgs
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Publish the draft by release ID so GitHub locks the tag and all assets permanently (Immutable Release).
+          $relId = gh api "repos/${{ github.repository }}/releases" --jq "[.[] | select(.draft == true and .tag_name == `"$tag`")][0].id"
+          if (-not $relId -or $relId -eq "null") {
+            Write-Error "Draft release for tag '$tag' not found."
+            exit 1
+          }
+          gh api -X PATCH "repos/${{ github.repository }}/releases/$relId" -F draft=false | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
