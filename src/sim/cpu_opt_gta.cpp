@@ -763,95 +763,10 @@ namespace {
 using GetBeatInfoFn    = void *(__thiscall *)(void *self, uint32_t trackId);
 using GtaOpNewFn       = void *(__cdecl *)(size_t size);
 using FxPrimBpRenderFn = void(__thiscall *)(void *self, void *cam, uint32_t a2, float a3, uint32_t bHeatHaze);
-using GetPlayPosFn     = uint32_t(__thiscall *)(void *self);
-using SetAudioPosFn    = void(__thiscall *)(void *self, const float *pos3);
-using SetAudioVolFn    = void(__thiscall *)(void *self, float vol);
-using UpdAudioStatFn   = void(__thiscall *)(void *self);
 
 GetBeatInfoFn    g_origGetBeatInfo    = nullptr;
 FxPrimBpRenderFn g_origFxPrimBpRender = nullptr;
-GetPlayPosFn     g_origGetPlayPos     = nullptr;
-SetAudioPosFn    g_origSetAudioPos    = nullptr;
-SetAudioVolFn    g_origSetAudioVol    = nullptr;
-UpdAudioStatFn   g_origUpdAudioStat   = nullptr;
-struct AudioStatSlot { const void *self = nullptr, *dsBuf = nullptr; uint32_t ms = 0u; };
-AudioStatSlot g_audioStatCache[64]{};
-DWORD            g_audioMainTid       = 0u;
 bool             g_beatFxInstalled    = false;
-
-__forceinline uint32_t AudioHashSlot(const void *p) noexcept
-{
-	uint32_t h = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p) >> 4u);
-	h ^= h >> 16u; h *= 0x85EBCA6Bu; h ^= h >> 13u;
-	return h & 63u;
-}
-
-struct AudioVolSlot { const void *self = nullptr, *dsBuf = nullptr; uint32_t flags = 0u; int32_t cb = -0x7FFFFFFF; uint32_t ms = 0u; };
-AudioVolSlot g_audioVolCache[64]{};
-
-void __fastcall HkSetAudioVol(void *self, void *, float vol)
-{
-	if (!self || !g_origSetAudioVol) return;
-	const auto *bytes = static_cast<const uint8_t *>(self);
-	const void *dsBuf = *reinterpret_cast<const void *const *>(bytes + 0x08u);
-	if (!dsBuf) return;
-	if (GetCurrentThreadId() != g_audioMainTid) { g_origSetAudioVol(self, vol); return; }
-	const uint32_t flags  = *reinterpret_cast<const uint32_t *>(bytes + 0x5Cu);
-	const float    curVol = *reinterpret_cast<const float *>(bytes + 0x34u);
-	const int32_t  cb     = static_cast<int32_t>(vol * 100.0f);
-	const uint32_t nowMs  = timeGetTime();
-	AudioVolSlot &s = g_audioVolCache[AudioHashSlot(self)];
-	if (s.self == self && s.dsBuf == dsBuf && s.flags == flags && s.cb == cb &&
-	    curVol == vol && (nowMs - s.ms) < 250u) {
-		return;
-	}
-	g_origSetAudioVol(self, vol);
-	s = { self, dsBuf, flags, cb, nowMs };
-}
-
-struct AudioPosSlot { const void *self = nullptr, *dsBuf = nullptr, *ds3dBuf = nullptr; float x = 0.0f, y = 0.0f, z = 0.0f; uint32_t ms = 0u; };
-AudioPosSlot g_audioPosCache[64]{};
-
-void __fastcall HkSetAudioPos(void *self, void *, const float *pos3)
-{
-	if (!self || !pos3 || !g_origSetAudioPos) return;
-	const auto *bytes   = static_cast<const uint8_t *>(self);
-	const void *dsBuf   = *reinterpret_cast<const void *const *>(bytes + 0x08u);
-	const void *ds3dBuf = *reinterpret_cast<const void *const *>(bytes + 0x0Cu);
-	if (!dsBuf || !ds3dBuf) return;
-	if (GetCurrentThreadId() != g_audioMainTid) { g_origSetAudioPos(self, pos3); return; }
-	AudioPosSlot &s = g_audioPosCache[AudioHashSlot(self)];
-	const float x = pos3[0], y = pos3[1], z = pos3[2];
-	const uint32_t nowMs = timeGetTime();
-	if (s.self == self && s.dsBuf == dsBuf && s.ds3dBuf == ds3dBuf) {
-		const float dx = x - s.x, dy = y - s.y, dz = z - s.z;
-		const float d2 = dx * dx + dy * dy + dz * dz;
-		if (d2 < 0.0004f || (d2 < 1.0f && (nowMs - s.ms) < 8u)) return;
-	}
-	s = { self, dsBuf, ds3dBuf, x, y, z, nowMs };
-	g_origSetAudioPos(self, pos3);
-}
-
-struct PlayPosSlot { const void *self = nullptr, *dsBuf = nullptr; uint32_t lenB = 0u, flags = 0u, pos = 0u, ms = 0u; };
-PlayPosSlot g_playPosCache[64]{};
-
-uint32_t __fastcall HkGetPlayPos(void *self, void *)
-{
-	if (!self || !g_origGetPlayPos) return 0u;
-	const auto *bytes = static_cast<const uint8_t *>(self);
-	const void *dsBuf = *reinterpret_cast<const void *const *>(bytes + 0x08u);
-	if (!dsBuf) return 0u;
-	if (GetCurrentThreadId() != g_audioMainTid) return g_origGetPlayPos(self);
-	const uint32_t lenB  = *reinterpret_cast<const uint32_t *>(bytes + 0x28u);
-	const uint32_t flags = *reinterpret_cast<const uint32_t *>(bytes + 0x5Cu);
-	const uint32_t nowMs = timeGetTime();
-	PlayPosSlot &s = g_playPosCache[AudioHashSlot(self)];
-	if (s.self == self && s.dsBuf == dsBuf && s.lenB == lenB && s.flags == flags && (nowMs - s.ms) < 4u)
-		return s.pos;
-	const uint32_t pos = g_origGetPlayPos(self);
-	s = { self, dsBuf, lenB, flags, pos, nowMs };
-	return pos;
-}
 
 constexpr uint32_t kBeatInfoBytes = 0x1F84u;
 constexpr uint32_t kBeatCacheN    = 8u;
@@ -898,20 +813,6 @@ void *__fastcall HkGetBeatInfo(void *self, void *, uint32_t trackId)
 	return res;
 }
 
-void __fastcall HkUpdAudioStat(void *self, void *)
-{
-	if (!self || !g_origUpdAudioStat) return;
-	const auto *b = static_cast<const uint8_t *>(self);
-	const void *dsBuf = *reinterpret_cast<const void *const *>(b + 0x08u);
-	if (!dsBuf) return;
-	if (GetCurrentThreadId() != g_audioMainTid) { g_origUpdAudioStat(self); return; }
-	const uint32_t nowMs = timeGetTime();
-	AudioStatSlot &s = g_audioStatCache[AudioHashSlot(self)];
-	if (s.self == self && s.dsBuf == dsBuf && ((*reinterpret_cast<const uint32_t *>(b + 0x5Cu) & 2u) == 0u) && (nowMs - s.ms) < 4u) return;
-	g_origUpdAudioStat(self);
-	s = { self, dsBuf, nowMs };
-}
-
 void __fastcall HkFxPrimBpRender(void *self, void *, void *cam, uint32_t a2, float a3, uint32_t bHeatHaze)
 {
 	if (!self || *reinterpret_cast<const int32_t *>(reinterpret_cast<const uint8_t *>(self) + 0x28u) == 0)
@@ -929,20 +830,8 @@ bool InstallBeatInfoAndFxOpt()
 	static constexpr uint8_t   kBeatExpect[7]     = { 0x6A, 0xFF, 0x68, 0x7B, 0xBF, 0x83, 0x00 };
 	static constexpr uintptr_t kFxPrimBpAddr      = 0x004A2C40u;
 	static constexpr uint8_t   kFxExpect[6]       = { 0x81, 0xEC, 0xE8, 0x01, 0x00, 0x00 };
-	static constexpr uintptr_t kGetPlayPosAddr    = 0x004D79A0u;
-	static constexpr uint8_t   kPlayPosExpect[6]  = { 0x51, 0x8B, 0x49, 0x08, 0x33, 0xC0 };
-	static constexpr uintptr_t kSetAudioPosAddr   = 0x004D7950u;
-	static constexpr uint8_t   kSetPosExpect[5]   = { 0x8B, 0x41, 0x08, 0x85, 0xC0 };
-	static constexpr uintptr_t kSetAudioVolAddr   = 0x004D7C60u;
-	static constexpr uint8_t   kSetVolExpect[5]   = { 0x51, 0x56, 0x57, 0x8B, 0xF9 };
-	g_audioMainTid = GetCurrentThreadId();
 	const bool okBeat = PatchTrampoline(kGetBeatInfoAddr, 7u, kBeatExpect, reinterpret_cast<void *>(&HkGetBeatInfo), reinterpret_cast<void **>(&g_origGetBeatInfo));
 	const bool okFx   = PatchTrampoline(kFxPrimBpAddr, 6u, kFxExpect, reinterpret_cast<void *>(&HkFxPrimBpRender), reinterpret_cast<void **>(&g_origFxPrimBpRender));
-	const bool okPos  = PatchTrampoline(kGetPlayPosAddr, 6u, kPlayPosExpect, reinterpret_cast<void *>(&HkGetPlayPos), reinterpret_cast<void **>(&g_origGetPlayPos));
-	const bool ok3dP  = PatchTrampoline(kSetAudioPosAddr, 5u, kSetPosExpect, reinterpret_cast<void *>(&HkSetAudioPos), reinterpret_cast<void **>(&g_origSetAudioPos));
-	const bool okVol  = PatchTrampoline(kSetAudioVolAddr, 5u, kSetVolExpect, reinterpret_cast<void *>(&HkSetAudioVol), reinterpret_cast<void **>(&g_origSetAudioVol));
-	static constexpr uint8_t kUpdStatEx[6] = { 0x56, 0x8B, 0xF1, 0x8B, 0x46, 0x08 };
-	const bool okStat = PatchTrampoline(0x004D7BD0u, 6u, kUpdStatEx, reinterpret_cast<void *>(&HkUpdAudioStat), reinterpret_cast<void **>(&g_origUpdAudioStat));
 	// Disable dead PS2 CLoadMonitor QPC storm & 2003 RenderWare CRT qsort triangle sort (kills 120ms streaming freezes!).
 	static constexpr uint8_t kLmStartEx[8] = { 0x56, 0x8B, 0xF1, 0xE8, 0x28, 0x4A, 0x02, 0x00 }, kLmStopEx[8] = { 0x56, 0x57, 0x8B, 0x7C, 0x24, 0x0C, 0x8B, 0xF1 };
 	static constexpr uint8_t kSort1Ex[10]  = { 0xB8, 0xAB, 0xAA, 0xAA, 0xAA, 0x68, 0xA0, 0x67, 0x75, 0x00 };
@@ -953,10 +842,10 @@ bool InstallBeatInfoAndFxOpt()
 	if (IsReadableRange(reinterpret_cast<const void *>(0x0053D070u), 8) && memcmp(reinterpret_cast<const void *>(0x0053D070u), kLmStopEx, 8) == 0 && PatchBytes(0x0053D070u, nullptr, kRet4, 3)) ++okLm;
 	if (IsReadableRange(reinterpret_cast<const void *>(0x00756770u), 10) && memcmp(reinterpret_cast<const void *>(0x00756770u), kSort1Ex, 10) == 0 && PatchBytes(0x00756770u, nullptr, kRet0, 1)) ++okTriSort;
 	if (IsReadableRange(reinterpret_cast<const void *>(0x00756C51u), 12) && memcmp(reinterpret_cast<const void *>(0x00756C51u), kSort2Ex, 12) == 0 && PatchBytes(0x00756C51u, nullptr, kJmp1E, 2)) ++okTriSort;
-	g_beatFxInstalled = okBeat || okFx || okPos || ok3dP || okVol || okStat || okLm > 0 || okTriSort > 0;
+	g_beatFxInstalled = okBeat || okFx || okLm > 0 || okTriSort > 0;
 	if (g_beatFxInstalled)
-		LogInfo("BeatInfoAndFxOpt: active (Beat=%d Fx=%d PlayPos=%d 3DPos=%d Vol=%d Stat=%d LoadMon=%d/2 TriSort=%d/2)",
-		        okBeat ? 1 : 0, okFx ? 1 : 0, okPos ? 1 : 0, ok3dP ? 1 : 0, okVol ? 1 : 0, okStat ? 1 : 0, okLm, okTriSort);
+		LogInfo("BeatInfoAndFxOpt: active (Beat=%d Fx=%d LoadMon=%d/2 TriSort=%d/2)",
+		        okBeat ? 1 : 0, okFx ? 1 : 0, okLm, okTriSort);
 	return g_beatFxInstalled;
 }
 
