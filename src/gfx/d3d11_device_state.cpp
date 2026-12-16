@@ -153,7 +153,7 @@ void ProxyD3D11Device9::InitDefaultState()
 	m_rs[D3DRS_STENCILMASK]              = 0xFFFFFFFFu;
 	m_rs[D3DRS_STENCILWRITEMASK]         = 0xFFFFFFFFu;
 	m_rs[D3DRS_TEXTUREFACTOR]            = 0xFFFFFFFFu;
-	m_rs[D3DRS_CLIPPING]                 = TRUE;
+	m_rs[D3DRS_CLIPPING]                 = TRUE; m_rs[D3DRS_MULTISAMPLEANTIALIAS] = TRUE;
 	m_rs[D3DRS_LIGHTING]                 = TRUE;
 	m_rs[D3DRS_COLORVERTEX]              = TRUE;
 	m_rs[D3DRS_LOCALVIEWER]              = TRUE;

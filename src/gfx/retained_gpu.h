@@ -703,16 +703,13 @@ private:
 	ID3D11SamplerState         *m_smpLinear    = nullptr;
 	ID3D11SamplerState         *m_smpAniso4    = nullptr;
 	ID3D11SamplerState         *m_smpTrilinear = nullptr;
-	ID3D11SamplerState         *m_smpCutout    = nullptr;
 	uint8_t                     m_anisoTier    = 2u;
 	ID3D11SamplerState *ActiveWorldSampler() const {
 		if ((m_useDefaultSrvRing || m_anisoTier == 0u) && m_smpTrilinear) return m_smpTrilinear;
 		if (m_anisoTier == 1u && m_smpAniso4) return m_smpAniso4;
 		return m_smpLinear;
 	}
-	ID3D11SamplerState *ActiveCutoutSampler() const {
-		return m_smpCutout ? m_smpCutout : (m_smpTrilinear ? m_smpTrilinear : m_smpLinear);
-	}
+	ID3D11SamplerState *ActiveCutoutSampler() const { return ActiveWorldSampler(); }
 	ID3D11BlendState           *m_bsOpaque     = nullptr;
 	ID3D11BlendState           *m_bsAlpha      = nullptr;
 	ID3D11DepthStencilState    *m_dsWrite      = nullptr;

@@ -192,7 +192,7 @@ bool RetainedGpuRenderer::Init(ID3D11Device *dev, ID3D11DeviceContext *ctx, bool
 	// Static pipeline states
 	D3D11_SAMPLER_DESC sd{};
 	sd.Filter        = D3D11_FILTER_ANISOTROPIC;
-	sd.MaxAnisotropy = 8;
+	sd.MaxAnisotropy = 16;
 	sd.AddressU      = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
 	sd.MaxLOD        = D3D11_FLOAT32_MAX;
 	m_dev->CreateSamplerState(&sd, &m_smpLinear);
@@ -206,8 +206,6 @@ bool RetainedGpuRenderer::Init(ID3D11Device *dev, ID3D11DeviceContext *ctx, bool
 	sdt.AddressU = sdt.AddressV = sdt.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
 	sdt.MaxLOD   = D3D11_FLOAT32_MAX;
 	m_dev->CreateSamplerState(&sdt, &m_smpTrilinear);
-	sdt.MipLODBias = 0.35f;
-	m_dev->CreateSamplerState(&sdt, &m_smpCutout);
 
 	D3D11_BLEND_DESC bdo{};
 	bdo.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
@@ -275,7 +273,7 @@ void RetainedGpuRenderer::Shutdown()
 		rel(m_hiZMipUav[m]);
 	}
 	rel(m_hiZMip3CopySrv); rel(m_hiZMip3Copy); rel(m_hiZFullSrv); rel(m_hiZTex);
-	rel(m_smpCutout); rel(m_smpTrilinear); rel(m_smpAniso4); rel(m_smpLinear); rel(m_bsOpaque); rel(m_bsAlpha);
+	rel(m_smpTrilinear); rel(m_smpAniso4); rel(m_smpLinear); rel(m_bsOpaque); rel(m_bsAlpha);
 	rel(m_dsWrite); rel(m_dsReadOnly); rel(m_rsCullCcw); rel(m_rsCullCw); rel(m_rsCullNone);
 	for (uint32_t r = 0; r < kRingCount; ++r) {
 		rel(m_initArgsBuf[r]);
