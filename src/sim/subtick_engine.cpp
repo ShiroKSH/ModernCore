@@ -295,11 +295,11 @@ void __cdecl GuardPreRenderWater()
 		auto &cam = mc::input::Camera1000Hz::Instance();
 		cam.PublishSubtickCamera(per, true);
 		const int64_t camPub = cam.LastSubPublishQpc(), camPer = cam.LastSubPeriodQpc();
-		const bool camAccepted = (camPub >= preT0 && camPer > 0);
+		const bool camAccepted = (camPub >= preT0 && camPer > 0), camSnap = cam.LastSubSnapped();
 		mc::retained::SetLocalPreRenderRejected(!camAccepted);
 		if (camAccepted) {
-			if (hasVeh) mc::retained::PublishLocalVehPosePreRender(camPer, camPub);
-			if (!isSwim) mc::retained::PublishLocalPedRootPreRender(camPer, camPub);
+			if (hasVeh) mc::retained::PublishLocalVehPosePreRender(camPer, camPub, camSnap);
+			if (!isSwim) mc::retained::PublishLocalPedRootPreRender(camPer, camPub, camSnap);
 		}
 	}
 }
@@ -844,7 +844,7 @@ void __cdecl HookedIdle(void *param)
 	const int64_t rawSubPub = cam.LastSubPublishQpc();
 	if (rawSubPub >= simStart) {
 		const int64_t subPer = cam.LastSubPeriodQpc();
-		mc::retained::PublishLocalLivePose((subPer > 0) ? subPer : gridInterval, true, rawSubPub);
+		mc::retained::PublishLocalLivePose((subPer > 0) ? subPer : gridInterval, true, rawSubPub, false, cam.LastSubSnapped());
 	}
 	const int64_t subDur = QpcNow() - simStart;
 	g_emaSubDurQpc = (g_emaSubDurQpc > 0) ? ((g_emaSubDurQpc * 3LL + subDur) / 4LL) : subDur;

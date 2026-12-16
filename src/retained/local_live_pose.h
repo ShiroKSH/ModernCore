@@ -50,12 +50,12 @@ bool IsLocalVehOccupantRoot(const rw::RwFrame *root);
 bool IsLocalVehOccupantPed(const void *ped);
 
 // Called right before origIdle() submits frameSeq to RenderThread so capVeh/capHand match frameSeq atomically!
-void SyncLocalLivePoseFrameSeq(uint32_t frameSeq, int64_t overridePubQpc = 0, int64_t overridePeriodQpc = 0);
+void SyncLocalLivePoseFrameSeq(uint32_t frameSeq, int64_t overridePubQpc = 0, int64_t overridePeriodQpc = 0, bool forceSnap = false);
 
 // Called by SubtickEngine right after RunPlayerPostSimStep() at 100+ Hz (or GuardPreRenderWater()).
-void PublishLocalLivePose(int64_t periodQpc, bool isSubtick, int64_t overridePubQpc = 0, bool isPreRender = false);
-void PublishLocalVehPosePreRender(int64_t periodQpc, int64_t pubQpc);
-void PublishLocalPedRootPreRender(int64_t periodQpc, int64_t pubQpc);
+void PublishLocalLivePose(int64_t periodQpc, bool isSubtick, int64_t overridePubQpc = 0, bool isPreRender = false, bool forceSnap = false);
+void PublishLocalVehPosePreRender(int64_t periodQpc, int64_t pubQpc, bool forceSnap = false);
+void PublishLocalPedRootPreRender(int64_t periodQpc, int64_t pubQpc, bool forceSnap = false);
 void SetLocalPreRenderRejected(bool rejected);
 
 // Seamless Subtick -> origIdle exit handoff (e.g. opening SA-MP chat at 250 km/h): seeds MotionTracker

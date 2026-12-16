@@ -464,7 +464,7 @@ void Camera1000Hz::PublishSubtickCamera(int64_t subtickPeriodQpc, bool preRender
 			memcpy(anc.localOffCurr, p.localOff, 12u);   memcpy(anc.localOffPrev, p.localOff, 12u);
 			anc.scaleYaw = cal.scaleYaw; anc.scalePitch = cal.scalePitch; anc.fovScale = p.fovScale; anc.prevFovScale = p.fovScale;
 			anc.liveMouseGain = p.transMouseGain; anc.liveMouseGainPitch = p.transMouseGainPitch;
-			anc.baseRawX = m_tickBaseRawX; anc.baseRawY = m_tickBaseRawY; anc.mode = p.mode; anc.valid = true;
+			anc.baseRawX = m_tickBaseRawX; anc.baseRawY = m_tickBaseRawY; anc.mode = p.mode; anc.valid = true; anc.snapped = true;
 			anc.mouseIgnored = m_uiCursorActive.load(std::memory_order_relaxed) || m_padMouseBlocked.load(std::memory_order_relaxed) || mc::IsGtaInputLocked();
 			m_subLast = anc; m_subCamUsed = true; m_preRenderSubPub = preRender;
 			const uint32_t seq = m_subCamSeq.load(std::memory_order_relaxed);

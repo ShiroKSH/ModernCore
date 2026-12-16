@@ -335,10 +335,10 @@ inline void EvalRootShift(const RigidPose &p0, const RigidPose &c0, float delta,
 	if (dx * dx + dy * dy + dz * dz <= maxD2) { outOff[0] = delta * dx; outOff[1] = delta * dy; outOff[2] = delta * dz; }
 }
 
-void AdvancePedSnapLocked(const RigidPose *nodes, uint32_t nBones, int64_t nowQpc, int64_t perQpc, bool lockToCamPeriod = false)
+void AdvancePedSnapLocked(const RigidPose *nodes, uint32_t nBones, int64_t nowQpc, int64_t perQpc, bool lockToCamPeriod = false, bool forceSnap = false)
 {
 	const int64_t dtQpc = (g_snap.publishQpc > 0) ? (nowQpc - g_snap.publishQpc) : 0;
-	const bool cont = (g_snap.publishQpc > 0 && dtQpc >= 0 && dtQpc < (g_qpcFreq / 4LL));
+	const bool cont = !forceSnap && (g_snap.publishQpc > 0 && dtQpc >= 0 && dtQpc < (g_qpcFreq / 4LL));
 	if (cont && dtQpc > 0 && dtQpc < (g_qpcFreq * 80LL) / 1000LL) g_emaPedDtQpc = (g_emaPedDtQpc <= 0) ? dtQpc : ((g_emaPedDtQpc * 3LL + dtQpc) / 4LL);
 	else if (!cont) g_emaPedDtQpc = 0;
 	const float prevT = (cont && g_snap.periodQpc > 0)
@@ -371,10 +371,10 @@ void AdvancePedSnapLocked(const RigidPose *nodes, uint32_t nBones, int64_t nowQp
 	g_snap.pedMaxD2  = cont ? PoseMaxDistSqInternal((std::max)(dtQpc, g_snap.periodQpc), g_qpcFreq, 4.0f) : 16.0f;
 }
 
-void AdvanceVehSnapLocked(const RigidPose &veh, int64_t nowQpc, int64_t perQpc, bool lockToCamPeriod = false)
+void AdvanceVehSnapLocked(const RigidPose &veh, int64_t nowQpc, int64_t perQpc, bool lockToCamPeriod = false, bool forceSnap = false)
 {
 	const int64_t dtQpc = (g_snap.vehPublishQpc > 0) ? (nowQpc - g_snap.vehPublishQpc) : 0;
-	const bool cont = (g_snap.vehPublishQpc > 0 && dtQpc >= 0 && dtQpc < (g_qpcFreq / 4LL));
+	const bool cont = !forceSnap && (g_snap.vehPublishQpc > 0 && dtQpc >= 0 && dtQpc < (g_qpcFreq / 4LL));
 	if (cont && dtQpc > 0 && dtQpc < (g_qpcFreq * 80LL) / 1000LL)
 		g_emaVehDtQpc = (g_emaVehDtQpc <= 0) ? dtQpc : ((g_emaVehDtQpc * 3LL + dtQpc) / 4LL);
 	else if (!cont)
@@ -457,7 +457,7 @@ bool RegisterLocalPedSkeleton(const void *clump, const rw::RpHAnimHierarchy *hie
 			int64_t pubQpc = 0, perQpc = 0; ResolvePrePubTime(pubQpc, perQpc);
 			const uint32_t s = g_seq.load(std::memory_order_relaxed);
 			g_seq.store(s + 1u, std::memory_order_release);
-			AdvancePedSnapLocked(nodes, boneCount, pubQpc, perQpc);
+			AdvancePedSnapLocked(nodes, boneCount, pubQpc, perQpc, perQpc > 0);
 			g_seq.store(s + 2u, std::memory_order_release);
 			g_preSyncedPed = true;
 		}
@@ -476,7 +476,7 @@ void BeginLocalLiveMotionFrame(const rw::RwFrame *localVehRoot)
 		int64_t pubQpc = 0, perQpc = 0; ResolvePrePubTime(pubQpc, perQpc);
 		const uint32_t s = g_seq.load(std::memory_order_relaxed);
 		g_seq.store(s + 1u, std::memory_order_release);
-		AdvanceVehSnapLocked(g_mreg.capVeh, pubQpc, perQpc);
+		AdvanceVehSnapLocked(g_mreg.capVeh, pubQpc, perQpc, perQpc > 0);
 		g_seq.store(s + 2u, std::memory_order_release);
 		g_preSyncedVeh = true;
 	}
@@ -527,7 +527,7 @@ bool IsLocalVehicleMotionId(uint32_t motionId)
 	return false;
 }
 
-void SyncLocalLivePoseFrameSeq(uint32_t frameSeq, int64_t overridePubQpc, int64_t overridePeriodQpc)
+void SyncLocalLivePoseFrameSeq(uint32_t frameSeq, int64_t overridePubQpc, int64_t overridePeriodQpc, bool forceSnap)
 {
 	EnsureQpcFreq();
 	g_mreg.frameSeq = frameSeq;
@@ -546,7 +546,7 @@ void SyncLocalLivePoseFrameSeq(uint32_t frameSeq, int64_t overridePubQpc, int64_
 	g_seq.store(s + 1u, std::memory_order_release);
 	FrameAnchor &anc = g_snap.anchors[frameSeq & (kAnchorSlots - 1u)];
 	anc.frameSeq = frameSeq; anc.capQpc = nowQpc; anc.hasAttach = false; anc.attachBoneCount = 0u; anc.attachCount = 0u; anc.hasVeh = false; anc.vehCount = 0u; anc.hasPed = false; anc.pedBoneCount = 0u;
-	if (subAct && !prePed && hasCurNodes) AdvancePedSnapLocked(curNodes, g_reg.boneCount, nowQpc, overridePeriodQpc, overridePubQpc > 0 && overridePeriodQpc > 0);
+	if (subAct && !prePed && hasCurNodes) AdvancePedSnapLocked(curNodes, g_reg.boneCount, nowQpc, overridePeriodQpc, overridePubQpc > 0 && overridePeriodQpc > 0, forceSnap);
 	if (g_reg.hasCapBones && g_reg.boneCount > 0u && g_reg.boneCount <= kMaxLocalLiveBones) {
 		anc.hasPed = true; anc.pedBoneCount = static_cast<uint8_t>(g_reg.boneCount);
 		for (uint32_t b = 0; b < g_reg.boneCount; ++b) memcpy(anc.capPedBonePos[b], g_reg.capBones[b].pos, 12u);
@@ -570,14 +570,14 @@ void SyncLocalLivePoseFrameSeq(uint32_t frameSeq, int64_t overridePubQpc, int64_
 		anc.capVeh = g_mreg.capVeh; anc.vehCount = g_mreg.vehCount;
 		memcpy(anc.vehIds, g_mreg.vehIds, g_mreg.vehCount * sizeof(uint32_t));
 		anc.hasVeh = true;
-		if (subAct && !preVeh) AdvanceVehSnapLocked(g_mreg.capVeh, nowQpc, overridePeriodQpc, overridePubQpc > 0 && overridePeriodQpc > 0);
+		if (subAct && !preVeh) AdvanceVehSnapLocked(g_mreg.capVeh, nowQpc, overridePeriodQpc, overridePubQpc > 0 && overridePeriodQpc > 0, forceSnap);
 		AtomicMaxU32(g_stVehSlotsMax, g_mreg.vehCount);
 	} else { g_snap.hasVeh = false; }
 	g_seq.store(s + 2u, std::memory_order_release);
 	if (subAct) g_stOrigSyncs.fetch_add(1u, std::memory_order_relaxed);
 }
 
-void PublishLocalLivePose(int64_t periodQpc, bool isSubtick, int64_t overridePubQpc, bool isPreRender)
+void PublishLocalLivePose(int64_t periodQpc, bool isSubtick, int64_t overridePubQpc, bool isPreRender, bool forceSnap)
 {
 	EnsureQpcFreq();
 	g_preSyncedPed = false; g_preSyncedVeh = false; g_preSyncedPedArticPending = false; g_preRenderRejected = false;
@@ -610,10 +610,10 @@ void PublishLocalLivePose(int64_t periodQpc, bool isSubtick, int64_t overridePub
 	const uint32_t s = g_seq.load(std::memory_order_relaxed);
 	g_seq.store(s + 1u, std::memory_order_release);
 	if (okPed) {
-		AdvancePedSnapLocked(tmpNodes, nBones, nowQpc, usePer, camLocked);
+		AdvancePedSnapLocked(tmpNodes, nBones, nowQpc, usePer, camLocked, forceSnap);
 		g_snap.hasWeap = (g_reg.hasCapBones && g_mreg.attachCount > 0u);
 	}
-	if (okVeh) AdvanceVehSnapLocked(tmpVeh, nowQpc, usePer, camLocked);
+	if (okVeh) AdvanceVehSnapLocked(tmpVeh, nowQpc, usePer, camLocked, forceSnap);
 	else g_snap.hasVeh = false;
 	g_seq.store(s + 2u, std::memory_order_release);
 	if (isPreRender) { g_preSyncedPed = okPed; g_preSyncedVeh = okVeh; }
@@ -625,7 +625,7 @@ void PublishLocalLivePose(int64_t periodQpc, bool isSubtick, int64_t overridePub
 	}
 }
 
-void PublishLocalVehPosePreRender(int64_t periodQpc, int64_t pubQpc)
+void PublishLocalVehPosePreRender(int64_t periodQpc, int64_t pubQpc, bool forceSnap)
 {
 	EnsureQpcFreq();
 	if (periodQpc <= 0 || pubQpc <= 0 || !mc::sim::IsSubtickEngineActive() || mc::sim::IsSubtickExiting() ||
@@ -638,14 +638,14 @@ void PublishLocalVehPosePreRender(int64_t periodQpc, int64_t pubQpc)
 	if (!okVeh) return;
 	const uint32_t s = g_seq.load(std::memory_order_relaxed);
 	g_seq.store(s + 1u, std::memory_order_release);
-	AdvanceVehSnapLocked(tmpVeh, pubQpc, periodQpc, true);
+	AdvanceVehSnapLocked(tmpVeh, pubQpc, periodQpc, true, forceSnap);
 	g_seq.store(s + 2u, std::memory_order_release);
 	g_preSyncedVeh = true;
 }
 
 void SetLocalPreRenderRejected(bool rejected) { g_preRenderRejected = rejected; }
 
-void PublishLocalPedRootPreRender(int64_t periodQpc, int64_t pubQpc)
+void PublishLocalPedRootPreRender(int64_t periodQpc, int64_t pubQpc, bool forceSnap)
 {
 	EnsureQpcFreq();
 	if (periodQpc <= 0 || pubQpc <= 0 || !mc::sim::IsSubtickEngineActive() || mc::sim::IsSubtickExiting() ||
@@ -659,7 +659,7 @@ void PublishLocalPedRootPreRender(int64_t periodQpc, int64_t pubQpc)
 	if (!okRoot || newRoot.flipped != g_reg.lastRoot.flipped) return;
 	const float dpx = newRoot.pos[0] - g_reg.lastRoot.pos[0], dpy = newRoot.pos[1] - g_reg.lastRoot.pos[1], dpz = newRoot.pos[2] - g_reg.lastRoot.pos[2];
 	const float rootMaxD2 = PoseMaxDistSqInternal((g_snap.publishQpc > 0 && pubQpc > g_snap.publishQpc) ? (std::max)(pubQpc - g_snap.publishQpc, periodQpc) : periodQpc, g_qpcFreq, 4.0f);
-	if (dpx * dpx + dpy * dpy + dpz * dpz > rootMaxD2) return;
+	if (!forceSnap && dpx * dpx + dpy * dpy + dpz * dpz > rootMaxD2) return;
 	float dQ[4]{}; QuatMulConjB(newRoot.quat, g_reg.lastRoot.quat, dQ);
 	RigidPose tmpNodes[kMaxLocalLiveBones]{};
 	const uint32_t nBones = g_reg.boneCount;
@@ -669,7 +669,7 @@ void PublishLocalPedRootPreRender(int64_t periodQpc, int64_t pubQpc)
 	}
 	const uint32_t s = g_seq.load(std::memory_order_relaxed);
 	g_seq.store(s + 1u, std::memory_order_release);
-	AdvancePedSnapLocked(tmpNodes, nBones, pubQpc, periodQpc, true);
+	AdvancePedSnapLocked(tmpNodes, nBones, pubQpc, periodQpc, true, forceSnap);
 	g_seq.store(s + 2u, std::memory_order_release);
 	g_reg.lastRoot = newRoot; g_preSyncedPed = true; g_preSyncedPedArticPending = true;
 }
@@ -745,7 +745,7 @@ bool ReadRtLocalPedRootPos(float outPos[3], int64_t nowQpc)
 	if (!LatchRtSnap(nowQpc)) return false;
 	const int64_t pubQpc = g_rtSnap.publishQpc, perQpc = g_rtSnap.periodQpc;
 	if (g_rtSnap.boneCount == 0u || pubQpc <= 0 || (nowQpc - pubQpc) > (g_qpcFreq * 250LL) / 1000LL) return false;
-	const float alpha = (g_rtSnap.hasPrev && perQpc > 0)
+	const float alpha = (!mc::input::Camera1000Hz::Instance().LastRtSnapped() && g_rtSnap.hasPrev && perQpc > 0)
 		? MapSmoothAlphaPose(static_cast<float>(static_cast<double>(nowQpc - pubQpc) / static_cast<double>(perQpc)))
 		: 1.0f;
 	RigidPose interp{};
@@ -762,7 +762,7 @@ bool ReadRtLocalVehRootPos(float outPos[3], int64_t nowQpc)
 	if (!LatchRtSnap(nowQpc) || !g_rtSnap.hasVeh) return false;
 	const int64_t pubQpc = g_rtSnap.vehPublishQpc, perQpc = (g_rtSnap.vehPeriodQpc > 0) ? g_rtSnap.vehPeriodQpc : g_rtSnap.periodQpc;
 	if (pubQpc <= 0 || (nowQpc - pubQpc) > (g_qpcFreq * 250LL) / 1000LL) return false;
-	const float alpha = (g_rtSnap.hasPrevVeh && perQpc > 0) ? MapSmoothAlphaPose(static_cast<float>(static_cast<double>(nowQpc - pubQpc) / static_cast<double>(perQpc))) : 1.0f;
+	const float alpha = (!mc::input::Camera1000Hz::Instance().LastRtSnapped() && g_rtSnap.hasPrevVeh && perQpc > 0) ? MapSmoothAlphaPose(static_cast<float>(static_cast<double>(nowQpc - pubQpc) / static_cast<double>(perQpc))) : 1.0f;
 	RigidPose interp{};
 	if (g_rtSnap.hasPrevVeh && fabsf(alpha - 1.0f) > 1e-4f) InterpRigidPose(g_rtSnap.prevVeh, g_rtSnap.currVeh, alpha, interp, g_rtSnap.vehMaxD2);
 	else interp = g_rtSnap.currVeh;
@@ -794,7 +794,7 @@ bool ReadLocalPedLivePose(float *outBones3x4, uint32_t &outBoneCount, int64_t no
 	if (nBones == 0u || nBones > kMaxLocalLiveBones || pubQpc <= 0 || (nowQpc - pubQpc) > (g_qpcFreq * 250LL) / 1000LL)
 		return false;
 	const float ageMs = static_cast<float>(static_cast<double>(nowQpc - pubQpc) * 1000.0 / static_cast<double>(g_qpcFreq));
-	const float alpha = (hasPrev && perQpc > 0)
+	const float alpha = (!mc::input::Camera1000Hz::Instance().LastRtSnapped() && hasPrev && perQpc > 0)
 		? MapSmoothAlphaPose(static_cast<float>(static_cast<double>(nowQpc - pubQpc) / static_cast<double>(perQpc)))
 		: 1.0f;
 	const bool dbg = mc::IsDebugSessionActive();
@@ -874,7 +874,7 @@ bool ReadLocalAttachLiveDeltas(uint32_t frameSeq, LiveAttachBatch &outBatch, int
 	    anc.attachCount == 0u || anc.attachCount > kMaxLocalMotionSlots) return false;
 	const int64_t pubQpc = g_rtSnap.publishQpc, perQpc = g_rtSnap.periodQpc;
 	if (pubQpc <= 0 || (nowQpc - pubQpc) > (g_qpcFreq * 250LL) / 1000LL) return false;
-	const float alpha = (g_rtSnap.hasPrev && perQpc > 0)
+	const float alpha = (!mc::input::Camera1000Hz::Instance().LastRtSnapped() && g_rtSnap.hasPrev && perQpc > 0)
 		? MapSmoothAlphaPose(static_cast<float>(static_cast<double>(nowQpc - pubQpc) / static_cast<double>(perQpc))) : 1.0f;
 	const bool aimLock = mc::input::Camera1000Hz::Instance().IsRtLocalAiming();
 	const float tArt = (std::min)(alpha, 1.0f);
@@ -914,7 +914,7 @@ bool EvalRtVehDelta(uint32_t frameSeq, LiveRigidDelta &outDelta, int64_t nowQpc,
 	if (anc.frameSeq != frameSeq) { if (outIds && g_rtSnap.hasVeh) g_stVehSeqMiss.fetch_add(1u, std::memory_order_relaxed); return false; }
 	const int64_t pubQpc = g_rtSnap.vehPublishQpc, perQpc = (g_rtSnap.vehPeriodQpc > 0) ? g_rtSnap.vehPeriodQpc : g_rtSnap.periodQpc;
 	if (!g_rtSnap.hasVeh || !anc.hasVeh || anc.vehCount == 0u || anc.vehCount > kMaxLocalMotionSlots || pubQpc <= 0 || (nowQpc - pubQpc) > (g_qpcFreq * 250LL) / 1000LL) return false;
-	const float alpha = (g_rtSnap.hasPrevVeh && perQpc > 0) ? MapSmoothAlphaPose(static_cast<float>(static_cast<double>(nowQpc - pubQpc) / static_cast<double>(perQpc))) : 1.0f;
+	const float alpha = (!mc::input::Camera1000Hz::Instance().LastRtSnapped() && g_rtSnap.hasPrevVeh && perQpc > 0) ? MapSmoothAlphaPose(static_cast<float>(static_cast<double>(nowQpc - pubQpc) / static_cast<double>(perQpc))) : 1.0f;
 	RigidPose live{};
 	if (g_rtSnap.hasPrevVeh && fabsf(alpha - 1.0f) > 1e-4f) InterpRigidPose(g_rtSnap.prevVeh, g_rtSnap.currVeh, alpha, live, g_rtSnap.vehMaxD2);
 	else live = g_rtSnap.currVeh;
@@ -950,7 +950,7 @@ bool ReadLocalPedLiveBoneDeltaOnly(uint32_t frameSeq, uint32_t boneIdx, float ou
 	if (anc.frameSeq != frameSeq || !anc.hasPed || anc.pedBoneCount == 0u || g_rtSnap.boneCount == 0u) return false;
 	const int64_t pubQpc = g_rtSnap.publishQpc, perQpc = g_rtSnap.periodQpc;
 	if (pubQpc <= 0 || (nowQpc - pubQpc) > (g_qpcFreq * 250LL) / 1000LL) return false;
-	const float alpha = (g_rtSnap.hasPrev && perQpc > 0)
+	const float alpha = (!mc::input::Camera1000Hz::Instance().LastRtSnapped() && g_rtSnap.hasPrev && perQpc > 0)
 		? MapSmoothAlphaPose(static_cast<float>(static_cast<double>(nowQpc - pubQpc) / static_cast<double>(perQpc))) : 1.0f;
 	const bool aimLock = mc::input::Camera1000Hz::Instance().IsRtLocalAiming();
 	const float tArt = (std::min)(alpha, 1.0f);

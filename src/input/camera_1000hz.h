@@ -65,10 +65,13 @@ public:
 	                   int64_t nowQpc, uint64_t frameId) const;
 	// [RenderThread] exact evalQpc used by the most recent BuildLiveView() call (locks Ped/Car/Weapon to Camera phase).
 	int64_t LastRtEvalQpc() const { return m_rtLastEvalQpc; }
+	bool    LastRtSnapped() const { return m_rtLastSnapped; }
 	// [SimThread] exact publishQpc / adaptive periodQpc of latest Sim or Subtick camera publish (locks LocalLivePose phase).
 	int64_t LastSimPublishQpc() const { return m_prevSnap.publishQpc; }
+	bool    LastSimSnapped() const { return m_prevSnap.snapped; }
 	int64_t LastSubPublishQpc() const { return m_subLast.valid ? m_subLast.publishQpc : 0; }
 	int64_t LastSubPeriodQpc() const { return m_subLast.valid ? m_subLast.periodQpc : 0; }
+	bool    LastSubSnapped() const { return m_subLast.valid && m_subLast.snapped; }
 
 	// [SimThread] Hook callback immediately after CPad::UpdateMouse drains DirectInput8.
 	void    OnPadUpdateMouse();
@@ -210,6 +213,7 @@ private:
 		int8_t   pitchClampDir  = 0;
 		bool     mouseIgnored   = false;
 		bool     valid          = false;
+		bool     snapped        = false;
 		TransEvalParams tr{};
 	};
 
@@ -236,6 +240,7 @@ private:
 	mutable Snapshot              m_rtCachedSnap{};
 	mutable uint32_t              m_rtCamAppliedBatch = 0u;
 	mutable int64_t               m_rtLastEvalQpc     = 0;
+	mutable bool                  m_rtLastSnapped     = false;
 	Snapshot              m_prevSnap{}; // [SimThread]
 	CalibEntry            m_calib[kMaxCamMode]{};
 	const void           *m_prevTargetEnt   = nullptr;

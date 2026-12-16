@@ -951,7 +951,8 @@ void MotionTracker::PatchHandoffUPrev(mc::gfx::ProxyD3D11Device9 *dev, float uPr
 			const float cz = uPrev * e->prevNegDelta[2];
 			const float nx = gd.negDeltaPos[0] + cx, ny = gd.negDeltaPos[1] + cy, nz = gd.negDeltaPos[2] + cz;
 			const float nd2 = nx * nx + ny * ny + nz * nz;
-			if (nd2 <= 400.0f) {
+			const float maxCarryD2 = (std::max)(400.0f, m_frameMaxDistSq * 2.25f);
+			if (nd2 <= maxCarryD2) {
 				gd.negDeltaPos[0] = nx; gd.negDeltaPos[1] = ny; gd.negDeltaPos[2] = nz;
 				gd.pivot[3] = sqrtf(nd2);
 				const float cCm = sqrtf(cx * cx + cy * cy + cz * cz) * 100.0f;

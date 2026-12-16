@@ -76,7 +76,7 @@ void PublishSimViewToCamera(const D3DMATRIX &simView, const D3DMATRIX &simProj, 
 				mc::retained::PedSkinBatcher::Instance().ClearLocalPedExitCarry(g_activeDev);
 				mc::sim::FinishSubtickExit();
 			} else {
-				mc::retained::SyncLocalLivePoseFrameSeq(g_activeDev->CurrentFrameSeq(), simPubQpc, subPerQpc);
+				mc::retained::SyncLocalLivePoseFrameSeq(g_activeDev->CurrentFrameSeq(), simPubQpc, subPerQpc, cam.LastSimSnapped());
 			}
 			const float uPrev = cam.LastHandoffUPrev();
 			mc::retained::MotionTracker::Instance().PatchHandoffUPrev(g_activeDev, uPrev);
