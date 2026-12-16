@@ -46,7 +46,7 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 		else if (effGpu < 1.50f && (fps <= 0.0f || fps >= 500.0f)) init = 3u;
 		else if (effGpu < 12.0f) init = 2u;
 		if (hasCef) {
-			const uint32_t cefCap = wsdCool ? 1u : ((effGpu > 0.0f && effGpu < 0.70f) ? 3u : ((effGpu > 0.0f && effGpu < 12.0f) ? 2u : 1u));
+			const uint32_t cefCap = wsdCool ? 1u : ((effGpu > 0.0f && effGpu < 0.70f) ? 3u : ((effGpu > 0.0f && effGpu < 2.00f) ? 2u : 1u));
 			if (init > cefCap) init = cefCap;
 		}
 		m_paceDepthState = (init > maxAllowed) ? maxAllowed : init;
@@ -57,13 +57,13 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 	if (cur > maxAllowed) { m_paceDepthState = maxAllowed; m_paceHoldFrames = 0u; return m_paceDepthState; }
 
 	// Dead-band hysteresis + 16-frame hold prevents queue oscillation.
-	// Keep 2-in-flight up to 12/14ms (incl. CEF: SetGPUThreadPriority(-1) + maxLat<=4 + wsdCool handle WDDM preemption)
-	// so entry/mid GPUs (GTX 750/1050/1650, R7 350X, GT 730) overlap CPU+GPU without 1-in-flight timer-park bubbles.
+	// On non-CEF servers keep 2-in-flight up to 10/14ms for weak GPUs; on CEF servers (Amazing/Arizona) drop to
+	// 1-in-flight above 2.2ms so Chromium WDDM preemption never triggers WSD storms or 30ms Present stalls.
 	uint32_t want = cur;
 	if (cur == 1u) {
-		if (!wsdCool && maxAllowed >= 2u && (hasCef ? (effGpu > 0.0f && effGpu < 10.0f) : (effGpu < 10.0f))) want = 2u;
+		if (!wsdCool && maxAllowed >= 2u && (hasCef ? (effGpu > 0.0f && effGpu < 1.75f) : (effGpu < 10.0f))) want = 2u;
 	} else if (cur == 2u) {
-		if (wsdCool || (hasCef ? (effGpu <= 0.0f || effGpu > 14.0f) : (effGpu > 14.0f))) want = 1u;
+		if (wsdCool || (hasCef ? (effGpu <= 0.0f || effGpu > 2.20f) : (effGpu > 14.0f))) want = 1u;
 		else if (maxAllowed >= 3u && (hasCef ? (effGpu > 0.0f && effGpu < 0.65f) : (effGpu < 1.35f && (fps <= 0.0f || fps >= 540.0f)))) want = 3u;
 	} else if (cur == 3u) {
 		if (wsdCool || (hasCef ? (effGpu <= 0.0f || effGpu > 0.80f) : (effGpu > 1.70f || (fps > 0.0f && fps < 450.0f)))) want = 2u;
@@ -81,6 +81,7 @@ void D3D11Presenter::UpdateDynamicMaxFrameLatency(uint32_t cap, float fps)
 	if (!m_dxgiDev) return;
 	const float rGpu = m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
+	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
 	UINT want = 2u;
 	if ((m_replaySlot < 0 && !m_lastCanPinReplay) || IsAppleMetal()) {
 		want = 2u;
@@ -88,10 +89,10 @@ void D3D11Presenter::UpdateDynamicMaxFrameLatency(uint32_t cap, float fps)
 		want = (cap == 0u || cap > 240u) ? 6u : 2u;
 	} else if ((cap == 0u || cap >= 500u) && effGpu < 1.6f && fps >= 450.0f) {
 		want = 8u;
-	} else if ((cap == 0u || cap > 240u) && effGpu < 6.0f) {
+	} else if ((cap == 0u || cap > 240u) && effGpu < (hasCef ? 3.0f : 6.0f)) {
 		want = 4u;
 	}
-	if (SentinelEnv().hasAmazing || SentinelEnv().hasArizona) {
+	if (hasCef) {
 		if (want > 4u) want = 4u;
 	}
 	const UINT maxSwap = SwapBufferCount();
