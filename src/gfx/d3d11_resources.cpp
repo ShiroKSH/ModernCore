@@ -267,6 +267,7 @@ void D11Surface9::UpdateMainTargets(ID3D11Texture2D *tex, ID3D11RenderTargetView
 	m_desc.Height             = h;
 	m_desc.MultiSampleType    = msaaType;
 	m_desc.MultiSampleQuality = msaaQual;
+	if (HasInflightUploads() && m_dev) m_dev->DrainStaticTexUploads();
 	m_cpuBuf.clear();
 }
 
@@ -298,6 +299,7 @@ void D11Surface9::AttachGpuShadowTex(ID3D11Texture2D *tex, ID3D11ShaderResourceV
 	m_srv          = srv;
 	m_pooledShadow = pooled;
 	m_shadowFmt    = fmt;
+	if (HasInflightUploads() && m_dev) m_dev->DrainStaticTexUploads();
 	m_cpuBuf.clear();
 }
 
@@ -509,11 +511,11 @@ HRESULT STDMETHODCALLTYPE D11Surface9::LockRect(D3DLOCKED_RECT *pLockedRect, CON
 {
 	if (!pLockedRect) return D3DERR_INVALIDCALL;
 	const bool isReadOnly          = (Flags & D3DLOCK_READONLY) != 0;
-	if (!isReadOnly && HasInflightUploads() && m_dev)
-		m_dev->DrainStaticTexUploads();
 	const bool wasEmpty            = m_cpuBuf.empty();
 	const bool needReadOnlyRestore = wasEmpty && m_uploadedOnce && isReadOnly;
 	const bool willReadback        = (m_isMainBB || m_gpuWritten || needReadOnlyRestore) && m_dev && m_tex;
+	if ((!isReadOnly || willReadback) && HasInflightUploads() && m_dev)
+		m_dev->DrainStaticTexUploads();
 	const bool isFullRect = !pRect || (pRect->left == 0 && pRect->top == 0 &&
 	                                   static_cast<uint32_t>(pRect->right) == m_desc.Width &&
 	                                   static_cast<uint32_t>(pRect->bottom) == m_desc.Height);
@@ -666,6 +668,7 @@ HRESULT STDMETHODCALLTYPE D11Surface9::GetDC(HDC *phdc)
 	}
 	// Preserve existing surface pixels into the GDI DIB before returning HDC.
 	if ((m_gpuWritten || m_uploadedOnce) && m_dev && m_tex) {
+		if (HasInflightUploads()) m_dev->DrainStaticTexUploads();
 		if (m_gpuWritten || m_cpuBuf.empty())
 			m_dev->ReadbackSurfaceToCpu(this, "GetDC");
 		if (!m_cpuBuf.empty()) {

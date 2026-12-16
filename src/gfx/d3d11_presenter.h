@@ -211,10 +211,11 @@ private:
 	// Dedicated out-of-band queue for first-time static texture streaming uploads (never bloats FrameCmdBuffer
 	// arena or kills m_replaySlot during 64 MB mid-frame streaming bursts; drained in <=1.5 ms slices between Replays).
 	struct StaticTexUpload {
-		D11Surface9     *owner    = nullptr;
-		ID3D11Texture2D *tex      = nullptr;
-		uint8_t         *data     = nullptr;
-		uint32_t         subres   = 0;
+		D11Surface9             *owner     = nullptr;
+		ID3D11Texture2D         *tex       = nullptr;
+		uint8_t                 *data      = nullptr;
+		RawByteBuf::SharedBlock *sharedBlk = nullptr;
+		uint32_t                 subres    = 0;
 		uint32_t         x        = 0;
 		uint32_t         y        = 0;
 		uint32_t         w        = 0;

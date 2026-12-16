@@ -594,21 +594,19 @@ bool D3D11Presenter::EnqueueStaticTexUpload(D11Surface9 *owner, ID3D11Texture2D 
 		return false;
 	const auto *srcBytes = static_cast<const uint8_t *>(data);
 	const auto &cb = owner->CpuBuf();
-	uint8_t *bufPtr = nullptr;
-	bool ownsData = true;
+	uint8_t *bufPtr = nullptr; RawByteBuf::SharedBlock *sharedBlk = nullptr; bool ownsData = true;
 	if (!cb.empty() && srcBytes >= cb.data() && srcBytes + bytes <= cb.data() + cb.size()) {
-		// Zero-copy handoff: RenderThread reads directly from owner->m_cpuBuf (guarded by m_inflightUploads).
-		bufPtr   = const_cast<uint8_t *>(srcBytes);
-		ownsData = false;
-		owner->AddInflightUpload();
-	} else {
+		if ((sharedBlk = owner->CpuBuf().retainShare()) != nullptr) {
+			bufPtr = const_cast<uint8_t *>(srcBytes); ownsData = false; owner->AddInflightUpload();
+		}
+	}
+	if (!sharedBlk) {
 		bufPtr = new (std::nothrow) uint8_t[bytes];
-		if (!bufPtr)
-			return false;
+		if (!bufPtr) return false;
 		memcpy(bufPtr, data, bytes);
 	}
 	owner->AddRefPrivate();
-	StaticTexUpload op{ owner, tex, bufPtr, subres, x, y, w, h, rowPitch, bytes, isBC, ownsData };
+	StaticTexUpload op{ owner, tex, bufPtr, sharedBlk, subres, x, y, w, h, rowPitch, bytes, isBC, ownsData };
 	AcquireSRWLockExclusive(&m_staticUpLock);
 	m_staticUpQ.push_back(op);
 	m_staticUpBytes.fetch_add(bytes, std::memory_order_relaxed);
@@ -634,7 +632,7 @@ bool D3D11Presenter::EnqueueStaticTexUploadConverted(D11Surface9 *owner, ID3D11T
 		return false;
 	ConvertToBgra8(srcFmt, src, srcPitch, copy, static_cast<int>(rowPitch), w, h);
 	owner->AddRefPrivate();
-	StaticTexUpload op{ owner, tex, copy, subres, x, y, w, h, rowPitch, bytes, false, true };
+	StaticTexUpload op{ owner, tex, copy, nullptr, subres, x, y, w, h, rowPitch, bytes, false, true };
 	AcquireSRWLockExclusive(&m_staticUpLock);
 	m_staticUpQ.push_back(op);
 	m_staticUpBytes.fetch_add(bytes, std::memory_order_relaxed);
@@ -675,7 +673,7 @@ void D3D11Presenter::DrainStaticTexUploads(int64_t budgetQpc, bool interleaveRep
 			}
 		}
 		if (op.ownsData) delete[] op.data;
-		else if (op.owner) op.owner->ReleaseInflightUpload();
+		else { if (op.sharedBlk) op.sharedBlk->Release(); if (op.owner) op.owner->ReleaseInflightUpload(); }
 		m_staticUpBytes.fetch_sub(op.bytes, std::memory_order_relaxed);
 		if (op.owner) op.owner->ReleasePrivate();
 
@@ -707,7 +705,7 @@ void D3D11Presenter::DiscardStaticTexUploads()
 	ReleaseSRWLockExclusive(&m_staticUpLock);
 	for (auto &op : local) {
 		if (op.ownsData) delete[] op.data;
-		else if (op.owner) op.owner->ReleaseInflightUpload();
+		else { if (op.sharedBlk) op.sharedBlk->Release(); if (op.owner) op.owner->ReleaseInflightUpload(); }
 		if (op.owner) op.owner->ReleasePrivate();
 	}
 }
