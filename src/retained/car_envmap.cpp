@@ -513,11 +513,80 @@ bool HasExternalCarPipeHook(uint64_t frameId, uintptr_t expectedCarCbTarget)
 	uintptr_t site = 0u, modOff = 0u; char modBuf[64]{};
 	if (ProbeExternalCarPipeSeh(expectedCarCbTarget, s_selfBase, s_selfEnd, site, modBuf, modOff)) {
 		s_detected = true;
-		LogInfo("LeafCapture: external car-pipe hook at 0x%08X -> %s+0x%X -> routing vehicles to passthrough",
+		LogInfo("LeafCapture: external car-pipe hook at 0x%08X -> %s+0x%X -> per-vehicle shader probe active",
 		        static_cast<unsigned>(site), modBuf, static_cast<unsigned>(modOff));
 		return true;
 	}
 	return false;
+}
+
+namespace {
+struct CarCustProbeSlot {
+	uintptr_t veh;
+	uint64_t  lastProbeFrame;
+	bool      usesCust;
+};
+constexpr uint32_t kCarProbeCap = 512u;
+CarCustProbeSlot g_carProbe[kCarProbeCap]{};
+int              g_vehCarScopeDepth  = 0;
+bool             g_curCarPassthrough = false;
+
+CarCustProbeSlot *FindCarProbeSlot(uintptr_t key, bool create)
+{
+	uint32_t h = static_cast<uint32_t>((key >> 4u) ^ (key >> 16u));
+	h *= 2654435761u;
+	uint32_t idx = h & (kCarProbeCap - 1u);
+	CarCustProbeSlot *oldest = nullptr;
+	for (uint32_t i = 0; i < 16u; ++i) {
+		CarCustProbeSlot &s = g_carProbe[(idx + i) & (kCarProbeCap - 1u)];
+		if (s.veh == key) return &s;
+		if (s.veh == 0u) { if (create) { s.veh = key; s.lastProbeFrame = 0ull; s.usesCust = false; return &s; } return nullptr; }
+		if (!oldest || s.lastProbeFrame < oldest->lastProbeFrame) oldest = &s;
+	}
+	if (create && oldest) { oldest->veh = key; oldest->lastProbeFrame = 0ull; oldest->usesCust = false; return oldest; }
+	return nullptr;
+}
+} // namespace
+
+bool ShouldRouteCurCarToPassthrough(uint64_t frameId, uintptr_t expectedCarCbTarget)
+{
+	if (!HasExternalCarPipeHook(frameId, expectedCarCbTarget)) return false;
+	return (g_vehCarScopeDepth > 0) ? g_curCarPassthrough : true;
+}
+
+ScopedExternalCarPipeProbe::ScopedExternalCarPipeProbe(mc::gfx::ProxyD3D11Device9 *d, void *v, uintptr_t expectedCarCbTarget)
+	: dev(d), veh(v), frameId(d ? d->CurrentFrameId() : 0ull), startCustSeq(0u), prevRoute(g_curCarPassthrough), probing(false)
+{
+	++g_vehCarScopeDepth;
+	if (!dev || !veh || !HasExternalCarPipeHook(frameId, expectedCarCbTarget)) {
+		g_curCarPassthrough = false;
+		return;
+	}
+	const uintptr_t key = reinterpret_cast<uintptr_t>(veh);
+	CarCustProbeSlot *slot = FindCarProbeSlot(key, false);
+	const bool mainRt = dev->IsRenderingToMainTarget();
+	const uint64_t stagger = static_cast<uint64_t>((key >> 4u) & 63u);
+	const bool dueReprobe = !slot || (frameId >= slot->lastProbeFrame + 64ull && ((frameId + stagger) & 63ull) == 0ull);
+	if (mainRt && dueReprobe) {
+		probing             = true;
+		startCustSeq        = dev->CustomShaderBindSeq();
+		g_curCarPassthrough = true;
+	} else {
+		g_curCarPassthrough = slot ? slot->usesCust : true;
+	}
+}
+
+ScopedExternalCarPipeProbe::~ScopedExternalCarPipeProbe()
+{
+	if (probing && dev && veh) {
+		const bool used = (dev->CustomShaderBindSeq() != startCustSeq) || dev->HasCustomShadersBound();
+		if (CarCustProbeSlot *slot = FindCarProbeSlot(reinterpret_cast<uintptr_t>(veh), true)) {
+			slot->usesCust       = used;
+			slot->lastProbeFrame = frameId;
+		}
+	}
+	g_curCarPassthrough = prevRoute;
+	--g_vehCarScopeDepth;
 }
 
 } // namespace mc::retained

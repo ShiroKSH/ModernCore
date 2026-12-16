@@ -744,7 +744,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::SetVertexShader(IDirect3DVertexShad
 		sn.hasVs = true;
 		return D3D_OK;
 	}
-	if (s == m_vs) return D3D_OK;
+	if (s) ++m_custShaderBindSeq; if (s == m_vs) return D3D_OK;
 	if (s) s->AddRefPrivate();
 	if (m_vs) m_vs->ReleasePrivate();
 	m_vs = s;
@@ -772,7 +772,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::SetPixelShader(IDirect3DPixelShader
 		sn.ps = s; sn.hasPs = true;
 		return D3D_OK;
 	}
-	if (s == m_ps) return D3D_OK;
+	if (s) ++m_custShaderBindSeq; if (s == m_ps) return D3D_OK;
 	if (s) s->AddRefPrivate(); if (m_ps) m_ps->ReleasePrivate();
 	m_ps = s;
 	auto &cmd = Cmd();

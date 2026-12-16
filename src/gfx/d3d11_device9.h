@@ -270,6 +270,7 @@ public:
 	}
 	bool                 HasCustomShadersBound() const { return m_vs != nullptr || m_ps != nullptr; }
 	bool                 HasCustomPixelShaderBound() const { return m_ps != nullptr; }
+	uint32_t             CustomShaderBindSeq() const { return m_custShaderBindSeq; }
 	bool                 IsRenderingToMainTarget() const { return m_curRT != nullptr && m_curRT == m_mainColor; }
 	const RetainedRenderStates &SnapshotRetainedRenderStates();
 	D11Texture9         *ValidateProxyTexture(IDirect3DTexture9 *tex);
@@ -504,6 +505,7 @@ private:
 	DWORD                     m_fvf          = 0;
 	D11VertexShader9         *m_vs           = nullptr;
 	D11PixelShader9          *m_ps           = nullptr;
+	uint32_t                  m_custShaderBindSeq = 0;
 	float                     m_vsConstF[256 * 4] = {};
 	float                     m_psConstF[256 * 4] = {};
 	uint64_t                  m_vsDirtyMask[4]    = {};
