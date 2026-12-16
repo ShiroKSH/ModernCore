@@ -206,7 +206,7 @@ void ResetClocks()
 	g_nextSimQpc = g_nextRenderQpc = g_lastTickQpc = g_lastFullIdleDurQpc = g_emaSubDurQpc = 0;
 	g_simTicksSinceRender = 0;
 	ResetTimerCarry(); ResetDuckLatch();
-	g_duckCdLastQpc = 0; g_fxAccumDt = 0.0f; g_lastSyncedSnap.valid = false; SubtickScrollReset();
+	g_duckCdLastQpc = 0; g_fxAccumDt = 0.0f; g_lastSyncedSnap.valid = false; SubtickScrollReset(); SubtickGpEventReset();
 }
 
 uintptr_t ReadRel32Target(uintptr_t site, uint8_t expectedOp)
@@ -330,8 +330,7 @@ void __cdecl GuardGameProcessEvent()
 		--g_inGpEventGuard;
 		return;
 	}
-	if (!g_inSimOnlyTick && g_gpEventChainLen > 0 && g_gpEventChain[0])
-		g_gpEventChain[0]();
+	SubtickGpEventInvoke((g_gpEventChainLen > 0) ? g_gpEventChain[0] : nullptr, g_inSimOnlyTick != 0);
 	--g_inGpEventGuard;
 }
 void __cdecl HookedUpdatePads() { SubtickScrollBeforeUpdatePads(); if (auto f = reinterpret_cast<VoidFn>(g_guards[30].origTarget)) f(); SubtickScrollAfterUpdatePads(g_inSimOnlyTick != 0, g_lastRenderSubmitHz); }

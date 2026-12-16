@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Softik Inquisitor (@softik_inquisitor) - All Rights Reserved. Proprietary. No copy/mod/redistribution/bundling/AI training (see LICENSE).
 #include "subtick_scroll.h"
 #include "../core/debug_session.h"
+#include "../core/gta_addrs.h"
 
+#include <algorithm>
 #include <windows.h>
 
 namespace mc::sim {
@@ -22,6 +24,8 @@ int16_t g_prevNewL              = 0;
 int16_t g_prevNewR              = 0;
 bool    g_cycleBlockedSubtick   = false;
 int8_t  g_lastObservedSlot      = -1;
+float   g_gpAccumTs             = 0.0f;
+float   g_gpAccumTsNc           = 0.0f;
 
 inline const uint8_t *GetLocalPed()
 {
@@ -176,6 +180,46 @@ void SubtickScrollObserveSlot(bool inSimOnlyTick)
 		}
 		g_lastObservedSlot = slot;
 	} __except (EXCEPTION_EXECUTE_HANDLER) {
+	}
+}
+
+void SubtickGpEventReset()
+{
+	g_gpAccumTs   = 0.0f;
+	g_gpAccumTsNc = 0.0f;
+}
+
+void SubtickGpEventInvoke(void(__cdecl *origFn)(), bool inSimOnlyTick)
+{
+	auto *pTs = reinterpret_cast<float *>(mc::gta::kTimerTimeStep);
+	auto *pNc = reinterpret_cast<float *>(mc::gta::kTimerTimeStepNonClipped);
+	if (inSimOnlyTick) {
+		const float ts = *pTs;
+		const float nc = *pNc;
+		if (ts > 0.0f && ts < 3.0f) g_gpAccumTs   = (std::min)(3.0f, g_gpAccumTs + ts);
+		if (nc > 0.0f && nc < 5.0f) g_gpAccumTsNc = (std::min)(5.0f, g_gpAccumTsNc + nc);
+		return;
+	}
+	const float accTs = g_gpAccumTs;
+	const float accNc = g_gpAccumTsNc;
+	g_gpAccumTs   = 0.0f;
+	g_gpAccumTsNc = 0.0f;
+	if (!origFn) return;
+	if (!(accTs > 0.0f) && !(accNc > 0.0f)) {
+		origFn();
+		return;
+	}
+	const float oTs = *pTs;
+	const float oNc = *pNc;
+	const float nTs = (accTs > 0.0f) ? (std::min)(3.0f, oTs + accTs) : oTs;
+	const float nNc = (accNc > 0.0f) ? (std::min)(5.0f, oNc + accNc) : oNc;
+	if (accTs > 0.0f) *pTs = nTs;
+	if (accNc > 0.0f) *pNc = nNc;
+	__try {
+		origFn();
+	} __finally {
+		if (accTs > 0.0f && *pTs == nTs) *pTs = oTs;
+		if (accNc > 0.0f && *pNc == nNc) *pNc = oNc;
 	}
 }
 

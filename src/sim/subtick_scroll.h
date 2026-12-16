@@ -14,5 +14,7 @@ void SubtickScrollBeforeUpdatePads();
 void SubtickScrollAfterUpdatePads(bool inSimOnlyTick, uint32_t renderSubmitHz);
 bool SubtickScrollHasPending();
 void SubtickScrollObserveSlot(bool inSimOnlyTick);
+void SubtickGpEventReset();
+void SubtickGpEventInvoke(void(__cdecl *origFn)(), bool inSimOnlyTick);
 
 } // namespace mc::sim
