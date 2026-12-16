@@ -11,6 +11,9 @@ bool InstallOcclusionOff();
 
 // Skips redundant CPU day/night vertex color blending (0x5D6850) for Retained GPU buildings & SSE2-accelerates MatFX fallback.
 bool InstallBuildingDnVertColOpt(bool retainedGpuActive = true);
+// True when an external lighting/color mod patched 0x5D6850 (UpdateAtomicVertCols).
+bool IsBuildingDnExternalMod();
+void RefreshBuildingDnExternalMod();
 
 // Replaces GTA:SA's O(N) CModelInfo::GetModelInfo linear scans (0x4C5A20, 0x4C59B0) with an O(1) FLA-safe hash index.
 bool InstallModelInfoHashOpt();

@@ -2,11 +2,13 @@
 #include "cpu_opt_gta.h"
 
 #include "../core/config.h"
+#include "../core/gta_addrs.h"
 #include "../core/job_system.h"
 #include "../core/log.h"
 #include "../core/patch.h"
 #include "../core/rw_types.h"
 #include "../core/sentinel.h"
+#include "../retained/leaf_capture.h"
 
 #include <algorithm>
 #include <atomic>
@@ -71,6 +73,8 @@ bool                g_shadowInstalled    = false;
 bool                g_occlusionInstalled = false;
 bool                g_dnVertColInstalled = false;
 bool                g_dnVertColRetained  = true;
+bool                g_dnVertColExtMod    = false;
+uint8_t             g_dnHookJmp[5]{};
 
 inline int32_t Rel32(const void *from, const void *to)
 {
@@ -149,45 +153,45 @@ bool __cdecl HkStoreStaticShadow(
 	const bool ok = g_origStore(id, type, tex, coors, fwdX, fwdY, sideX, sideY,
 	                            brightness, red, green, blue, shadowDepth, texScale, maxDist, bFromTree, margin);
 	if (!ok) {
-		const int slot = (matchIdx >= 0) ? matchIdx : victimIdx;
-		EmptyShadowEntry &dst = set[slot];
-		dst.id       = id;
-		dst.x        = coors->x;
-		dst.y        = coors->y;
-		dst.z        = coors->z;
-		dst.fx       = fwdX;
-		dst.fy       = fwdY;
-		dst.sx       = sideX;
-		dst.sy       = sideY;
-		dst.depth    = shadowDepth;
-		dst.expireMs = now + kShadowTtl + (((id >> 4) & 127u) * 4u);
-		dst.valid    = 1u;
+		EmptyShadowEntry &dst = set[(matchIdx >= 0) ? matchIdx : victimIdx];
+		dst.id = id; dst.x = coors->x; dst.y = coors->y; dst.z = coors->z;
+		dst.fx = fwdX; dst.fy = fwdY; dst.sx = sideX; dst.sy = sideY; dst.depth = shadowDepth;
+		dst.expireMs = now + kShadowTtl + (((id >> 4) & 127u) * 4u); dst.valid = 1u;
 	} else if (matchIdx >= 0) {
 		set[matchIdx].valid = 0u;
 	}
 	return ok;
 }
 
-void __cdecl HkOcclusionProcess()
-{
-	*reinterpret_cast<int32_t *>(kNumActiveOccluders) = 0;
-}
+void __cdecl HkOcclusionProcess() { *reinterpret_cast<int32_t *>(kNumActiveOccluders) = 0; }
 
 bool __fastcall HkIsEntityOccluded(void *self, void *edx)
 {
-	if (*reinterpret_cast<const int32_t *>(kNumActiveOccluders) == 0)
-		return false;
+	if (*reinterpret_cast<const int32_t *>(kNumActiveOccluders) == 0) return false;
 	return g_origIsOccluded ? g_origIsOccluded(self, edx) : false;
+}
+
+bool IsVanillaBuildingDnPipe(const rw::RxPipeline *pipe)
+{
+	if (!pipe || reinterpret_cast<uintptr_t>(pipe) < 0x10000u ||
+	    pipe->pluginId != rw::kCustomBuildingDnPipeId || pipe->numNodes != 1u ||
+	    reinterpret_cast<uintptr_t>(pipe->nodes) < 0x10000u) return false;
+	const auto *privData = *reinterpret_cast<const uint8_t *const *>(static_cast<const uint8_t *>(pipe->nodes) + 0x14u);
+	if (reinterpret_cast<uintptr_t>(privData) < 0x10000u) return false;
+	auto isGtaCb = [](uintptr_t p) -> bool { return p == 0u || (p >= 0x00401000u && p < 0x00857000u); };
+	const uintptr_t icb  = *reinterpret_cast<const uintptr_t *>(privData + 0x00u);
+	const uintptr_t ricb = *reinterpret_cast<const uintptr_t *>(privData + 0x04u);
+	const uintptr_t lcb  = *reinterpret_cast<const uintptr_t *>(privData + 0x08u);
+	const uintptr_t rcb  = *reinterpret_cast<const uintptr_t *>(privData + 0x0Cu);
+	return rcb == gta::kBuildingDnRenderCB && isGtaCb(icb) && isGtaCb(ricb) && isGtaCb(lcb);
 }
 
 void __cdecl HkUpdateAtomicVertCols(rw::RpAtomic *atomic, float dnBalance)
 {
-	if (!atomic || !atomic->geometry)
-		return;
+	if (!atomic || !atomic->geometry) return;
 	rw::RpGeometry *geom = atomic->geometry;
 	const int32_t extOff = *reinterpret_cast<const int32_t *>(kExtraVertColOffAddr);
-	if (extOff <= 0)
-		return;
+	if (extOff <= 0) return;
 	auto *ext = reinterpret_cast<rw::CDNGeomExtension *>(reinterpret_cast<uint8_t *>(geom) + extOff);
 	ext->currentDNValue = dnBalance;
 
@@ -195,31 +199,25 @@ void __cdecl HkUpdateAtomicVertCols(rw::RpAtomic *atomic, float dnBalance)
 	const auto *dayCols   = reinterpret_cast<const uint8_t *>(ext->dayColTable);
 	auto       *dstCols   = reinterpret_cast<uint8_t *>(geom->preLitLum);
 	const int32_t nVerts  = geom->numVertices;
-	if (!nightCols || !dayCols || !dstCols || nVerts <= 0)
-		return;
+	if (!nightCols || !dayCols || !dstCols || nVerts <= 0) return;
 
-	// Retained L3 already packs both dayCol & nightCol in Mega-VB and blends them on the GPU via camPosDn.w.
-	// Skipping RpGeometryLock(8) + CPU lerp avoids GeometryCache eviction & Mega-VB re-upload on every time tick!
+	// Skip CPU lerp ONLY for atomics that will actually be captured by Retained GPU (vanilla BuildingDN pipeline,
+	// non-native prelit geometry, <=65535 verts, no MatFX); custom pipelines (SkyGFX, Arizona VC) get live preLitLum.
 	if (g_dnVertColRetained && g_cfg.retainedStatic && SentinelLevel() >= DegradeLevel::kL3CoupledRetained &&
-	    geom->mesh && geom->mesh->numMeshes > 0) {
+	    mc::retained::IsBuildingDnRetainedActive() && IsVanillaBuildingDnPipe(atomic->pipeline) &&
+	    (geom->flags & 0x03000000u) == 0u && (geom->flags & rw::kRpGeomPrelit) != 0u && nVerts <= 65535 &&
+	    geom->mesh && geom->mesh->numMeshes > 0 && (geom->mesh->flags & rw::kRpMeshHeaderLinelist) == 0u) {
 		bool hasMatFx = false;
 		const rw::RpMesh *meshes = rw::FirstMesh(geom->mesh);
 		for (uint16_t m = 0; m < geom->mesh->numMeshes; ++m) {
 			const rw::RpMaterial *mat = meshes[m].material;
 			if (!mat) continue;
-			if (mat->pipeline != nullptr) {
-				hasMatFx = true;
-				break;
-			}
+			if (mat->pipeline != nullptr) { hasMatFx = true; break; }
 			uint32_t passMask = 0;
 			memcpy(&passMask, &mat->surfaceProps.specular, sizeof(passMask));
-			if ((passMask & 0x1u) != 0u) {
-				hasMatFx = true;
-				break;
-			}
+			if ((passMask & 0x1u) != 0u) { hasMatFx = true; break; }
 		}
-		if (!hasMatFx)
-			return;
+		if (!hasMatFx) return;
 	}
 
 	reinterpret_cast<RpGeomLockFn>(kRpGeometryLockAddr)(geom, 8);
@@ -270,115 +268,80 @@ void __cdecl HkUpdateAtomicVertCols(rw::RpAtomic *atomic, float dnBalance)
 
 bool InstallStaticShadowCache()
 {
-	if (g_shadowInstalled)
-		return true;
-	if (!g_cfg.staticShadowCache) {
-		LogInfo("StaticShadowCache: disabled in ModernCore.ini");
-		return false;
-	}
-	if (!IsGta10US()) {
-		LogInfo("StaticShadowCache: non-1.0US exe - skipped");
-		return false;
-	}
+	if (g_shadowInstalled) return true;
+	if (!g_cfg.staticShadowCache) { LogInfo("StaticShadowCache: disabled in ModernCore.ini"); return false; }
+	if (!IsGta10US()) { LogInfo("StaticShadowCache: non-1.0US exe - skipped"); return false; }
 	if (GetModuleHandleA("ModernFpsBoost.asi") != nullptr) {
 		LogInfo("StaticShadowCache: ModernFpsBoost.asi detected - skipped to avoid double hook");
 		return false;
 	}
-
 	const auto *fn = reinterpret_cast<const uint8_t *>(kStoreStaticShadow);
-	if (!IsReadableRange(fn, 5)) {
-		LogWarn("StaticShadowCache: 0x%08X unreadable - skipped", static_cast<unsigned>(kStoreStaticShadow));
-		return false;
-	}
+	if (!IsReadableRange(fn, 5)) { LogWarn("StaticShadowCache: 0x%08X unreadable - skipped", static_cast<unsigned>(kStoreStaticShadow)); return false; }
 
 	bool chained = false;
 	if (fn[0] == 0xE9u) {
-		int32_t prevRel = 0;
-		memcpy(&prevRel, fn + 1, 4);
-		const uintptr_t prevTarget = (kStoreStaticShadow + 5u) + static_cast<uintptr_t>(static_cast<intptr_t>(prevRel));
-		g_origStore = reinterpret_cast<StoreStaticShadowFn>(prevTarget);
+		int32_t prevRel = 0; memcpy(&prevRel, fn + 1, 4);
+		g_origStore = reinterpret_cast<StoreStaticShadowFn>((kStoreStaticShadow + 5u) + static_cast<uintptr_t>(static_cast<intptr_t>(prevRel)));
 		chained = true;
 	} else if (fn[0] == 0xA1u && fn[1] == 0x3Cu && fn[2] == 0xF0u && fn[3] == 0xB6u && fn[4] == 0x00u) {
 		auto *tr = static_cast<uint8_t *>(VirtualAlloc(nullptr, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-		if (!tr) {
-			LogWarn("StaticShadowCache: trampoline alloc failed - skipped");
-			return false;
-		}
-		memcpy(tr, fn, 5);
-		tr[5] = 0xE9u;
+		if (!tr) { LogWarn("StaticShadowCache: trampoline alloc failed - skipped"); return false; }
+		memcpy(tr, fn, 5); tr[5] = 0xE9u;
 		const int32_t backRel = Rel32(tr + 5, reinterpret_cast<const void *>(kStoreStaticShadow + 5u));
-		memcpy(tr + 6, &backRel, 4);
-		FlushInstructionCache(GetCurrentProcess(), tr, 10);
+		memcpy(tr + 6, &backRel, 4); FlushInstructionCache(GetCurrentProcess(), tr, 10);
 		g_origStore = reinterpret_cast<StoreStaticShadowFn>(tr);
 	} else {
-		LogInfo("StaticShadowCache: unexpected bytes at 0x70BA00 (%02X %02X %02X %02X %02X) - skipped",
-		        fn[0], fn[1], fn[2], fn[3], fn[4]);
+		LogInfo("StaticShadowCache: unexpected bytes at 0x70BA00 (%02X %02X %02X %02X %02X) - skipped", fn[0], fn[1], fn[2], fn[3], fn[4]);
 		return false;
 	}
-
 	uint8_t jmp[5] = { 0xE9u, 0, 0, 0, 0 };
 	const int32_t rel = Rel32(fn, reinterpret_cast<const void *>(&HkStoreStaticShadow));
 	memcpy(jmp + 1, &rel, 4);
-	if (!PatchBytes(kStoreStaticShadow, nullptr, jmp, 5)) {
-		LogWarn("StaticShadowCache: PatchBytes(0x70BA00) failed");
-		return false;
-	}
-
+	if (!PatchBytes(kStoreStaticShadow, nullptr, jmp, 5)) { LogWarn("StaticShadowCache: PatchBytes(0x70BA00) failed"); return false; }
 	g_shadowInstalled = true;
-	LogInfo("StaticShadowCache: active on CShadows::StoreStaticShadow (chained=%d, ttl=%u ms)",
-	        chained ? 1 : 0, static_cast<unsigned>(kShadowTtl));
+	LogInfo("StaticShadowCache: active on CShadows::StoreStaticShadow (chained=%d, ttl=%u ms)", chained ? 1 : 0, static_cast<unsigned>(kShadowTtl));
 	return true;
 }
 
 bool InstallOcclusionOff()
 {
-	if (g_occlusionInstalled)
-		return true;
-	if (!g_cfg.occlusionOff) {
-		LogInfo("OcclusionOff: disabled in ModernCore.ini");
-		return false;
-	}
-	if (!IsGta10US()) {
-		LogInfo("OcclusionOff: non-1.0US exe - skipped");
-		return false;
-	}
-
-	static constexpr uint8_t kExpect[14] = {
-		0x51, 0xA1, 0x14, 0x29, 0xB7, 0x00, 0x53, 0x55, 0x56, 0x57, 0x33, 0xFF, 0x3B, 0xC7
-	};
+	if (g_occlusionInstalled) return true;
+	if (!g_cfg.occlusionOff) { LogInfo("OcclusionOff: disabled in ModernCore.ini"); return false; }
+	if (!IsGta10US()) { LogInfo("OcclusionOff: non-1.0US exe - skipped"); return false; }
+	static constexpr uint8_t kExpect[14] = { 0x51, 0xA1, 0x14, 0x29, 0xB7, 0x00, 0x53, 0x55, 0x56, 0x57, 0x33, 0xFF, 0x3B, 0xC7 };
 	if (!IsReadableRange(reinterpret_cast<const void *>(kOcclusionProcess), sizeof(kExpect)) ||
 	    memcmp(reinterpret_cast<const void *>(kOcclusionProcess), kExpect, sizeof(kExpect)) != 0) {
 		LogInfo("OcclusionOff: 0x7201C0 already patched or non-standard - skipped");
 		return false;
 	}
-
 	uint8_t jmp[5] = { 0xE9u, 0, 0, 0, 0 };
-	const int32_t rel = Rel32(reinterpret_cast<const void *>(kOcclusionProcess),
-	                          reinterpret_cast<const void *>(&HkOcclusionProcess));
+	const int32_t rel = Rel32(reinterpret_cast<const void *>(kOcclusionProcess), reinterpret_cast<const void *>(&HkOcclusionProcess));
 	memcpy(jmp + 1, &rel, 4);
-	if (!PatchBytes(kOcclusionProcess, nullptr, jmp, 5)) {
-		LogWarn("OcclusionOff: PatchBytes(0x7201C0) failed");
-		return false;
-	}
-
+	if (!PatchBytes(kOcclusionProcess, nullptr, jmp, 5)) { LogWarn("OcclusionOff: PatchBytes(0x7201C0) failed"); return false; }
 	g_occlusionInstalled = true;
-
 	// Also early-out CEntity::IsEntityOccluded (0x71FAE0) before it computes GetBoundCentre -> TransformFromObjectSpace.
 	static constexpr uint8_t kExpectOcc[6] = { 0x81, 0xEC, 0xAC, 0x00, 0x00, 0x00 };
-	const bool occFastOk = PatchTrampoline(kIsEntityOccluded, 6, kExpectOcc,
-	                                       reinterpret_cast<void *>(&HkIsEntityOccluded),
-	                                       reinterpret_cast<void **>(&g_origIsOccluded));
+	const bool occFastOk = PatchTrampoline(kIsEntityOccluded, 6, kExpectOcc, reinterpret_cast<void *>(&HkIsEntityOccluded), reinterpret_cast<void **>(&g_origIsOccluded));
 	LogInfo("OcclusionOff: 2004 PS2 CPU software occlusion disabled (IsEntityOccluded earlyOut=%d)", occFastOk ? 1 : 0);
 	return true;
+}
+
+bool IsBuildingDnExternalMod() { return g_dnVertColExtMod; }
+
+void RefreshBuildingDnExternalMod()
+{
+	if (!g_dnVertColExtMod && g_dnVertColInstalled &&
+	    memcmp(reinterpret_cast<const void *>(kUpdateAtomicDnCols), g_dnHookJmp, 5) != 0) {
+		g_dnVertColExtMod = true;
+		LogInfo("BuildingDnVertColOpt: late external hook on 0x5D6850 detected - switching to live preLitLum");
+	}
 }
 
 bool InstallBuildingDnVertColOpt(bool retainedGpuActive)
 {
 	g_dnVertColRetained = retainedGpuActive;
-	if (g_dnVertColInstalled)
-		return true;
-	if (!IsGta10US())
-		return false;
+	if (g_dnVertColInstalled) return true;
+	if (!IsGta10US()) return false;
 
 	static constexpr uint8_t kExpectDn[16] = {
 		0x83, 0xEC, 0x28, 0x8B, 0x44, 0x24, 0x2C, 0xD9,
@@ -386,7 +349,8 @@ bool InstallBuildingDnVertColOpt(bool retainedGpuActive)
 	};
 	if (!IsReadableRange(reinterpret_cast<const void *>(kUpdateAtomicDnCols), sizeof(kExpectDn)) ||
 	    memcmp(reinterpret_cast<const void *>(kUpdateAtomicDnCols), kExpectDn, sizeof(kExpectDn)) != 0) {
-		LogInfo("BuildingDnVertColOpt: 0x5D6850 prologue mismatch - skipped");
+		g_dnVertColExtMod = true;
+		LogInfo("BuildingDnVertColOpt: 0x5D6850 patched by external mod - using live preLitLum");
 		return false;
 	}
 
@@ -399,8 +363,9 @@ bool InstallBuildingDnVertColOpt(bool retainedGpuActive)
 		return false;
 	}
 
+	memcpy(g_dnHookJmp, jmp, 5);
 	g_dnVertColInstalled = true;
-	LogInfo("BuildingDnVertColOpt: 0x5D6850 hooked (Retained GPU zero-lock skip + SSE2 MatFX fallback)");
+	LogInfo("BuildingDnVertColOpt: 0x5D6850 hooked (Retained GPU zero-lock skip + SSE2 fallback)");
 	return true;
 }
 

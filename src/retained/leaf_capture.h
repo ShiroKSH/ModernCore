@@ -11,5 +11,7 @@ void ShutdownLeafCapture();
 void FlushLeafCaptureBatch();
 void FlushLeafCaptureRigidAndSkinned();
 void OnRetainedDeviceReset();
+// True when LeafCapture actively owns vanilla CCustomBuildingDNPipeline::CustomPipeRenderCB (0x5D6480).
+bool IsBuildingDnRetainedActive();
 
 } // namespace mc::retained

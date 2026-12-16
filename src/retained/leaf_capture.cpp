@@ -18,6 +18,7 @@
 #include "../core/render_debug.h"
 #include "../core/rw_types.h"
 #include "../core/sentinel.h"
+#include "../sim/cpu_opt_gta.h"
 #include "../gfx/d3d11_device9.h"
 
 #include <algorithm>
@@ -766,11 +767,11 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 			const bool isCarPid = atomic && atomic->pipeline && atomic->pipeline->pluginId == rw::kCustomCarEnvMapPipeId;
 			bool matched = false, isDn = false, isBld = false, isCar = false, isMfx = false;
 			if (!g_dev->HasCustomShadersBound() && isGtaCb(icb) && isGtaCb(ricb) && isGtaCb(lcb)) {
-				if (rcb == gta::kBuildingDnRenderCB) { matched = true; isDn = true; isBld = true; }
-				else if (rcb == gta::kBuildingRenderCB) { matched = true; isBld = true; }
-				else if (rcb == gta::kCarEnvMapRenderCB && g_cfg.retainedDynamic) { matched = true; isCar = true; }
-				else if (rcb == gta::kMatFxRenderCB && g_cfg.retainedDynamic) { matched = true; isMfx = true; }
-				else if (rcb == gta::kDefaultRenderCB) { matched = true; }
+				if (rcb == gta::kBuildingDnRenderCB && g_origBuildingDnCb) { matched = true; isDn = true; isBld = true; }
+				else if (rcb == gta::kBuildingRenderCB && g_origBuildingCb) { matched = true; isBld = true; }
+				else if (rcb == gta::kCarEnvMapRenderCB && g_cfg.retainedDynamic && g_origCarEnvMapCb) { matched = true; isCar = true; }
+				else if (rcb == gta::kMatFxRenderCB && g_cfg.retainedDynamic && g_origMatFxCb) { matched = true; isMfx = true; }
+				else if (rcb == gta::kDefaultRenderCB && g_origDefaultCb) { matched = true; }
 			}
 			if (matched) {
 				const rw::RpGeometry *geom = atomic ? atomic->geometry : nullptr;
@@ -843,11 +844,14 @@ void ReadLiveRwEnvLights(mc::gfx::RetainedFrameEnv &env)
 		}
 		const float dn = *reinterpret_cast<const float *>(gta::kDnBalanceParam);
 		env.dnBalance = (std::max)(0.0f, (std::min)(1.0f, dn));
+		mc::sim::RefreshBuildingDnExternalMod();
 	} __except (EXCEPTION_EXECUTE_HANDLER) {
 	}
 }
 
 } // namespace
+
+bool IsBuildingDnRetainedActive() { return g_installed && g_origBuildingDnCb != nullptr; }
 
 void FlushLeafCaptureRigidAndSkinned()
 {
