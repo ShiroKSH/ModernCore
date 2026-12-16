@@ -91,14 +91,18 @@ VsOut WtVSMain(uint vid : SV_VertexID, uint instIdx : TEXCOORD0) {
 	return o;
 }
 
+float4 WtPSOutline(VsOut i) : SV_TARGET {
+	float4 s = g_atlas.Sample(g_samp, i.uv);
+	float outline = s.g * i.shadowAmt * 0.92f;
+	if (outline < 0.01f) discard;
+	return float4(0.0f, 0.0f, 0.0f, outline * i.color.a);
+}
+
 float4 WtPSMain(VsOut i) : SV_TARGET {
 	float4 s = g_atlas.Sample(g_samp, i.uv);
-	float glyph   = s.r;
-	float outline = s.g * i.shadowAmt;
-	float a = max(glyph, outline * 0.92f);
-	if (a < 0.01f) discard;
-	float3 rgb = i.color.rgb * saturate(glyph / max(a, 1e-4f));
-	return float4(rgb, a * i.color.a);
+	float glyph = s.r;
+	if (glyph < 0.01f) discard;
+	return float4(i.color.rgb, glyph * i.color.a);
 }
 )";
 #else
@@ -265,13 +269,16 @@ bool WorldTextGpuRenderer::EnsureResources(uint32_t vpH)
 	}
 	if (!m_dev) return false;
 
-	std::vector<uint8_t> vsBc, psBc;
+	std::vector<uint8_t> vsBc, psOutBc, psBc;
 	if (!CompileHlsl(kWorldTextShaderSrc, sizeof(kWorldTextShaderSrc) - 1, "WtVSMain", "vs_4_0", vsBc) ||
+	    !CompileHlsl(kWorldTextShaderSrc, sizeof(kWorldTextShaderSrc) - 1, "WtPSOutline", "ps_4_0", psOutBc) ||
 	    !CompileHlsl(kWorldTextShaderSrc, sizeof(kWorldTextShaderSrc) - 1, "WtPSMain", "ps_4_0", psBc)) {
 		return false;
 	}
 	ShaderCacheFlush();
 	HRESULT hr = m_dev->CreateVertexShader(vsBc.data(), vsBc.size(), nullptr, &m_vs);
+	if (FAILED(hr)) return false;
+	hr = m_dev->CreatePixelShader(psOutBc.data(), psOutBc.size(), nullptr, &m_psOutline);
 	if (FAILED(hr)) return false;
 	hr = m_dev->CreatePixelShader(psBc.data(), psBc.size(), nullptr, &m_ps);
 	if (FAILED(hr)) return false;
@@ -389,7 +396,7 @@ void WorldTextGpuRenderer::Shutdown()
 	rel(m_atlasSrv); rel(m_atlasTex);
 	for (uint32_t i = 0; i < kInstRing; ++i) { rel(m_instSrv[i]); rel(m_instBuf[i]); }
 	m_instRingIdx = 0u;
-	rel(m_cb); rel(m_identIdsVb); rel(m_il); rel(m_ps); rel(m_vs);
+	rel(m_cb); rel(m_identIdsVb); rel(m_il); rel(m_psOutline); rel(m_ps); rel(m_vs);
 	m_glyphs.clear();
 	m_atlasCpu.clear();
 	m_atlasDirty       = false;
@@ -428,8 +435,12 @@ const WorldTextGpuRenderer::GlyphInfo &WorldTextGpuRenderer::GetOrRasterizeGlyph
 		}
 	}
 
+	static constexpr MAT2 kIdentMat2 = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
+	GLYPHMETRICS gm{};
 	ABC abc{};
-	if (GetCharABCWidthsW(hdc, ch, ch, &abc)) {
+	if (GetGlyphOutlineW(hdc, ch, GGO_METRICS, &gm, 0u, nullptr, &kIdentMat2) != GDI_ERROR && gm.gmCellIncX > 0) {
+		g.advance = static_cast<float>(gm.gmCellIncX);
+	} else if (GetCharABCWidthsW(hdc, ch, ch, &abc)) {
 		g.advance = static_cast<float>(abc.abcA + static_cast<int>(abc.abcB) + abc.abcC);
 	} else {
 		SIZE sz{};
@@ -822,6 +833,12 @@ void WorldTextGpuRenderer::Draw(ID3D11DeviceContext *ctx, const D3DMATRIX &view,
 	ctx->OMSetDepthStencilState(m_dsOff, 0);
 	ctx->RSSetState(m_rsNoCull);
 
+	// 2-pass outline -> fill matches vanilla SA-MP CFonts so a glyph's outline never cuts into the previous glyph.
+	if (m_psOutline) {
+		ctx->PSSetShader(m_psOutline, nullptr, 0);
+		ctx->DrawInstanced(4u, drawInstCount, 0u, drawStartInst);
+	}
+	ctx->PSSetShader(m_ps, nullptr, 0);
 	ctx->DrawInstanced(4u, drawInstCount, 0u, drawStartInst);
 
 	ID3D11ShaderResourceView *nullSrvs[2] = { nullptr, nullptr };

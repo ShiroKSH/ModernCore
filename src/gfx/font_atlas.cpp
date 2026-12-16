@@ -353,8 +353,12 @@ private:
 		}
 
 		GlyphInfo gi{};
+		static constexpr MAT2 kIdentMat2 = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
+		GLYPHMETRICS gm{};
 		ABC abc{};
-		if (GetCharABCWidthsW(m_memDc, ch, ch, &abc)) {
+		if (GetGlyphOutlineW(m_memDc, ch, GGO_METRICS, &gm, 0u, nullptr, &kIdentMat2) != GDI_ERROR && gm.gmCellIncX > 0) {
+			gi.advance = gm.gmCellIncX;
+		} else if (GetCharABCWidthsW(m_memDc, ch, ch, &abc)) {
 			gi.advance = abc.abcA + static_cast<int>(abc.abcB) + abc.abcC;
 		} else {
 			SIZE sz{};

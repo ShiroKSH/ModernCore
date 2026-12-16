@@ -86,6 +86,7 @@ private:
 	bool                      m_useDefaultInstBuf = false;
 	uint32_t                  m_maxGlyphInsts     = kMaxGlyphInsts;
 	ID3D11VertexShader       *m_vs           = nullptr;
+	ID3D11PixelShader        *m_psOutline    = nullptr;
 	ID3D11PixelShader        *m_ps           = nullptr;
 	ID3D11InputLayout        *m_il           = nullptr;
 	ID3D11Buffer             *m_identIdsVb   = nullptr;

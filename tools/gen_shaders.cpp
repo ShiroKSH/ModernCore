@@ -127,6 +127,7 @@ int main(int argc, char **argv)
 		{ "PsLinZMs",                    "ps_4_1", &hbaoMs },
 		{ "PsApplyMs",                   "ps_4_1", &hbaoMs },
 		{ "WtVSMain",                    "vs_4_0", &wtSrc },
+		{ "WtPSOutline",                 "ps_4_0", &wtSrc },
 		{ "WtPSMain",                    "ps_4_0", &wtSrc },
 		{ "OvVSMain",                    "vs_4_0", &ovSrc },
 		{ "OvPSMain",                    "ps_4_0", &ovSrc },
