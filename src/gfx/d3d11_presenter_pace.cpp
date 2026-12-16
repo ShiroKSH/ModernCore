@@ -46,7 +46,7 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 		else if (effGpu < 1.50f && (fps <= 0.0f || fps >= 500.0f)) init = 3u;
 		else if (effGpu < 12.0f) init = 2u;
 		if (hasCef) {
-			const uint32_t cefCap = wsdCool ? 1u : ((effGpu > 0.0f && effGpu < 0.70f) ? 3u : ((effGpu > 0.0f && effGpu < 2.00f) ? 2u : 1u));
+			const uint32_t cefCap = wsdCool ? 1u : ((effGpu > 0.0f && effGpu < 0.70f) ? 3u : ((effGpu > 0.0f && effGpu < 5.00f) ? 2u : 1u));
 			if (init > cefCap) init = cefCap;
 		}
 		m_paceDepthState = (init > maxAllowed) ? maxAllowed : init;
@@ -57,13 +57,13 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 	if (cur > maxAllowed) { m_paceDepthState = maxAllowed; m_paceHoldFrames = 0u; return m_paceDepthState; }
 
 	// Dead-band hysteresis + 16-frame hold prevents queue oscillation.
-	// On non-CEF servers keep 2-in-flight up to 10/14ms for weak GPUs; on CEF servers (Amazing/Arizona) drop to
-	// 1-in-flight above 2.2ms so Chromium WDDM preemption never triggers WSD storms or 30ms Present stalls.
+	// On non-CEF servers keep 2-in-flight up to 10/14ms for weak GPUs; on CEF servers (Amazing/Arizona) keep
+	// 2-in-flight up to 5.0/6.0ms (wsdCool already drops immediately to 1-in-flight on any WSD preemption).
 	uint32_t want = cur;
 	if (cur == 1u) {
-		if (!wsdCool && maxAllowed >= 2u && (hasCef ? (effGpu > 0.0f && effGpu < 1.75f) : (effGpu < 10.0f))) want = 2u;
+		if (!wsdCool && maxAllowed >= 2u && (hasCef ? (effGpu > 0.0f && effGpu < 4.50f) : (effGpu < 10.0f))) want = 2u;
 	} else if (cur == 2u) {
-		if (wsdCool || (hasCef ? (effGpu <= 0.0f || effGpu > 2.20f) : (effGpu > 14.0f))) want = 1u;
+		if (wsdCool || (hasCef ? (effGpu <= 0.0f || effGpu > 6.00f) : (effGpu > 14.0f))) want = 1u;
 		else if (maxAllowed >= 3u && (hasCef ? (effGpu > 0.0f && effGpu < 0.65f) : (effGpu < 1.35f && (fps <= 0.0f || fps >= 540.0f)))) want = 3u;
 	} else if (cur == 3u) {
 		if (wsdCool || (hasCef ? (effGpu <= 0.0f || effGpu > 0.80f) : (effGpu > 1.70f || (fps > 0.0f && fps < 450.0f)))) want = 2u;
