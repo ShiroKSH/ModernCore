@@ -28,6 +28,9 @@ uint32_t GetSubtickTargetHz();
 // True while RunSimOnlyIdle() (PedTick subtick) is executing on SimThread.
 bool IsInSimOnlyTick();
 
+// Returns and resets QPC ticks spent sleeping in PacerWaitUntil() since the last full origIdle().
+int64_t ConsumeSubtickPaceSleepQpc();
+
 // Seamless Subtick -> origIdle exit handoff (called by PublishSimViewToCamera before SubmitSlot).
 bool IsSubtickExiting();
 bool ConsumeSubtickExit();

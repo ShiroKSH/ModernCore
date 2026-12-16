@@ -24,6 +24,8 @@ bool InterpRigidPoseFieldsInternal(const float aPos[3], const float aQ[4], const
                                    float t, float outPos[3], float outQ[4], float outSc[3], bool &outFlip);
 void QuatMulConjBInternal(const float a[4], const float b[4], float out[4]);
 void MulRwMatrixInternal(const rw::RwMatrix &a, const rw::RwMatrix &b, rw::RwMatrix &o);
+bool MatchLocalPedPointInternal(const float (*capBonePos)[3], uint32_t boneCount, bool hasPrevRoot, const float prevRoot[3],
+                                const float worldPos[3], bool hasPrev, const float prevWorld[3], uint8_t &outBoneIdx);
 namespace {
 
 constexpr uintptr_t kPlayerInFocusAddr   = 0x00B7CD74u;
@@ -39,82 +41,53 @@ struct RigidPose {
 };
 
 struct SkeletonReg {
-	const void                 *clump          = nullptr;
-	const rw::RpHAnimHierarchy *hier           = nullptr;
-	const rw::RwFrame          *atomicFrame    = nullptr;
-	uint64_t                    invBindHash    = 0;
-	uint64_t                    lastRegFrameId = 0;
-	uint32_t                    boneCount      = 0;
-	int32_t                     rHandIdx       = -1;
-	bool                        localSpace     = false;
-	bool                        noMats         = false;
-	rw::RwMatrix                invBind[kMaxLocalLiveBones]{};
-	bool                        hasCapBones    = false;
-	RigidPose                   capBones[kMaxLocalLiveBones]{};
-	bool                        hasLastRoot    = false;
-	RigidPose                   lastRoot{};
+	const void *clump = nullptr; const rw::RpHAnimHierarchy *hier = nullptr; const rw::RwFrame *atomicFrame = nullptr;
+	uint64_t invBindHash = 0, lastRegFrameId = 0;
+	uint32_t boneCount = 0; int32_t rHandIdx = -1;
+	bool localSpace = false, noMats = false, hasCapBones = false, hasLastRoot = false, hasPrevCapRoot = false;
+	rw::RwMatrix invBind[kMaxLocalLiveBones]{};
+	RigidPose capBones[kMaxLocalLiveBones]{};
+	RigidPose lastRoot{};
+	float prevCapRootPos[3]{};
 };
 
 struct MotionReg {
-	uint32_t           frameSeq    = 0;
-	const rw::RwFrame *vehRoot     = nullptr;
-	bool               hasCapVeh   = false;
-	RigidPose          capVeh{};
-	uint32_t           attachCount = 0;
-	uint32_t           attachIds[kMaxLocalMotionSlots]{};
-	uint8_t            attachBone[kMaxLocalMotionSlots]{};
-	uint32_t           vehCount    = 0;
-	uint32_t           vehIds[kMaxLocalMotionSlots]{};
+	uint32_t frameSeq = 0, attachCount = 0, vehCount = 0;
+	const rw::RwFrame *vehRoot = nullptr;
+	bool hasCapVeh = false; RigidPose capVeh{};
+	uint32_t attachIds[kMaxLocalMotionSlots]{}, vehIds[kMaxLocalMotionSlots]{};
+	uint8_t attachBone[kMaxLocalMotionSlots]{};
 };
 
 struct FrameAnchor {
-	uint32_t  frameSeq        = 0;
-	bool      hasAttach       = false;
-	uint32_t  attachBoneCount = 0;
-	uint8_t   attachBoneIdx[kMaxLocalAttachBones]{};
+	uint32_t frameSeq = 0, attachBoneCount = 0, attachCount = 0, vehCount = 0;
+	bool hasAttach = false, hasVeh = false, hasPed = false;
+	uint8_t pedBoneCount = 0;
+	uint8_t attachBoneIdx[kMaxLocalAttachBones]{};
 	RigidPose capAttachBone[kMaxLocalAttachBones]{};
-	uint32_t  attachCount     = 0;
-	uint32_t  attachIds[kMaxLocalMotionSlots]{};
-	uint8_t   attachGroup[kMaxLocalMotionSlots]{};
-	bool      hasVeh          = false;
+	uint32_t attachIds[kMaxLocalMotionSlots]{}, vehIds[kMaxLocalMotionSlots]{};
+	uint8_t attachGroup[kMaxLocalMotionSlots]{};
 	RigidPose capVeh{};
-	uint32_t  vehCount        = 0;
-	uint32_t  vehIds[kMaxLocalMotionSlots]{};
+	float capPedBonePos[kMaxLocalLiveBones][3]{};
 };
 
 constexpr uint32_t kAnchorSlots = 8u;
 
 struct LiveSnapshot {
-	uint32_t     boneCount     = 0;
-	int32_t      rHandIdx      = -1;
-	int64_t      publishQpc    = 0;
-	int64_t      periodQpc     = 0;
-	bool         hasPrev       = false;
+	uint32_t boneCount = 0; int32_t rHandIdx = -1;
+	int64_t publishQpc = 0, periodQpc = 0, vehPublishQpc = 0, vehPeriodQpc = 0;
+	bool hasPrev = false, hasWeap = false, hasVeh = false, hasPrevVeh = false;
 	rw::RwMatrix invBind[kMaxLocalLiveBones]{};
-	RigidPose    prevNode[kMaxLocalLiveBones]{};
-	RigidPose    currNode[kMaxLocalLiveBones]{};
-
-	bool         hasWeap       = false;
-
-	bool         hasVeh        = false;
-	bool         hasPrevVeh    = false;
-	int64_t      vehPublishQpc = 0;
-	int64_t      vehPeriodQpc  = 0;
-	RigidPose    prevVeh{};
-	RigidPose    currVeh{};
-
-	FrameAnchor  anchors[kAnchorSlots]{};
+	RigidPose prevNode[kMaxLocalLiveBones]{}, currNode[kMaxLocalLiveBones]{};
+	RigidPose prevVeh{}, currVeh{};
+	FrameAnchor anchors[kAnchorSlots]{};
 };
 
-SkeletonReg           g_reg{};
-MotionReg             g_mreg{};
-bool                  g_preSyncedPed = false, g_preSyncedVeh = false;
-bool                  g_preSyncedPedArticPending = false, g_preRenderRejected = false;
-int64_t               g_emaPedDtQpc = 0, g_emaVehDtQpc = 0;
-std::atomic<uint32_t> g_seq{ 0u };
-std::atomic<bool>     g_active{ false };
-LiveSnapshot          g_snap{};
-int64_t               g_qpcFreq = 0;
+SkeletonReg g_reg{}; MotionReg g_mreg{};
+bool g_preSyncedPed = false, g_preSyncedVeh = false, g_preSyncedPedArticPending = false, g_preRenderRejected = false;
+int64_t g_emaPedDtQpc = 0, g_emaVehDtQpc = 0, g_qpcFreq = 0;
+std::atomic<uint32_t> g_seq{ 0u }; std::atomic<bool> g_active{ false };
+LiveSnapshot g_snap{};
 
 // Lightweight lock-free diagnostics for /mc debug ([7k. LOCAL LIVE POSE])
 std::atomic<uint32_t> g_stOrigSyncs{ 0u }, g_stSubPubs{ 0u };
@@ -173,10 +146,7 @@ inline void AtomicMaxU32(std::atomic<uint32_t> &a, uint32_t v)
 	while (v > cur && !a.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {}
 }
 
-inline void QuatDeltaVecDeg(const float cur[4], const float prev[4], float outVec[3], float &outDeg)
-{
-	QuatDeltaVecDegInternal(cur, prev, outVec, outDeg);
-}
+inline void QuatDeltaVecDeg(const float cur[4], const float prev[4], float outVec[3], float &outDeg) { QuatDeltaVecDegInternal(cur, prev, outVec, outDeg); }
 
 inline void TrackPoseRt(RtPoseTracker &t, const float curPos[3], const float curQ[4], int64_t nowQpc,
                         uint8_t kind, float alpha, float ageMs, float extraCm,
@@ -231,11 +201,7 @@ inline void TrackPoseRt(RtPoseTracker &t, const float curPos[3], const float cur
 inline int64_t QpcNow() { LARGE_INTEGER li{}; QueryPerformanceCounter(&li); return li.QuadPart; }
 inline void EnsureQpcFreq() { if (g_qpcFreq == 0) { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); g_qpcFreq = (f.QuadPart > 0) ? f.QuadPart : 10000000LL; } }
 
-inline void MatrixToRigidPose(const rw::RwMatrix &m, RigidPose &out)
-{
-	MatrixToQuatPosScaleInternal(m, out.pos, out.quat, out.scale, out.flipped);
-}
-
+inline void MatrixToRigidPose(const rw::RwMatrix &m, RigidPose &out) { MatrixToQuatPosScaleInternal(m, out.pos, out.quat, out.scale, out.flipped); }
 inline void RigidPoseToMatrix(const RigidPose &p, rw::RwMatrix &m) { RigidPoseToMatrixInternal(p.pos, p.quat, p.scale, p.flipped, m); }
 inline float MapSmoothAlphaPose(float rawA)
 {
@@ -247,8 +213,7 @@ inline float MapSmoothAlphaPose(float rawA)
 }
 inline void InterpRigidPose(const RigidPose &a, const RigidPose &b, float t, RigidPose &out)
 {
-	if (!InterpRigidPoseFieldsInternal(a.pos, a.quat, a.scale, a.flipped, b.pos, b.quat, b.scale, b.flipped, t, out.pos, out.quat, out.scale, out.flipped))
-		out = b;
+	if (!InterpRigidPoseFieldsInternal(a.pos, a.quat, a.scale, a.flipped, b.pos, b.quat, b.scale, b.flipped, t, out.pos, out.quat, out.scale, out.flipped)) out = b;
 }
 
 inline void QuatMulConjB(const float a[4], const float b[4], float out[4]) { QuatMulConjBInternal(a, b, out); }
@@ -463,7 +428,7 @@ bool RegisterLocalPedSkeleton(const void *clump, const rw::RpHAnimHierarchy *hie
 			}
 		} __except (EXCEPTION_EXECUTE_HANDLER) { g_reg.rHandIdx = -1; }
 		g_active.store(false, std::memory_order_relaxed);
-		g_reg.hasCapBones = false; g_reg.hasLastRoot = false; g_preSyncedPedArticPending = false;
+		g_reg.hasCapBones = false; g_reg.hasLastRoot = false; g_reg.hasPrevCapRoot = false; g_preSyncedPedArticPending = false;
 	}
 	const bool wantPrePub = !changed && !g_preSyncedPed && !g_preRenderRejected && mc::sim::IsSubtickEngineActive() && !mc::sim::IsSubtickExiting() && g_active.load(std::memory_order_relaxed);
 	const bool wantArtic  = !changed && g_preSyncedPedArticPending && g_snap.boneCount == boneCount;
@@ -500,6 +465,8 @@ bool RegisterLocalPedSkeleton(const void *clump, const rw::RpHAnimHierarchy *hie
 
 void BeginLocalLiveMotionFrame(const rw::RwFrame *localVehRoot)
 {
+	if (g_reg.hasCapBones && g_reg.boneCount > 0u) { memcpy(g_reg.prevCapRootPos, g_reg.capBones[0].pos, 12u); g_reg.hasPrevCapRoot = true; }
+	else g_reg.hasPrevCapRoot = false;
 	g_mreg.vehRoot = localVehRoot; g_mreg.attachCount = 0; g_mreg.vehCount = 0; g_mreg.hasCapVeh = false; g_reg.hasCapBones = false;
 	RefreshLocalVehOccupants(localVehRoot);
 	if (localVehRoot) { __try { g_mreg.hasCapVeh = SampleFramePose(localVehRoot, g_mreg.capVeh); } __except (EXCEPTION_EXECUTE_HANDLER) { g_mreg.hasCapVeh = false; } }
@@ -576,8 +543,12 @@ void SyncLocalLivePoseFrameSeq(uint32_t frameSeq, int64_t overridePubQpc, int64_
 	const uint32_t s = g_seq.load(std::memory_order_relaxed);
 	g_seq.store(s + 1u, std::memory_order_release);
 	FrameAnchor &anc = g_snap.anchors[frameSeq & (kAnchorSlots - 1u)];
-	anc.frameSeq = frameSeq; anc.hasAttach = false; anc.attachBoneCount = 0u; anc.attachCount = 0u; anc.hasVeh = false; anc.vehCount = 0u;
+	anc.frameSeq = frameSeq; anc.hasAttach = false; anc.attachBoneCount = 0u; anc.attachCount = 0u; anc.hasVeh = false; anc.vehCount = 0u; anc.hasPed = false; anc.pedBoneCount = 0u;
 	if (subAct && !prePed && hasCurNodes) AdvancePedSnapLocked(curNodes, g_reg.boneCount, nowQpc, overridePeriodQpc);
+	if (g_reg.hasCapBones && g_reg.boneCount > 0u && g_reg.boneCount <= kMaxLocalLiveBones) {
+		anc.hasPed = true; anc.pedBoneCount = static_cast<uint8_t>(g_reg.boneCount);
+		for (uint32_t b = 0; b < g_reg.boneCount; ++b) memcpy(anc.capPedBonePos[b], g_reg.capBones[b].pos, 12u);
+	}
 	if (g_reg.hasCapBones && g_mreg.attachCount > 0u && g_reg.boneCount > 0u) {
 		for (uint32_t i = 0; i < g_mreg.attachCount; ++i) {
 			const uint8_t b = g_mreg.attachBone[i];
@@ -754,13 +725,13 @@ void ResetLocalLivePose()
 	g_active.store(false, std::memory_order_relaxed);
 	g_rtTrackGen.fetch_add(1u, std::memory_order_release);
 	g_preSyncedPed = false; g_preSyncedVeh = false; g_preSyncedPedArticPending = false; g_preRenderRejected = false;
-	g_reg.clump = nullptr; g_reg.hier = nullptr; g_reg.boneCount = 0; g_reg.hasCapBones = false; g_reg.hasLastRoot = false;
+	g_reg.clump = nullptr; g_reg.hier = nullptr; g_reg.boneCount = 0; g_reg.hasCapBones = false; g_reg.hasLastRoot = false; g_reg.hasPrevCapRoot = false;
 	g_mreg.vehRoot = nullptr; g_mreg.hasCapVeh = false; g_mreg.attachCount = 0; g_mreg.vehCount = 0;
 	RefreshLocalVehOccupants(nullptr);
 	const uint32_t s = g_seq.load(std::memory_order_relaxed);
 	g_seq.store(s + 1u, std::memory_order_release);
 	g_snap.boneCount = 0; g_snap.publishQpc = 0; g_snap.vehPublishQpc = 0; g_snap.hasPrev = false; g_snap.hasWeap = false; g_snap.hasVeh = false;
-	for (auto &a : g_snap.anchors) { a.frameSeq = 0; a.hasAttach = false; a.hasVeh = false; }
+	for (auto &a : g_snap.anchors) { a.frameSeq = 0; a.hasAttach = false; a.hasVeh = false; a.hasPed = false; a.pedBoneCount = 0u; }
 	g_seq.store(s + 2u, std::memory_order_release);
 }
 
@@ -956,14 +927,42 @@ bool EvalRtVehDelta(uint32_t frameSeq, LiveRigidDelta &outDelta, int64_t nowQpc,
 	return true;
 }
 
-bool ReadLocalVehicleLiveDelta(uint32_t frameSeq, uint32_t *outIds, uint32_t &outCount, LiveRigidDelta &outDelta, int64_t nowQpc)
+bool ReadLocalVehicleLiveDelta(uint32_t frameSeq, uint32_t *outIds, uint32_t &outCount, LiveRigidDelta &outDelta, int64_t nowQpc) { return outIds && EvalRtVehDelta(frameSeq, outDelta, nowQpc, outIds, &outCount); }
+bool ReadLocalVehicleLiveDeltaOnly(uint32_t frameSeq, LiveRigidDelta &outDelta, int64_t nowQpc) { return EvalRtVehDelta(frameSeq, outDelta, nowQpc, nullptr, nullptr); }
+
+bool MatchLocalPedSimPoint(const float worldPos[3], bool hasPrev, const float prevWorld[3], uint8_t &outBoneIdx)
 {
-	return outIds && EvalRtVehDelta(frameSeq, outDelta, nowQpc, outIds, &outCount);
+	if (!g_reg.hasCapBones || g_reg.boneCount == 0u || g_reg.boneCount > kMaxLocalLiveBones) return false;
+	float capPos[kMaxLocalLiveBones][3]{};
+	for (uint32_t b = 0; b < g_reg.boneCount; ++b) memcpy(capPos[b], g_reg.capBones[b].pos, 12u);
+	return MatchLocalPedPointInternal(capPos, g_reg.boneCount, g_reg.hasPrevCapRoot, g_reg.prevCapRootPos, worldPos, hasPrev, prevWorld, outBoneIdx);
 }
 
-bool ReadLocalVehicleLiveDeltaOnly(uint32_t frameSeq, LiveRigidDelta &outDelta, int64_t nowQpc)
+bool ReadLocalPedLiveBoneDeltaOnly(uint32_t frameSeq, uint32_t boneIdx, float outDeltaPos[3], int64_t nowQpc)
 {
-	return EvalRtVehDelta(frameSeq, outDelta, nowQpc, nullptr, nullptr);
+	if (frameSeq == 0u || !outDeltaPos || !HasLocalLivePose()) return false;
+	EnsureQpcFreq();
+	if (!LatchRtSnap(nowQpc)) return false;
+	const FrameAnchor &anc = g_rtSnap.anchors[frameSeq & (kAnchorSlots - 1u)];
+	if (anc.frameSeq != frameSeq || !anc.hasPed || anc.pedBoneCount == 0u || g_rtSnap.boneCount == 0u) return false;
+	const int64_t pubQpc = g_rtSnap.publishQpc, perQpc = g_rtSnap.periodQpc;
+	if (pubQpc <= 0 || (nowQpc - pubQpc) > (g_qpcFreq * 150LL) / 1000LL) return false;
+	const float alpha = (g_rtSnap.hasPrev && perQpc > 0)
+		? MapSmoothAlphaPose(static_cast<float>(static_cast<double>(nowQpc - pubQpc) / static_cast<double>(perQpc))) : 1.0f;
+	const bool aimLock = mc::input::Camera1000Hz::Instance().IsRtLocalAiming();
+	const float tArt = (std::min)(alpha, 1.0f);
+	float rootEx[3]{};
+	if (g_rtSnap.hasPrev) EvalRootShift(g_rtSnap.prevNode[0], g_rtSnap.currNode[0], aimLock ? (alpha - 1.0f) : ((alpha > 1.0f) ? (alpha - 1.0f) : 0.0f), rootEx);
+	const uint32_t bi = (boneIdx < g_rtSnap.boneCount && boneIdx < anc.pedBoneCount) ? boneIdx : 0u;
+	RigidPose live{};
+	if (!aimLock && g_rtSnap.hasPrev && fabsf(tArt - 1.0f) > 1e-4f) InterpRigidPose(g_rtSnap.prevNode[bi], g_rtSnap.currNode[bi], tArt, live);
+	else live = g_rtSnap.currNode[bi];
+	const float dx = (live.pos[0] + rootEx[0]) - anc.capPedBonePos[bi][0];
+	const float dy = (live.pos[1] + rootEx[1]) - anc.capPedBonePos[bi][1];
+	const float dz = (live.pos[2] + rootEx[2]) - anc.capPedBonePos[bi][2];
+	if (dx * dx + dy * dy + dz * dz > 16.0f) return false;
+	outDeltaPos[0] = dx; outDeltaPos[1] = dy; outDeltaPos[2] = dz;
+	return true;
 }
 
 void ResetLocalLivePoseStats()

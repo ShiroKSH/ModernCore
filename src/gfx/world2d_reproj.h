@@ -12,6 +12,7 @@ class FrameCmdBuffer;
 
 constexpr uint32_t kMaxWorld2DAnchors = 511u; // Slot 0 = identity (static HUD), 1..511 = 3D anchors
 constexpr uint32_t kW2DFlagLocalVeh   = 0x20u; // Welded to localOrContactVeh 100+ Hz live rigid frame
+constexpr uint32_t kW2DFlagLocalPed   = 0x40u; // Welded to local ped bone 100+ Hz live pose (bits 8..15 = boneIdx)
 
 enum World2DAnchorKind : uint32_t {
 	kW2DKindNone       = 0u,

@@ -883,24 +883,12 @@ bool InstallIm3DCapture(mc::gfx::ProxyD3D11Device9 *dev)
 	static constexpr uint8_t kExpTri[6]       = { 0x8B, 0x0D, 0x24, 0x7B, 0xC9, 0x00 };
 	static constexpr uint8_t kExpEnd[6]       = { 0x8B, 0x15, 0x78, 0xC0, 0xC9, 0x00 };
 
-	const bool okT = PatchTrampoline(gta::kRwIm3DTransform, 7, kExpTransform,
-	                                 reinterpret_cast<void *>(&hkRwIm3DTransform),
-	                                 reinterpret_cast<void **>(&g_origTransform));
-	const bool okI = PatchTrampoline(gta::kRwIm3DRenderIndexedPrim, 5, kExpIdx,
-	                                 reinterpret_cast<void *>(&hkRwIm3DRenderIndexedPrimitive),
-	                                 reinterpret_cast<void **>(&g_origRenderIdx));
-	const bool okP = PatchTrampoline(gta::kRwIm3DRenderPrim, 6, kExpPrim,
-	                                 reinterpret_cast<void *>(&hkRwIm3DRenderPrimitive),
-	                                 reinterpret_cast<void **>(&g_origRenderPrim));
-	const bool okL = PatchTrampoline(gta::kRwIm3DRenderLine, 5, kExpLine,
-	                                 reinterpret_cast<void *>(&hkRwIm3DRenderLine),
-	                                 reinterpret_cast<void **>(&g_origRenderLine));
-	const bool okR = PatchTrampoline(gta::kRwIm3DRenderTriangle, 6, kExpTri,
-	                                 reinterpret_cast<void *>(&hkRwIm3DRenderTriangle),
-	                                 reinterpret_cast<void **>(&g_origRenderTri));
-	const bool okE = PatchTrampoline(gta::kRwIm3DEnd, 6, kExpEnd,
-	                                 reinterpret_cast<void *>(&hkRwIm3DEnd),
-	                                 reinterpret_cast<void **>(&g_origEnd));
+	const bool okT = PatchTrampoline(gta::kRwIm3DTransform, 7, kExpTransform, reinterpret_cast<void *>(&hkRwIm3DTransform), reinterpret_cast<void **>(&g_origTransform));
+	const bool okI = PatchTrampoline(gta::kRwIm3DRenderIndexedPrim, 5, kExpIdx, reinterpret_cast<void *>(&hkRwIm3DRenderIndexedPrimitive), reinterpret_cast<void **>(&g_origRenderIdx));
+	const bool okP = PatchTrampoline(gta::kRwIm3DRenderPrim, 6, kExpPrim, reinterpret_cast<void *>(&hkRwIm3DRenderPrimitive), reinterpret_cast<void **>(&g_origRenderPrim));
+	const bool okL = PatchTrampoline(gta::kRwIm3DRenderLine, 5, kExpLine, reinterpret_cast<void *>(&hkRwIm3DRenderLine), reinterpret_cast<void **>(&g_origRenderLine));
+	const bool okR = PatchTrampoline(gta::kRwIm3DRenderTriangle, 6, kExpTri, reinterpret_cast<void *>(&hkRwIm3DRenderTriangle), reinterpret_cast<void **>(&g_origRenderTri));
+	const bool okE = PatchTrampoline(gta::kRwIm3DEnd, 6, kExpEnd, reinterpret_cast<void *>(&hkRwIm3DEnd), reinterpret_cast<void **>(&g_origEnd));
 
 	g_installed  = okT && okI && okP && okE;
 	g_hasSkyGrad = (GetModuleHandleA("skygrad.asi") != nullptr);
@@ -911,19 +899,27 @@ bool InstallIm3DCapture(mc::gfx::ProxyD3D11Device9 *dev)
 		static constexpr uint8_t kExpRadMap[6]   = { 0x83, 0xEC, 0x2C, 0x53, 0x55, 0x56 };
 		static constexpr uint8_t kExpRadBlips[6] = { 0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8 };
 		static constexpr uint8_t kExpHudDraw[7]  = { 0x80, 0x3D, 0x88, 0x30, 0xA4, 0x00, 0x01 };
-		okRadMap   = PatchTrampoline(gta::kRadarDrawMap, 6, kExpRadMap,
-		                             reinterpret_cast<void *>(&hkRadarDrawMap),
-		                             reinterpret_cast<void **>(&g_origRadarDrawMap));
-		okRadBlips = PatchTrampoline(gta::kRadarDrawBlips, 6, kExpRadBlips,
-		                             reinterpret_cast<void *>(&hkRadarDrawBlips),
-		                             reinterpret_cast<void **>(&g_origRadarDrawBlips));
+		okRadMap = PatchTrampoline(gta::kRadarDrawMap, 6, kExpRadMap, reinterpret_cast<void *>(&hkRadarDrawMap), reinterpret_cast<void **>(&g_origRadarDrawMap));
+		// Check CHud::DrawRadar -> jmp CRadar::DrawBlips tail-jump first in case a mod redirected it away from 0x588050,
+		// otherwise hook 0x588050 (chaining E9/EB-F9/push-ret/jmp-[mem]) and fall back to the tail-jump on exotic prologues.
+		uint8_t curBlipJmp[5]{};
+		uintptr_t tailTgt = 0;
+		const bool hasTailJmp = SafeReadBytes(reinterpret_cast<const void *>(gta::kHudDrawRadarJmpBlips), curBlipJmp, 5) && curBlipJmp[0] == 0xE9u;
+		if (hasTailJmp) {
+			int32_t rel = 0; memcpy(&rel, curBlipJmp + 1, 4);
+			tailTgt = gta::kHudDrawRadarJmpBlips + 5u + static_cast<intptr_t>(rel);
+		}
+		if (hasTailJmp && tailTgt != gta::kRadarDrawBlips && IsExecutableCodeAddr(tailTgt))
+			okRadBlips = PatchTrampoline(gta::kHudDrawRadarJmpBlips, 5, nullptr, reinterpret_cast<void *>(&hkRadarDrawBlips), reinterpret_cast<void **>(&g_origRadarDrawBlips));
+		if (!okRadBlips)
+			okRadBlips = PatchTrampoline(gta::kRadarDrawBlips, 6, kExpRadBlips, reinterpret_cast<void *>(&hkRadarDrawBlips), reinterpret_cast<void **>(&g_origRadarDrawBlips));
+		if (!okRadBlips && hasTailJmp && IsExecutableCodeAddr(tailTgt))
+			okRadBlips = PatchTrampoline(gta::kHudDrawRadarJmpBlips, 5, nullptr, reinterpret_cast<void *>(&hkRadarDrawBlips), reinterpret_cast<void **>(&g_origRadarDrawBlips));
 		uint8_t curHud[7]{};
 		if (SafeReadBytes(reinterpret_cast<const void *>(gta::kHudDraw), curHud, 7) &&
 		    (curHud[0] == 0xE9u || memcmp(curHud, kExpHudDraw, 7) == 0)) {
-			okHud = PatchTrampoline(gta::kHudDraw, (curHud[0] == 0xE9u) ? 5u : 7u,
-			                        (curHud[0] == 0xE9u) ? nullptr : kExpHudDraw,
-			                        reinterpret_cast<void *>(&hkHudDraw),
-			                        reinterpret_cast<void **>(&g_origHudDraw));
+			okHud = PatchTrampoline(gta::kHudDraw, (curHud[0] == 0xE9u) ? 5u : 7u, (curHud[0] == 0xE9u) ? nullptr : kExpHudDraw,
+			                        reinterpret_cast<void *>(&hkHudDraw), reinterpret_cast<void **>(&g_origHudDraw));
 		}
 		static constexpr uint8_t kExpBeam[6]    = { 0x81, 0xEC, 0x94, 0x00, 0x00, 0x00 };
 		static constexpr uint8_t kExpReflT[5]   = { 0xF6, 0x44, 0x24, 0x08, 0x01 };

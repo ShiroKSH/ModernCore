@@ -170,6 +170,53 @@ bool EvalLocalVehLiveDeltaForPoint(uint32_t frameSeq, const float inPos[3], int6
 	return true;
 }
 
+bool EvalLocalPedLiveDeltaForPoint(uint32_t frameSeq, uint32_t boneIdx, const float inPos[3], int64_t nowQpc, float outPos[3])
+{
+	if (!inPos || !outPos) return false;
+	float dPos[3]{};
+	if (!ReadLocalPedLiveBoneDeltaOnly(frameSeq, boneIdx, dPos, nowQpc)) return false;
+	outPos[0] = inPos[0] + dPos[0];
+	outPos[1] = inPos[1] + dPos[1];
+	outPos[2] = inPos[2] + dPos[2];
+	return true;
+}
+
+bool MatchLocalPedPointInternal(const float (*capBonePos)[3], uint32_t boneCount, bool hasPrevRoot, const float prevRoot[3],
+                                const float worldPos[3], bool hasPrev, const float prevWorld[3], uint8_t &outBoneIdx)
+{
+	if (!capBonePos || boneCount == 0u || boneCount > kMaxLocalLiveBones || !worldPos) return false;
+	float bestD2 = 1e9f;
+	uint32_t bestB = 0u;
+	for (uint32_t b = 0; b < boneCount; ++b) {
+		const float dx = worldPos[0] - capBonePos[b][0];
+		const float dy = worldPos[1] - capBonePos[b][1];
+		const float dz = worldPos[2] - capBonePos[b][2];
+		const float d2 = dx * dx + dy * dy + dz * dz;
+		if (d2 < bestD2) { bestD2 = d2; bestB = b; }
+	}
+	if (bestD2 > 0.36f) return false; // > 60 cm from every local ped bone
+	if (hasPrev && prevWorld && hasPrevRoot && prevRoot) {
+		const float adx = worldPos[0] - prevWorld[0], ady = worldPos[1] - prevWorld[1], adz = worldPos[2] - prevWorld[2];
+		const float pdx = capBonePos[0][0] - prevRoot[0], pdy = capBonePos[0][1] - prevRoot[1], pdz = capBonePos[0][2] - prevRoot[2];
+		const float ancMoveSq = adx * adx + ady * ady + adz * adz;
+		const float pedMoveSq = pdx * pdx + pdy * pdy + pdz * pdz;
+		if (pedMoveSq >= 4e-4f) {
+			// Local ped moved >= 2 cm this origIdle: reject stationary 3D labels & differently-moving players.
+			if (ancMoveSq < 1e-4f) return false;
+			const float ex = adx - pdx, ey = ady - pdy, ez = adz - pdz;
+			if (ex * ex + ey * ey + ez * ez > 0.16f) return false;
+			if (pedMoveSq >= 0.01f && (adx * pdx + ady * pdy + adz * pdz) <= 0.0f) return false;
+		} else {
+			if (ancMoveSq >= 0.01f) return false; // another entity walked past stationary local ped
+			if (bestD2 > 0.0625f) return false;   // stationary: require <= 25 cm to a bone (BoneHP is at ~0 cm)
+		}
+	} else {
+		if (bestD2 > 0.09f) return false; // frame-1: require <= 30 cm to a local ped bone
+	}
+	outBoneIdx = static_cast<uint8_t>(bestB);
+	return true;
+}
+
 void QuatDeltaVecDegInternal(const float cur[4], const float prev[4], float outVec[3], float &outDeg)
 {
 	const float bx = -prev[0], by = -prev[1], bz = -prev[2], bw = prev[3];

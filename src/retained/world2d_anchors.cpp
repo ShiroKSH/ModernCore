@@ -431,6 +431,11 @@ void World2DAnchorCollector::FinalizeAndSubmit(mc::gfx::ProxyD3D11Device9 *dev,
 			mt.GetDeltaNegPos(mid, a.negDeltaPos);
 			if (IsLocalVehicleMotionId(mid)) a.flags |= mc::gfx::kW2DFlagLocalVeh;
 		}
+		if ((a.flags & mc::gfx::kW2DFlagLocalVeh) == 0u) {
+			uint8_t pedBone = 0u;
+			if (MatchLocalPedSimPoint(c.worldPos, foundPrev, prevW, pedBone))
+				a.flags |= mc::gfx::kW2DFlagLocalPed | (static_cast<uint32_t>(pedBone) << 8u);
+		}
 
 		m_outAnchors.push_back(a);
 		m_outScreenGrid.Insert2D(static_cast<uint16_t>(m_outAnchors.size()), a.screenPos[0], a.screenPos[1]);
@@ -463,6 +468,11 @@ void World2DAnchorCollector::FinalizeAndSubmit(mc::gfx::ProxyD3D11Device9 *dev,
 		if (p.motionId != 0u) {
 			mt.GetDeltaNegPos(p.motionId, a.negDeltaPos);
 			if (IsLocalVehicleMotionId(p.motionId)) a.flags |= mc::gfx::kW2DFlagLocalVeh;
+		}
+		if ((a.flags & mc::gfx::kW2DFlagLocalVeh) == 0u) {
+			uint8_t pedBone = 0u;
+			if (MatchLocalPedSimPoint(p.worldPos, false, nullptr, pedBone))
+				a.flags |= mc::gfx::kW2DFlagLocalPed | (static_cast<uint32_t>(pedBone) << 8u);
 		}
 		m_outAnchors.push_back(a);
 		m_outScreenGrid.Insert2D(static_cast<uint16_t>(m_outAnchors.size()), sx, sy);

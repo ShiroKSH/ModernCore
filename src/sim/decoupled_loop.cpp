@@ -608,16 +608,22 @@ void DecoupledLoop::PaceBeforeTimerUpdate()
 	m_targetPeriodQpc = (periodHz > 0u) ? (m_qpcFreq / static_cast<int64_t>(periodHz)) : (m_qpcFreq / 1000LL);
 
 	const int64_t now = QpcNow();
+	const bool    subActive   = IsSubtickEngineActive();
+	const int64_t subSleepQpc = ConsumeSubtickPaceSleepQpc();
 	if (m_lastTickQpc > 0) {
-		const float workMs = static_cast<float>(static_cast<double>(now - m_lastTickQpc) * 1000.0 /
+		const int64_t elapsedQpc = now - m_lastTickQpc;
+		const int64_t activeQpc  = (subSleepQpc > 0) ? ((elapsedQpc > subSleepQpc) ? (elapsedQpc - subSleepQpc) : 0LL) : elapsedQpc;
+		const float workMs = static_cast<float>(static_cast<double>(activeQpc) * 1000.0 /
 		                                        static_cast<double>(m_qpcFreq));
 		if (workMs >= 0.0f && workMs < 100.0f) {
 			m_simWorkMsAccum += workMs;
 			++m_simWorkSamples;
 		}
 	}
-	if (hz == 0u || IsSubtickEngineActive()) {
-		m_lastPaceMs  = 0.0f;
+	if (hz == 0u || subActive) {
+		m_lastPaceMs  = (subActive && subSleepQpc > 0 && m_qpcFreq > 0)
+			? static_cast<float>(static_cast<double>(subSleepQpc) * 1000.0 / static_cast<double>(m_qpcFreq))
+			: 0.0f;
 		m_lastTickQpc = now;
 		m_nextTickQpc = now;
 		++m_fpsTicks;

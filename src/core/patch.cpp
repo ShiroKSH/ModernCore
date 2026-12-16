@@ -396,7 +396,8 @@ bool PatchTrampoline(uintptr_t addr, size_t copyLen, const uint8_t *expect, void
 	if (!IsReadableRange(target, copyLen))
 		return false;
 
-	// If another mod already placed an E9 jump at addr, chain cleanly onto its target.
+	// If another mod already placed a detour at addr (E9 rel32, EB F9 hotpatch, push+ret, or jmp [mem32]),
+	// chain cleanly onto its target so both mods coexist.
 	if (target[0] == 0xE9) {
 		int32_t oldRel = 0;
 		memcpy(&oldRel, target + 1, 4);
@@ -406,6 +407,42 @@ bool PatchTrampoline(uintptr_t addr, size_t copyLen, const uint8_t *expect, void
 		const int32_t rel = Rel32(addr, reinterpret_cast<uintptr_t>(hook));
 		memcpy(jmp + 1, &rel, 4);
 		return PatchBytes(addr, nullptr, jmp, 5);
+	}
+	if (target[0] == 0xEB && target[1] == 0xF9 && IsReadableRange(target - 5, 5) && target[-5] == 0xE9) {
+		int32_t oldRel = 0;
+		memcpy(&oldRel, target - 4, 4);
+		const uintptr_t oldTgt = addr + static_cast<intptr_t>(oldRel);
+		if (IsExecutableCodeAddr(oldTgt)) {
+			if (origTrampoline) *origTrampoline = reinterpret_cast<void *>(oldTgt);
+			uint8_t jmp[5] = { 0xE9 };
+			const int32_t rel = Rel32(addr - 5u, reinterpret_cast<uintptr_t>(hook));
+			memcpy(jmp + 1, &rel, 4);
+			return PatchBytes(addr - 5u, nullptr, jmp, 5);
+		}
+	}
+	if (copyLen >= 6 && target[0] == 0x68 && target[5] == 0xC3) {
+		uintptr_t oldTgt = 0;
+		memcpy(&oldTgt, target + 1, 4);
+		if (IsExecutableCodeAddr(oldTgt)) {
+			if (origTrampoline) *origTrampoline = reinterpret_cast<void *>(oldTgt);
+			uint8_t jmp[6] = { 0xE9, 0, 0, 0, 0, 0x90 };
+			const int32_t rel = Rel32(addr, reinterpret_cast<uintptr_t>(hook));
+			memcpy(jmp + 1, &rel, 4);
+			return PatchBytes(addr, nullptr, jmp, 6);
+		}
+	}
+	if (copyLen >= 6 && target[0] == 0xFF && target[1] == 0x25) {
+		uintptr_t slotAddr = 0, oldTgt = 0;
+		memcpy(&slotAddr, target + 2, 4);
+		if (IsReadableRange(reinterpret_cast<const void *>(slotAddr), 4) &&
+		    SafeReadBytes(reinterpret_cast<const void *>(slotAddr), &oldTgt, 4) &&
+		    IsExecutableCodeAddr(oldTgt)) {
+			if (origTrampoline) *origTrampoline = reinterpret_cast<void *>(oldTgt);
+			uint8_t jmp[6] = { 0xE9, 0, 0, 0, 0, 0x90 };
+			const int32_t rel = Rel32(addr, reinterpret_cast<uintptr_t>(hook));
+			memcpy(jmp + 1, &rel, 4);
+			return PatchBytes(addr, nullptr, jmp, 6);
+		}
 	}
 
 	if (expect && memcmp(target, expect, copyLen) != 0)

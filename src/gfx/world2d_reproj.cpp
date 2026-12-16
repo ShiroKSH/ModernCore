@@ -799,9 +799,9 @@ void World2DReproj::UploadDeltaCb(ID3D11DeviceContext *ctx, const D3DMATRIX &liv
 {
 	if (!ctx || !m_cbDelta || !m_active)
 		return;
-	const bool hasLiveVeh = (frameSeq != 0u) && mc::retained::HasLocalLivePose();
+	const bool hasLive = (frameSeq != 0u) && mc::retained::HasLocalLivePose();
 	int64_t evalQpc = 0;
-	if (hasLiveVeh) {
+	if (hasLive) {
 		evalQpc = mc::input::Camera1000Hz::Instance().LastRtEvalQpc();
 		if (evalQpc <= 0) { LARGE_INTEGER li{}; QueryPerformanceCounter(&li); evalQpc = li.QuadPart; }
 	}
@@ -840,9 +840,14 @@ void World2DReproj::UploadDeltaCb(ID3D11DeviceContext *ctx, const D3DMATRIX &liv
 		double lwx = wx + static_cast<double>(backAlpha) * a.negDeltaPos[0];
 		double lwy = wy + static_cast<double>(backAlpha) * a.negDeltaPos[1];
 		double lwz = wz + static_cast<double>(backAlpha) * a.negDeltaPos[2];
-		if (hasLiveVeh && (a.flags & kW2DFlagLocalVeh) != 0u) {
+		if (hasLive && (a.flags & kW2DFlagLocalVeh) != 0u) {
 			float liveP[3]{};
 			if (mc::retained::EvalLocalVehLiveDeltaForPoint(frameSeq, a.worldPos, evalQpc, liveP)) {
+				lwx = liveP[0]; lwy = liveP[1]; lwz = liveP[2];
+			}
+		} else if (hasLive && (a.flags & kW2DFlagLocalPed) != 0u) {
+			float liveP[3]{};
+			if (mc::retained::EvalLocalPedLiveDeltaForPoint(frameSeq, (a.flags >> 8u) & 0xFFu, a.worldPos, evalQpc, liveP)) {
 				lwx = liveP[0]; lwy = liveP[1]; lwz = liveP[2];
 			}
 		}

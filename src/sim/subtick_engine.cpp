@@ -55,6 +55,7 @@ constexpr uintptr_t kPedIntelGetTaskUseGun    = 0x00600F70u;
 constexpr uintptr_t kPedIntelGetTaskSwim      = 0x00601070u;
 constexpr uintptr_t kPedIntelGetTaskJetPack   = 0x00601110u;
 constexpr uintptr_t kPedIntelGetTaskInAir     = 0x00601150u;
+constexpr uintptr_t kTaskSwimApplyRollAndPitch = 0x0068A8E0u;
 constexpr uintptr_t kPad0Addr                 = 0x00B73458u;
 constexpr uintptr_t kTimerMsRatioAddr         = 0x00B7CB2Cu;
 constexpr uintptr_t kTimerTimeScaleAddr       = 0x00B7CB64u;
@@ -127,34 +128,23 @@ struct Rel32Guard {
 	bool      installed;
 };
 
-int64_t         g_qpcFreq             = 10000000LL;
-HANDLE          g_waitTimer           = nullptr;
-bool            g_highResTimer        = false;
-bool            g_timerBoosted        = false;
-NtSetTimerResFn g_ntSetTimerRes       = nullptr;
-bool            g_ntTimerBoosted      = false;
+int64_t         g_qpcFreq = 10000000LL;
+HANDLE          g_waitTimer = nullptr;
+bool            g_highResTimer = false, g_timerBoosted = false, g_ntTimerBoosted = false;
+NtSetTimerResFn g_ntSetTimerRes = nullptr;
 ULONG           g_actualTimerRes100ns = 10000;
+bool            g_installed = false, g_idleHookInstalled = false, g_gpEventInstalled = false, g_duckVtblInstalled = false;
+uintptr_t       g_duckOrigTarget = 0;
 
-bool            g_installed           = false;
-bool            g_idleHookInstalled   = false;
-bool            g_gpEventInstalled    = false;
-bool            g_duckVtblInstalled   = false;
-uintptr_t       g_duckOrigTarget      = 0;
-
-constexpr int   kMaxChain             = 6;
+constexpr int   kMaxChain = 6;
 IdleFn          g_idleChain[kMaxChain]{};
-int             g_idleChainLen        = 0;
 VoidFn          g_gpEventChain[kMaxChain]{};
-int             g_gpEventChainLen     = 0;
-int             g_idleRechainCount    = 0;
-int             g_gpEventRechainCount = 0;
-int             g_inHookedIdle        = 0;
-int             g_inGpEventGuard      = 0;
-int             g_bypassedIdleFrames  = 0;
+int             g_idleChainLen = 0, g_gpEventChainLen = 0, g_idleRechainCount = 0, g_gpEventRechainCount = 0;
+int             g_inHookedIdle = 0, g_inGpEventGuard = 0, g_bypassedIdleFrames = 0;
 
 volatile LONG g_subtickActive = 0, g_subtickExiting = 0, g_subtickDownsample = 0, g_subtickClampDuck = 0, g_inSimOnlyTick = 0;
 uint32_t g_lastActiveMode = 0, g_lastTargetSimHz = 0, g_lastRenderSubmitHz = 0;
-int64_t g_nextSimQpc = 0, g_nextRenderQpc = 0, g_lastTickQpc = 0, g_lastTimerUpdateQpc = 0;
+int64_t g_nextSimQpc = 0, g_nextRenderQpc = 0, g_lastTickQpc = 0, g_lastTimerUpdateQpc = 0, g_subtickPaceSleepQpc = 0;
 int64_t g_lastVehSyncQpc = 0, g_lastFullIdleDurQpc = 0, g_emaSubDurQpc = 0, g_streamGraceUntilQpc = 0;
 bool g_cpuBoundPed = false, g_slowIdleLatch = false, g_hasLastPedPos = false;
 float g_lastPedPos[3] = {}; int32_t g_lastCurrArea = -1;
@@ -166,22 +156,16 @@ uint32_t g_lastPauseMs = 0;
 bool g_hasLastPauseMs = false;
 
 struct PlayerSyncSnapshot {
-	bool    valid         = false;
-	bool    isDucking     = false;
-	bool    hasUseGunAnim = false;
-	uint8_t combatKeys    = 0;
-	int16_t stickX        = 0;
-	int16_t stickY        = 0;
-	int8_t  activeSlot    = -1;
-	int32_t activeAmmo    = 0;
+	bool    valid = false, isDucking = false, hasUseGunAnim = false;
+	uint8_t combatKeys = 0;
+	int16_t stickX = 0, stickY = 0;
+	int8_t  activeSlot = -1;
+	int32_t activeAmmo = 0;
 };
 
-int64_t            g_duckDwellUntilQpc = 0;
-int64_t            g_duckCdLastQpc     = 0;
-bool               g_duckPendingDuck   = false;
-bool               g_duckPendingSprint = false;
-bool               g_duckPendingJump   = false;
-PlayerSyncSnapshot g_lastSyncedSnap    = {};
+int64_t            g_duckDwellUntilQpc = 0, g_duckCdLastQpc = 0;
+bool               g_duckPendingDuck = false, g_duckPendingSprint = false, g_duckPendingJump = false;
+PlayerSyncSnapshot g_lastSyncedSnap = {};
 
 int64_t QpcNow() { LARGE_INTEGER li{}; QueryPerformanceCounter(&li); return li.QuadPart; }
 
@@ -217,6 +201,8 @@ void PacerWaitUntil(int64_t targetQpc)
 	}
 	while (QpcNow() < targetQpc)
 		_mm_pause();
+	const int64_t endQpc = QpcNow();
+	if (endQpc > now) g_subtickPaceSleepQpc += (endQpc - now);
 	g_simInPaceSleep.store(false, std::memory_order_relaxed);
 }
 
@@ -305,18 +291,21 @@ Rel32Guard g_guards[] = {
 
 template <size_t Idx> void __cdecl GuardVoid() { if (g_inSimOnlyTick) return; if (auto f = reinterpret_cast<VoidFn>(g_guards[Idx].origTarget)) f(); }
 uint8_t *GetLocalOrContactVeh(uint8_t *p);
-void SyncLocalRootsPreRender(bool hasVeh);
+bool HasLocalPedSwimTask();
+void SyncLocalRootsPreRender(bool hasVeh, bool syncPed);
 void __cdecl GuardPreRenderWater()
 {
 	if (g_inSimOnlyTick) return;
 	if (auto f = reinterpret_cast<VoidFn>(g_guards[5].origTarget)) f();
 	// Publish camera, local/contact vehicle, and local ped root together at the EXACT same (pubQpc, perQpc)
-	// before Scene3D (never touching UpdateRpHAnim/slope IK); suppress on >8m camera rubberband rejection.
+	// before Scene3D (never touching UpdateRpHAnim/slope IK); skip ped root pre-sync while swimming so
+	// CPed::PreRenderAfterTest -> CTaskSimpleSwim::ApplyRollAndPitch runs first before RegisterLocalPedSkeleton publishes.
 	if (g_subtickActive && !g_subtickExiting && !g_subtickDownsample && g_lastTargetSimHz > 0u && mc::retained::HasLocalLivePose()) {
 		const int64_t per = (std::max)((g_qpcFreq * kMinSafeSimUs) / 1000000LL, g_qpcFreq / static_cast<int64_t>(g_lastTargetSimHz));
 		const int64_t preT0 = QpcNow();
 		const bool hasVeh = (GetLocalOrContactVeh(GetLocalPlayerPed()) != nullptr);
-		SyncLocalRootsPreRender(hasVeh);
+		const bool isSwim = HasLocalPedSwimTask();
+		SyncLocalRootsPreRender(hasVeh, !isSwim);
 		auto &cam = mc::input::Camera1000Hz::Instance();
 		cam.PublishSubtickCamera(per, true);
 		const int64_t camPub = cam.LastSubPublishQpc(), camPer = cam.LastSubPeriodQpc();
@@ -324,7 +313,7 @@ void __cdecl GuardPreRenderWater()
 		mc::retained::SetLocalPreRenderRejected(!camAccepted);
 		if (camAccepted) {
 			if (hasVeh) mc::retained::PublishLocalVehPosePreRender(camPer, camPub);
-			mc::retained::PublishLocalPedRootPreRender(camPer, camPub);
+			if (!isSwim) mc::retained::PublishLocalPedRootPreRender(camPer, camPub);
 		}
 	}
 }
@@ -585,6 +574,15 @@ bool IsLocalPedSwimmingOnFoot()
 		return ((*reinterpret_cast<const uint32_t *>(ped + 0x40) & 0x100u) != 0u);
 	} __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+bool HasLocalPedSwimTask()
+{
+	__try {
+		if (IsLocalPedSwimmingOnFoot()) return true;
+		const uint8_t *ped = GetLocalPlayerPed();
+		void *intel = ped ? *reinterpret_cast<void *const *>(ped + 0x47C) : nullptr;
+		return intel && (reinterpret_cast<GetTaskUseGunFn>(kPedIntelGetTaskSwim)(intel) != nullptr);
+	} __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 
 void SyncRwObjectRootLtm(void *rwObj)
 {
@@ -615,12 +613,12 @@ void SyncEntityRootLtm(uint8_t *e)
 	reinterpret_cast<void(__thiscall *)(void *)>(kUpdateRwFrame)(e);
 	SyncRwObjectRootLtm(*reinterpret_cast<void **>(e + 0x18));
 }
-void SyncLocalRootsPreRender(bool hasVeh)
+void SyncLocalRootsPreRender(bool hasVeh, bool syncPed)
 {
 	__try {
 		if (*reinterpret_cast<const uint8_t *>(kUserPauseAddr) != 0 || *reinterpret_cast<const uint8_t *>(kCodePauseAddr) != 0) return;
 		uint8_t *p = GetLocalPlayerPed();
-		SyncEntityRootLtm(p);
+		if (syncPed) SyncEntityRootLtm(p);
 		if (hasVeh) SyncEntityRootLtm(GetLocalOrContactVeh(p));
 	} __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
@@ -692,11 +690,12 @@ void SyncLocalPedAndVehHierarchy(bool isPreRender)
 				void *intel = *reinterpret_cast<void *const *>(player + 0x47C);
 				reinterpret_cast<void(__thiscall *)(void *)>(kUpdateRwMatrix)(player);
 				reinterpret_cast<void(__thiscall *)(void *)>(kUpdateRwFrame)(player);
-				bool skipSlope = false;
-				if (intel)
-					skipSlope = (reinterpret_cast<GetTaskUseGunFn>(kPedIntelGetTaskSwim)(intel) != nullptr) ||
-					            (reinterpret_cast<GetTaskUseGunFn>(kPedIntelGetTaskJetPack)(intel) != nullptr) ||
-					            (reinterpret_cast<GetTaskUseGunFn>(kPedIntelGetTaskInAir)(intel) != nullptr);
+				void *swimTask = intel ? reinterpret_cast<GetTaskUseGunFn>(kPedIntelGetTaskSwim)(intel) : nullptr;
+				if (swimTask && !isPreRender)
+					reinterpret_cast<void(__thiscall *)(void *, void *)>(kTaskSwimApplyRollAndPitch)(swimTask, player);
+				const bool skipSlope = (swimTask != nullptr) || (intel != nullptr && (
+					(reinterpret_cast<GetTaskUseGunFn>(kPedIntelGetTaskJetPack)(intel) != nullptr) ||
+					(reinterpret_cast<GetTaskUseGunFn>(kPedIntelGetTaskInAir)(intel) != nullptr)));
 				auto *ikFlags = reinterpret_cast<uint32_t *>(player + 0x528);
 				if (skipSlope) *ikFlags &= ~0x08u;
 				else if ((*ikFlags & 0x08u) != 0u) {
@@ -984,13 +983,14 @@ void ShutdownSubtickEngine()
 	if (g_waitTimer) { CloseHandle(g_waitTimer); g_waitTimer = nullptr; }
 	if (g_ntTimerBoosted && g_ntSetTimerRes) { ULONG cur = 0; g_ntSetTimerRes(5000, FALSE, &cur); g_ntTimerBoosted = false; }
 	if (g_timerBoosted) { timeEndPeriod(1); g_timerBoosted = false; }
-	g_installed = false;
+	g_subtickPaceSleepQpc = 0; g_installed = false;
 }
 bool IsSubtickEngineActive() { return g_subtickActive != 0; }
 bool IsSubtickDownsampleActive() { return g_subtickDownsample != 0; }
 uint32_t GetSubtickRenderHz() { return (g_subtickActive != 0) ? g_lastRenderSubmitHz : 0u; }
 uint32_t GetSubtickTargetHz() { return (g_subtickActive != 0) ? g_lastTargetSimHz : 0u; }
 bool IsInSimOnlyTick() { return g_inSimOnlyTick != 0; }
+int64_t ConsumeSubtickPaceSleepQpc() { const int64_t v = g_subtickPaceSleepQpc; g_subtickPaceSleepQpc = 0; return v; }
 bool IsSubtickExiting() { return InterlockedCompareExchange(&g_subtickExiting, 0, 0) != 0; }
 bool ConsumeSubtickExit() { return InterlockedExchange(&g_subtickExiting, 0) != 0; }
 void FinishSubtickExit() { InterlockedExchange(&g_subtickActive, 0); }

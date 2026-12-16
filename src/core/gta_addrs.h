@@ -132,6 +132,7 @@ constexpr uintptr_t kCoronasCallCalcCoors      = 0x006FB24Eu; // E8 call CSprite
 constexpr uintptr_t kCoronasCallDrawSprite     = 0x006FB2E6u; // E8 call CSprite::RenderBufferedOneXLUSprite inside CCoronas::Render
 constexpr uintptr_t kRadarDrawMap              = 0x00586880u;
 constexpr uintptr_t kRadarDrawBlips            = 0x00588050u;
+constexpr uintptr_t kHudDrawRadarJmpBlips      = 0x0058AA2Du; // E9 tail-jmp CRadar::DrawBlips inside CHud::DrawRadar
 constexpr uintptr_t kHudDraw                   = 0x0058FAE0u;
 constexpr uintptr_t kRadarTransformToScreen    = 0x00583480u;
 constexpr uintptr_t kMenuDrawRadarOrMap        = 0x00BA67A1u;
