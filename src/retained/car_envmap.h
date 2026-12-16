@@ -45,4 +45,7 @@ bool FillMatFxMaterialRetained(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpMate
                                bool useLighting, uint32_t &ioFlags,
                                mc::gfx::RetainedDrawSubmit &ioItem);
 
+// Detects early or late external hooks on CCustomCarEnvMapPipeline (0x5D9900), its callees, RW D3D9 set/draw, or D3D9 vtable.
+bool HasExternalCarPipeHook(uint64_t frameId, uintptr_t expectedCarCbTarget);
+
 } // namespace mc::retained

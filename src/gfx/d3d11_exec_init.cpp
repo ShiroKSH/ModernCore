@@ -192,6 +192,11 @@ bool D3D11Executor::Init(ID3D11Device *dev, ID3D11DeviceContext *ctx)
 	rd.CullMode        = D3D11_CULL_NONE;
 	rd.DepthClipEnable = FALSE;
 	m_dev->CreateRasterizerState(&rd, &m_blitRast);
+	{ // 1x1 (0,0,0,1) SRV matching D3D9 unbound-sampler semantics for custom pixel shaders.
+		const uint32_t px = 0xFF000000u; D3D11_SUBRESOURCE_DATA sd1{ &px, 4u, 4u };
+		D3D11_TEXTURE2D_DESC td{ 1u, 1u, 1u, 1u, DXGI_FORMAT_R8G8B8A8_UNORM, { 1u, 0u }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0u, 0u };
+		ID3D11Texture2D *ut = nullptr; if (SUCCEEDED(m_dev->CreateTexture2D(&td, &sd1, &ut)) && ut) { m_dev->CreateShaderResourceView(ut, nullptr, &m_unboundTexSrv); ut->Release(); }
+	}
 
 	ResetDefaultState();
 	// On virtual WDDM GPUs (Parallels/VMware) and Apple Metal (DXMT), use safe 2-slot D3D11_USAGE_DEFAULT SRV rings;

@@ -189,7 +189,7 @@ void D3D11Executor::Shutdown()
 	rel(m_upVb); rel(m_upIb); rel(m_fanIb); rel(m_dummyVb);
 	rel(m_blitSmp); rel(m_blitPointSmp); rel(m_blitBlend); rel(m_clearNoColor); rel(m_cursorBlend);
 	rel(m_hudCompBlend); rel(m_cfFoldBlend);
-	rel(m_blitDs); rel(m_clearDsZ); rel(m_clearDsS); rel(m_clearDsZS); rel(m_blitRast);
+	rel(m_blitDs); rel(m_clearDsZ); rel(m_clearDsS); rel(m_clearDsZS); rel(m_blitRast); rel(m_unboundTexSrv);
 	rel(m_curRtRes); rel(m_ctx1); rel(m_gammaLutSrv); rel(m_gammaLutTex);
 	ReleaseHudLayers();
 	ReleaseSimColorSnapshots();

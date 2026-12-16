@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Softik Inquisitor (@softik_inquisitor) - All Rights Reserved. Proprietary. No copy/mod/redistribution/bundling/AI training (see LICENSE).
 #include "car_envmap.h"
 #include "../core/gta_addrs.h"
+#include "../core/log.h"
 #include "../core/patch.h"
 #include "../gfx/d3d11_device9.h"
 
@@ -374,6 +375,149 @@ bool FillMatFxMaterialRetained(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpMate
 	ioItem.envSpecPack = ef8;
 	ioFlags |= 131072u; // kFlagMatFxEnvMap (RW D3D9 2D camera-space spherical envmap, MULTIPLYADD)
 	return true;
+}
+
+namespace {
+
+bool IsExternalCarHookTarget(uintptr_t target, uintptr_t selfBase, uintptr_t selfEnd, char (&modBuf)[64], uintptr_t &modOff)
+{
+	modBuf[0] = '\0'; modOff = 0u;
+	if (target < 0x10000u || (target >= 0x00401000u && target < 0x00857000u)) return false;
+	if (target >= selfBase && target < selfEnd) return false;
+	MEMORY_BASIC_INFORMATION mbi{};
+	if (!VirtualQuery(reinterpret_cast<const void *>(target), &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
+	const DWORD p = mbi.Protect & 0xFFu;
+	if (p != PAGE_EXECUTE && p != PAGE_EXECUTE_READ && p != PAGE_EXECUTE_READWRITE && p != PAGE_EXECUTE_WRITECOPY) return false;
+	HMODULE hm = nullptr;
+	if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+	                       reinterpret_cast<LPCSTR>(target), &hm) && hm) {
+		char path[MAX_PATH]{};
+		if (GetModuleFileNameA(hm, path, MAX_PATH) > 0u) {
+			const char *base = path;
+			for (const char *c = path; *c; ++c) if (*c == '\\' || *c == '/') base = c + 1;
+			if (_stricmp(base, "d3d9.dll") == 0 || _stricmp(base, "SilentPatchSA.asi") == 0) return false;
+			strncpy_s(modBuf, base, _TRUNCATE);
+			modOff = target - reinterpret_cast<uintptr_t>(hm);
+			return true;
+		}
+	}
+	// Dynamically allocated trampoline / MinHook relay stub in executable heap memory.
+	strncpy_s(modBuf, "dyn_stub", _TRUNCATE);
+	modOff = target;
+	return true;
+}
+
+bool CheckPrologueHooked(uintptr_t fnAddr, uintptr_t selfBase, uintptr_t selfEnd, uintptr_t &outTarget, char (&modBuf)[64], uintptr_t &modOff)
+{
+	const auto *p = reinterpret_cast<const uint8_t *>(fnAddr);
+	uintptr_t tgt = 0u;
+	if (p[0] == 0xE9u || p[0] == 0xE8u) {
+		int32_t rel = 0; memcpy(&rel, p + 1, 4);
+		tgt = static_cast<uintptr_t>(static_cast<intptr_t>(fnAddr + 5u) + rel);
+	} else if (p[0] == 0x68u && p[5] == 0xC3u) {
+		uint32_t dst = 0u; memcpy(&dst, p + 1, 4); tgt = dst;
+	} else if (p[0] == 0xFFu && p[1] == 0x25u) {
+		uint32_t ptrAddr = 0u; memcpy(&ptrAddr, p + 2, 4);
+		if (ptrAddr >= 0x10000u) SafeReadBytes(reinterpret_cast<const void *>(ptrAddr), &tgt, 4);
+	}
+	if (tgt != 0u && IsExternalCarHookTarget(tgt, selfBase, selfEnd, modBuf, modOff)) {
+		outTarget = tgt;
+		return true;
+	}
+	return false;
+}
+
+bool ProbeExternalCarPipeSeh(uintptr_t expectedCarCbTarget, uintptr_t selfBase, uintptr_t selfEnd,
+                             uintptr_t &outSite, char (&modBuf)[64], uintptr_t &modOff)
+{
+	__try {
+		uintptr_t tgt = 0u;
+		// 1) Check if CustomPipeRenderCB (0x005D9900) entry trampoline was overwritten late by an external mod.
+		if (expectedCarCbTarget != 0u) {
+			const auto *p = reinterpret_cast<const uint8_t *>(gta::kCarEnvMapRenderCB);
+			if (p[0] == 0xE9u) {
+				int32_t rel = 0; memcpy(&rel, p + 1, 4);
+				tgt = static_cast<uintptr_t>(static_cast<intptr_t>(gta::kCarEnvMapRenderCB + 5u) + rel);
+				if (tgt != expectedCarCbTarget && IsExternalCarHookTarget(tgt, selfBase, selfEnd, modBuf, modOff)) {
+					outSite = gta::kCarEnvMapRenderCB; return true;
+				}
+			} else if (CheckPrologueHooked(gta::kCarEnvMapRenderCB, selfBase, selfEnd, tgt, modBuf, modOff)) {
+				outSite = gta::kCarEnvMapRenderCB; return true;
+			}
+		}
+		// 2) Check direct CustomPipeRenderCB callees and RW D3D9 material/texture/draw entry points.
+		static constexpr uintptr_t kWatchFns[] = {
+			0x005DA640u, 0x005DA6A0u, 0x005DA790u, 0x005DAAC0u,
+			0x005D84C0u, 0x005D8590u, 0x005D9260u,
+			0x007FDE70u, 0x007FE0A0u, 0x007FA1C0u
+		};
+		for (uintptr_t fn : kWatchFns) {
+			if (CheckPrologueHooked(fn, selfBase, selfEnd, tgt, modBuf, modOff)) {
+				outSite = fn; return true;
+			}
+		}
+		// 3) Check mid-function patches inside CustomPipeRenderCB body (0x005D9909..0x005DA038).
+		const auto *body = reinterpret_cast<const uint8_t *>(gta::kCarEnvMapRenderCB);
+		for (uintptr_t off = 9u; off + 5u <= 0x740u; ++off) {
+			const uint8_t op = body[off];
+			if (op != 0xE8u && op != 0xE9u) continue;
+			int32_t rel = 0; memcpy(&rel, body + off + 1u, 4);
+			const uintptr_t site = gta::kCarEnvMapRenderCB + off;
+			const uintptr_t dst  = static_cast<uintptr_t>(static_cast<intptr_t>(site + 5u) + rel);
+			if (IsExternalCarHookTarget(dst, selfBase, selfEnd, modBuf, modOff)) {
+				outSite = site; return true;
+			}
+		}
+		// 4) Check RwD3D9Device vtable slots (SetMaterial=49, SetTexture=65, DrawIndexedPrimitive=82, SetVS=92, SetPS=107).
+		void *rwDev = *reinterpret_cast<void *const *>(gta::kRwD3D9Device);
+		if (rwDev && reinterpret_cast<uintptr_t>(rwDev) >= 0x10000u) {
+			const auto *vt = *reinterpret_cast<const uintptr_t *const *>(rwDev);
+			if (vt && reinterpret_cast<uintptr_t>(vt) >= 0x10000u) {
+				static constexpr uint32_t kSlots[] = { 49u, 65u, 82u, 92u, 107u };
+				for (uint32_t sl : kSlots) {
+					const uintptr_t entry = vt[sl];
+					if (IsExternalCarHookTarget(entry, selfBase, selfEnd, modBuf, modOff)) {
+						outSite = entry; return true;
+					}
+					if (entry >= 0x10000u && CheckPrologueHooked(entry, selfBase, selfEnd, tgt, modBuf, modOff)) {
+						outSite = entry; return true;
+					}
+				}
+			}
+		}
+	} __except (EXCEPTION_EXECUTE_HANDLER) {}
+	return false;
+}
+
+} // namespace
+
+bool HasExternalCarPipeHook(uint64_t frameId, uintptr_t expectedCarCbTarget)
+{
+	static bool s_detected = false;
+	static uint64_t s_lastCheckFrame = 0xFFFFFFFFFFFFFFFFull;
+	static uintptr_t s_selfBase = 0u, s_selfEnd = 0u;
+	if (s_detected) return true;
+	if (s_lastCheckFrame != 0xFFFFFFFFFFFFFFFFull && (frameId == s_lastCheckFrame || (frameId & 31u) != 0u))
+		return false;
+	s_lastCheckFrame = frameId;
+	if (s_selfBase == 0u) {
+		HMODULE hm = nullptr;
+		if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		                       reinterpret_cast<LPCSTR>(&HasExternalCarPipeHook), &hm) && hm) {
+			s_selfBase = reinterpret_cast<uintptr_t>(hm);
+			const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(hm);
+			const auto *nt  = reinterpret_cast<const IMAGE_NT_HEADERS *>(reinterpret_cast<const uint8_t *>(hm) + dos->e_lfanew);
+			s_selfEnd = s_selfBase + nt->OptionalHeader.SizeOfImage;
+		}
+	}
+	uintptr_t site = 0u, modOff = 0u; char modBuf[64]{};
+	if (ProbeExternalCarPipeSeh(expectedCarCbTarget, s_selfBase, s_selfEnd, site, modBuf, modOff)) {
+		s_detected = true;
+		LogInfo("LeafCapture: external car-pipe hook at 0x%08X -> %s+0x%X -> routing vehicles to passthrough",
+		        static_cast<unsigned>(site), modBuf, static_cast<unsigned>(modOff));
+		return true;
+	}
+	return false;
 }
 
 } // namespace mc::retained

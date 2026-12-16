@@ -576,7 +576,8 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 			: (ffpStageCnt > 0 ? ((1u << ffpStageCnt) - 1u) : 0u);
 		ID3D11ShaderResourceView *bindTex[8] = {};
 		for (int s = 0; s < 8; ++s) {
-			if ((usedTexMask & (1u << s)) == 0 || !m_tex[s]) continue;
+			if ((usedTexMask & (1u << s)) == 0) continue;
+			if (!m_tex[s]) { if (useCustomPs && m_unboundTexSrv) bindTex[s] = m_unboundTexSrv; continue; }
 			if (m_curRtRes && m_texRes[s] == m_curRtRes) {
 				if (ShouldLogAnomaly(Diag().rtvSrvHazard, 8u)) {
 					LogWarn("D3D11 RTV/SRV hazard on active stage %d (RTV=%p, SRV=%p) — unbound SRV",
