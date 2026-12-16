@@ -157,17 +157,11 @@ FormatInfo GetFormatInfo(D3DFORMAT fmt, bool isRenderTarget, uint32_t baseW, uin
 		fi.bytesPerPixel = 4;
 		return fi;
 	case MAKEFOURCC('A', 'T', 'I', '1'):
-		if (sub4) { fi.texFmt = fi.srvFmt = DXGI_FORMAT_B8G8R8A8_UNORM; fi.bytesPerPixel = 8; fi.needsCpuConv = true; return fi; }
-		fi.texFmt = fi.srvFmt = DXGI_FORMAT_BC4_UNORM;
-		fi.bytesPerPixel = 8;
-		fi.isBlockCompressed = true;
-		return fi;
+		// D3D9 ATI1 replicates single channel to (r,r,r,1), whereas D3D11 BC4_UNORM samples (r,0,0,1).
+		fi.texFmt = fi.srvFmt = DXGI_FORMAT_B8G8R8A8_UNORM; fi.bytesPerPixel = 8; fi.needsCpuConv = true; return fi;
 	case MAKEFOURCC('A', 'T', 'I', '2'):
-		if (sub4) { fi.texFmt = fi.srvFmt = DXGI_FORMAT_B8G8R8A8_UNORM; fi.bytesPerPixel = 16; fi.needsCpuConv = true; return fi; }
-		fi.texFmt = fi.srvFmt = DXGI_FORMAT_BC5_UNORM;
-		fi.bytesPerPixel = 16;
-		fi.isBlockCompressed = true;
-		return fi;
+		// D3D9 ATI2 (3Dc) stores Block0=Green, Block1=Red (opposite of D3D11 BC5_UNORM R/G order).
+		fi.texFmt = fi.srvFmt = DXGI_FORMAT_B8G8R8A8_UNORM; fi.bytesPerPixel = 16; fi.needsCpuConv = true; return fi;
 	case D3DFMT_D24S8:
 	case D3DFMT_D24X8:
 	case D3DFMT_D24X4S4:
@@ -437,8 +431,8 @@ static void DecodeBc45RowsToBgra8(bool isBc5, const uint8_t *src, int srcPitch,
 					if (x >= w) break;
 					const uint32_t pi = py * 4u + px;
 					dRow[x * 4 + 0] = isBc5 ? 0u : c0[pi];
-					dRow[x * 4 + 1] = isBc5 ? c1[pi] : c0[pi];
-					dRow[x * 4 + 2] = c0[pi];
+					dRow[x * 4 + 1] = c0[pi];
+					dRow[x * 4 + 2] = isBc5 ? c1[pi] : c0[pi];
 					dRow[x * 4 + 3] = 255u;
 				}
 			}

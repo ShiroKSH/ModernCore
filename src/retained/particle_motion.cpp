@@ -249,12 +249,16 @@ uint32_t ParticleMotionTracker::TrackQuad(uint64_t frameId, float cx, float cy, 
 
 	uint32_t mid = 0u;
 	float vx = 0.0f, vy = 0.0f, vz = 0.0f;
-	// Vehicle-emitted FX (nitro flames, twin exhausts, tire smoke): lock directly to the parent vehicle's
-	// motionId (inheriting 6-DOF rotation, C0 carry, and LocalLivePose) instead of fragile cross-quad NN matching.
-	if (!wasStatic && sizeSq <= 6.25f) {
-		if (const uint32_t vehMid = MotionTracker::Instance().FindNearestVehicleMotionId(cx, cy, cz, 20.25f)) {
-			if (bestIdx >= 0) prevArr[bestIdx].used = true;
-			mid = vehMid;
+	// Vehicle-emitted FX (nitro flames, tight exhaust glow): only lock tracked moving quads close to the
+	// car body (<= 1.5m), never newly-emitted world-space tire smoke/dust/mud/debris spraying off wheels!
+	if (!wasStatic && bestIdx >= 0 && sizeSq <= 2.25f) {
+		const ParticleRec &mp = prevArr[bestIdx];
+		const float mdx = cx - mp.pos[0], mdy = cy - mp.pos[1], mdz = cz - mp.pos[2];
+		if (mdx * mdx + mdy * mdy + mdz * mdz > 1e-3f) {
+			if (const uint32_t vehMid = MotionTracker::Instance().FindNearestVehicleMotionId(cx, cy, cz, 2.25f)) {
+				prevArr[bestIdx].used = true;
+				mid = vehMid;
+			}
 		}
 	}
 	if (mid == 0u && bestIdx >= 0) {

@@ -14,7 +14,7 @@ namespace {
 
 // Persistent disk DXBC shader cache (eliminates 25-50ms D3DCompile hitches on Amazing/Arizona).
 constexpr uint32_t kShaderCacheMagic = 0x4353434Du; // "MCSC"
-constexpr uint32_t kShaderCacheVer   = 8u; // v8: D3D9 oD0/oD1 & v0/v1 saturate clamp + D3DSIO_IF !bN support
+constexpr uint32_t kShaderCacheVer   = 9u; // v9: vs_3_0/ps_3_0 POS1+/NORMAL/TANGENT/BINORMAL routing + zero-safe NRM/RCP
 
 struct DiskShaderRecHdr {
 	uint64_t hash;
@@ -521,31 +521,30 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 				out.vsInputs.push_back(d);
 			} else if (!isPs && out.majorVer >= 3u && rt == D3DSPR_OUTPUT && rIdx < 16u) {
 				if (u == D3DDECLUSAGE_POSITION) {
-					vsOutputMap[rIdx] = "oPos";
+					if (ui == 0u) vsOutputMap[rIdx] = "oPos";
+					else { vsOutputMap[rIdx] = "o.tex8"; vsTexMask |= (1u << 8u); }
 				} else if (u == D3DDECLUSAGE_COLOR) {
 					vsOutputMap[rIdx] = (ui == 0u) ? "o.col0" : "o.col1";
 				} else if (u == D3DDECLUSAGE_TEXCOORD) {
-					char tb[24];
-					_snprintf_s(tb, sizeof(tb), _TRUNCATE, "o.tex%u", (ui < 10u) ? ui : 9u);
-					vsOutputMap[rIdx] = tb;
-				} else if (u == D3DDECLUSAGE_FOG) {
-					vsOutputMap[rIdx]    = "o.fog";
-					vsOutputScalar[rIdx] = true;
-				} else if (u == D3DDECLUSAGE_PSIZE) {
-					vsOutputMap[rIdx] = "oPts";
-				}
+					const uint32_t ti = (ui < 10u) ? ui : 9u;
+					char tb[24]; _snprintf_s(tb, sizeof(tb), _TRUNCATE, "o.tex%u", ti);
+					vsOutputMap[rIdx] = tb; vsTexMask |= (1u << ti);
+				} else if (u == D3DDECLUSAGE_NORMAL)   { vsOutputMap[rIdx] = "o.tex9"; vsTexMask |= (1u << 9u); }
+				else if (u == D3DDECLUSAGE_TANGENT)    { vsOutputMap[rIdx] = "o.tex7"; vsTexMask |= (1u << 7u); }
+				else if (u == D3DDECLUSAGE_BINORMAL)   { vsOutputMap[rIdx] = "o.tex6"; vsTexMask |= (1u << 6u); }
+				else if (u == D3DDECLUSAGE_FOG)        { vsOutputMap[rIdx] = "o.fog"; vsOutputScalar[rIdx] = true; }
+				else if (u == D3DDECLUSAGE_PSIZE)      { vsOutputMap[rIdx] = "oPts"; }
 			} else if (isPs && out.majorVer >= 3u && rt == D3DSPR_INPUT && rIdx < 16u) {
 				if (u == D3DDECLUSAGE_COLOR) {
 					psInputMap[rIdx] = (ui == 0u) ? "inp.col0" : "inp.col1";
 				} else if (u == D3DDECLUSAGE_TEXCOORD) {
-					char tb[24];
-					_snprintf_s(tb, sizeof(tb), _TRUNCATE, "inp.tex%u", (ui < 10u) ? ui : 9u);
+					char tb[24]; _snprintf_s(tb, sizeof(tb), _TRUNCATE, "inp.tex%u", (ui < 10u) ? ui : 9u);
 					psInputMap[rIdx] = tb;
-				} else if (u == D3DDECLUSAGE_FOG) {
-					psInputMap[rIdx] = "float4(inp.fog, inp.fog, inp.fog, 1.0f)";
-				} else if (u == D3DDECLUSAGE_POSITION) {
-					psInputMap[rIdx] = "inp.pos";
-				}
+				} else if (u == D3DDECLUSAGE_FOG)      { psInputMap[rIdx] = "float4(inp.fog, inp.fog, inp.fog, 1.0f)"; }
+				else if (u == D3DDECLUSAGE_POSITION)   { psInputMap[rIdx] = (ui == 0u) ? "inp.pos" : "inp.tex8"; }
+				else if (u == D3DDECLUSAGE_NORMAL)     { psInputMap[rIdx] = "inp.tex9"; }
+				else if (u == D3DDECLUSAGE_TANGENT)    { psInputMap[rIdx] = "inp.tex7"; }
+				else if (u == D3DDECLUSAGE_BINORMAL)   { psInputMap[rIdx] = "inp.tex6"; }
 			} else if (isPs && rt == D3DSPR_SAMPLER) {
 				const uint32_t sIdx = rIdx & 7u;
 				out.samplerMask |= (1u << sIdx);
@@ -711,7 +710,7 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 		else if (op == D3DSIO_SUB) expr = "(" + src[0] + " - " + src[1] + ")" + wm;
 		else if (op == D3DSIO_MAD) expr = "(" + src[0] + " * " + src[1] + " + " + src[2] + ")" + wm;
 		else if (op == D3DSIO_MUL) expr = "(" + src[0] + " * " + src[1] + ")" + wm;
-		else if (op == D3DSIO_RCP) expr = "rcp((" + src[0] + ").x)";
+		else if (op == D3DSIO_RCP) expr = "(abs((" + src[0] + ").x) > 1e-20f ? rcp((" + src[0] + ").x) : 0.0f)";
 		else if (op == D3DSIO_RSQ) expr = "rsqrt(max(abs((" + src[0] + ").x), 1e-12f))";
 		else if (op == D3DSIO_DP3) expr = "dot((" + src[0] + ").xyz, (" + src[1] + ").xyz)";
 		else if (op == D3DSIO_DP4) expr = "dot(" + src[0] + ", " + src[1] + ")";
@@ -727,7 +726,7 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 		else if (op == D3DSIO_POW) expr = "pow(max(abs((" + src[0] + ").x), 1e-12f), (" + src[1] + ").x)";
 		else if (op == D3DSIO_CRS) expr = "float4(cross((" + src[0] + ").xyz, (" + src[1] + ").xyz), 0.0f)" + wm;
 		else if (op == D3DSIO_ABS) expr = "abs(" + src[0] + ")" + wm;
-		else if (op == D3DSIO_NRM) expr = "float4(normalize((" + src[0] + ").xyz), 0.0f)" + wm;
+		else if (op == D3DSIO_NRM) expr = "((" + src[0] + ") * rsqrt(max(dot((" + src[0] + ").xyz, (" + src[0] + ").xyz), 1e-20f)))" + wm;
 		else if (op == D3DSIO_SINCOS) expr = "float4(cos((" + src[0] + ").x), sin((" + src[0] + ").x), 0.0f, 1.0f)" + wm;
 		else if (op == D3DSIO_CMP && nSrc >= 3) expr = "((" + src[0] + " >= 0.0f) ? (" + src[1] + ") : (" + src[2] + "))" + wm;
 		else if (op == D3DSIO_DP2ADD && nSrc >= 3) expr = "(dot((" + src[0] + ").xy, (" + src[1] + ").xy) + (" + src[2] + ").x)";

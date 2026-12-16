@@ -480,7 +480,7 @@ constexpr uint32_t kRwPrimTriFan   = 5u;
 
 bool IsSupportedIm3DState(const mc::gfx::ProxyD3D11Device9::RetainedRenderStates &rs, bool wantBlend, bool hasTex)
 {
-	if (rs.stencilEnable || (rs.colorWriteMask & 0xFu) != 0xFu)
+	if (rs.stencilEnable || rs.alphaFuncUnsupported || (rs.colorWriteMask & 0xFu) != 0xFu)
 		return false;
 	if (rs.zEnable && rs.zFunc != D3DCMP_LESSEQUAL && rs.zFunc != D3DCMP_LESS && rs.zFunc != D3DCMP_ALWAYS)
 		return false;
@@ -506,7 +506,7 @@ bool IsSupportedIm3DState(const mc::gfx::ProxyD3D11Device9::RetainedRenderStates
 			return false;
 		}
 		const uint32_t aop = rs.stage0AlphaOp;
-		if (aop != D3DTOP_DISABLE && aop != D3DTOP_MODULATE && aop != D3DTOP_SELECTARG1 && aop != D3DTOP_SELECTARG2)
+		if (aop != D3DTOP_MODULATE && (wantBlend || aop != D3DTOP_DISABLE))
 			return false;
 	}
 	if (wantBlend) {

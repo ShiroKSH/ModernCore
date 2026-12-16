@@ -381,11 +381,13 @@ ID3D11RasterizerState *D3D11Executor::GetRasterizerState()
 	float depthBiasF = 0.0f, slopeBiasF = 0.0f;
 	memcpy(&depthBiasF, &m_rs[D3DRS_DEPTHBIAS], 4);
 	memcpy(&slopeBiasF, &m_rs[D3DRS_SLOPESCALEDEPTHBIAS], 4);
-	// Quantize depth biases into small integer buckets so cache never grows unboundedly.
+	// D32_FLOAT RevZ DepthBias is in float32 ULPs (not 1/2^24); scale explicit D3D9 bias and nudge coplanar
+	// non-zwrite LESSEQUAL overlays (+64 ULPs ~ 0.07mm@10m) so FFP/Retained vs custom-VS road passes never Z-fight.
+	const bool coplanarOv = (depthBiasF == 0.0f && m_rs[D3DRS_ZENABLE] != 0u && m_rs[D3DRS_ZWRITEENABLE] == 0u && m_rs[D3DRS_ZFUNC] == D3DCMP_LESSEQUAL);
 	const int32_t qDepthBias = (depthBiasF != 0.0f)
-		? (std::max)(-1024, (std::min)(1024, static_cast<int32_t>(depthBiasF * 16777216.0f))) : 0;
+		? (std::max)(-16384, (std::min)(16384, static_cast<int32_t>(depthBiasF * 268435456.0f))) : (coplanarOv ? -64 : 0);
 	const int32_t qSlopeBias = (slopeBiasF != 0.0f)
-		? (std::max)(-64, (std::min)(64, static_cast<int32_t>(slopeBiasF * 4.0f))) : 0;
+		? (std::max)(-64, (std::min)(64, static_cast<int32_t>(slopeBiasF * 4.0f))) : (coplanarOv ? -1 : 0);
 
 	const bool scissorEn = (m_rs[D3DRS_SCISSORTESTENABLE] != 0) || m_radarScissorActive;
 	const bool msaaEn    = (m_rs[D3DRS_MULTISAMPLEANTIALIAS] != 0);
@@ -394,8 +396,8 @@ ID3D11RasterizerState *D3D11Executor::GetRasterizerState()
 		(static_cast<uint64_t>(m_rs[D3DRS_FILLMODE] == D3DFILL_WIREFRAME) << 2) |
 		(static_cast<uint64_t>(scissorEn ? 1u : 0u) << 3) | (static_cast<uint64_t>(m_rs[D3DRS_CLIPPING] != 0) << 4) |
 		(static_cast<uint64_t>(msaaEn ? 1u : 0u) << 5) |
-		(static_cast<uint64_t>(static_cast<uint32_t>(qDepthBias + 1024) & 0xFFFu) << 8) |
-		(static_cast<uint64_t>(static_cast<uint32_t>(qSlopeBias + 64) & 0xFFu) << 20);
+		(static_cast<uint64_t>(static_cast<uint32_t>(qDepthBias + 16384) & 0xFFFFu) << 8) |
+		(static_cast<uint64_t>(static_cast<uint32_t>(qSlopeBias + 64) & 0xFFu) << 24);
 	if (key == m_lastRsKey && m_lastRsObj) return m_lastRsObj;
 	auto it = m_rastCache.find(key);
 	if (it != m_rastCache.end()) { m_lastRsKey = key; m_lastRsObj = it->second; return it->second; }
