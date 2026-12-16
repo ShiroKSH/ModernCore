@@ -133,7 +133,7 @@ int             g_inHookedIdle = 0, g_inGpEventGuard = 0, g_bypassedIdleFrames =
 volatile LONG g_subtickActive = 0, g_subtickExiting = 0, g_subtickDownsample = 0, g_subtickClampDuck = 0, g_inSimOnlyTick = 0;
 uint32_t g_lastActiveMode = 0, g_lastTargetSimHz = 0, g_lastRenderSubmitHz = 0;
 int64_t g_nextSimQpc = 0, g_nextRenderQpc = 0, g_lastTickQpc = 0, g_lastTimerUpdateQpc = 0, g_subtickPaceSleepQpc = 0;
-int64_t g_lastVehSyncQpc = 0, g_lastFullIdleDurQpc = 0, g_emaSubDurQpc = 0, g_streamGraceUntilQpc = 0;
+int64_t g_lastVehSyncQpc = 0, g_lastFullIdleDurQpc = 0, g_emaSubDurQpc = 0, g_streamGraceUntilQpc = 0, g_lastPedPosQpc = 0;
 bool g_cpuBoundPed = false, g_slowIdleLatch = false, g_hasLastPedPos = false;
 float g_lastPedPos[3] = {}; int32_t g_lastCurrArea = -1;
 uint8_t g_slowIdleStreak = 0u, g_fastIdleStreak = 0u;
@@ -633,12 +633,12 @@ bool CheckTeleportOrAreaStreamGrace(int64_t nowQpc)
 			const float *p   = (mat && reinterpret_cast<uintptr_t>(mat) >= 0x10000u) ? (mat + 12) : reinterpret_cast<const float *>(ped + 0x04);
 			if (g_hasLastPedPos) {
 				const float dx = p[0] - g_lastPedPos[0], dy = p[1] - g_lastPedPos[1], dz = p[2] - g_lastPedPos[2];
-				if ((dx * dx + dy * dy + dz * dz) > 225.0f || area != g_lastCurrArea) {
-					g_streamGraceUntilQpc = nowQpc + (g_qpcFreq * 1500LL) / 1000LL;
-					g_slowIdleLatch = false; g_slowIdleStreak = 0u; g_cpuBoundPed = false;
+				const float maxTpD = (std::clamp)(250.0f * ((g_lastPedPosQpc > 0 && nowQpc > g_lastPedPosQpc && g_qpcFreq > 0) ? static_cast<float>(static_cast<double>(nowQpc - g_lastPedPosQpc) / static_cast<double>(g_qpcFreq)) : 0.0f), 15.0f, 65.0f);
+				if ((dx * dx + dy * dy + dz * dz) > maxTpD * maxTpD || area != g_lastCurrArea) {
+					g_streamGraceUntilQpc = nowQpc + (g_qpcFreq * 1500LL) / 1000LL; g_slowIdleLatch = false; g_slowIdleStreak = 0u; g_cpuBoundPed = false;
 				}
 			}
-			g_lastPedPos[0] = p[0]; g_lastPedPos[1] = p[1]; g_lastPedPos[2] = p[2];
+			g_lastPedPos[0] = p[0]; g_lastPedPos[1] = p[1]; g_lastPedPos[2] = p[2]; g_lastPedPosQpc = nowQpc;
 			g_lastCurrArea = area; g_hasLastPedPos = true;
 		}
 		if (nowQpc >= g_streamGraceUntilQpc) return false;

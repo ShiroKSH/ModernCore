@@ -58,6 +58,7 @@ public:
 	uint32_t FindNearestVehicleMotionId(float wx, float wy, float wz, float maxDistSq) const;
 
 	bool HasMovingEntities() const { return m_hasMoving; }
+	float FrameMaxDistSq() const { return m_frameMaxDistSq; }
 
 private:
 	MotionTracker();
@@ -145,6 +146,8 @@ private:
 	uint32_t                         m_vehSnapCnt = 0u, m_prevVehSnapCnt = 0u;
 	float                            m_localPedPos[3] = {}, m_localVehPos[3] = {};
 	bool                             m_hasLocalPedPos = false, m_hasLocalVehPos = false;
+	int64_t                          m_prevFrameQpc   = 0;
+	float                            m_frameMaxDistSq = 144.0f;
 };
 
 } // namespace mc::retained

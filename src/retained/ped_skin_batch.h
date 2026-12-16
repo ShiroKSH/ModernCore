@@ -152,6 +152,7 @@ private:
 	uint32_t                                m_totalBones   = 0;
 	bool                                    m_solveSubTick     = false;
 	bool                                    m_solveLocalAiming = false;
+	float                                   m_solveMaxDistSq   = 144.0f;
 };
 
 } // namespace mc::retained

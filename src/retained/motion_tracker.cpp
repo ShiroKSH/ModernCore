@@ -266,6 +266,7 @@ void MotionTracker::ResetAll()
 	m_localBoneCnt = 0; m_prevLocalBoneCnt = 0; m_localRHandIdx = -1;
 	m_localBonesFrame = UINT64_MAX; m_prevLocalBonesFrame = UINT64_MAX;
 	m_vehSnapCnt = 0u; m_prevVehSnapCnt = 0u; m_hasLocalPedPos = false; m_hasLocalVehPos = false;
+	m_prevFrameQpc = 0; m_frameMaxDistSq = 144.0f;
 }
 
 void MotionTracker::BeginFrameIfNeeded(uint64_t frameId)
@@ -274,6 +275,12 @@ void MotionTracker::BeginFrameIfNeeded(uint64_t frameId)
 		return;
 	const bool prevConsec = (m_curFrameId != UINT64_MAX && m_curFrameId + 1u == frameId);
 	m_curFrameId   = frameId;
+	LARGE_INTEGER nowLi{}, freqLi{}; QueryPerformanceCounter(&nowLi); QueryPerformanceFrequency(&freqLi);
+	const float dtSec = (prevConsec && m_prevFrameQpc > 0 && freqLi.QuadPart > 0)
+		? static_cast<float>(static_cast<double>(nowLi.QuadPart - m_prevFrameQpc) / static_cast<double>(freqLi.QuadPart)) : 0.0f;
+	m_prevFrameQpc = nowLi.QuadPart;
+	float maxD = 250.0f * dtSec; if (maxD < 12.0f) maxD = 12.0f; else if (maxD > 60.0f) maxD = 60.0f;
+	m_frameMaxDistSq = maxD * maxD;
 	m_deltas.resize(1);
 	m_deltaEntries.resize(1);
 	ResetGrid();
@@ -313,7 +320,7 @@ void MotionTracker::BeginFrameIfNeeded(uint64_t frameId)
 				const float rx = m_prevLocalRootPos[0] - rPos[0];
 				const float ry = m_prevLocalRootPos[1] - rPos[1];
 				const float rz = m_prevLocalRootPos[2] - rPos[2];
-				if (rx * rx + ry * ry + rz * rz <= 144.0f) {
+				if (rx * rx + ry * ry + rz * rz <= m_frameMaxDistSq) {
 					m_localRootNegDp[0] = rx; m_localRootNegDp[1] = ry; m_localRootNegDp[2] = rz;
 				}
 			}
@@ -579,7 +586,7 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 		// prevents 125 Hz wheel delegation strobing at 80-110 km/h and caps wheel NLERP carry distortion.
 		rw::RwFrame *parentFr = (!effLocalAim && !isLocalAttach && !isRemoteAttach && depth < 4) ? GetParentFrameSeh(targetFr) : nullptr;
 		const float delegCos = e->wheelDelegated ? 0.985f : 0.940f;
-		if (parentFr && d2 <= 144.0f && backQ[3] < delegCos) {
+		if (parentFr && d2 <= m_frameMaxDistSq && backQ[3] < delegCos) {
 			++m_frameWheelFb;
 			e->pos[0] = currPos[0]; e->pos[1] = currPos[1]; e->pos[2] = currPos[2];
 			memcpy(e->quat, currQuat, sizeof(currQuat));
@@ -599,7 +606,7 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 
 		// Teleport / extreme spin guard (> 12 m/tick = 240 m/s @ 20 Hz or > 150 deg/tick -> snap cleanly)
 		// Stationary skip (< 1 mm and < 0.06 deg -> motionId = 0, prevents static CObject tiebreaker flicker)
-		if (d2 > 144.0f || backQ[3] < 0.258f) {
+		if (d2 > m_frameMaxDistSq || backQ[3] < 0.258f) {
 			++m_frameSnaps;
 			e->hasPrevDelta = false;
 			e->delegatedKey = 0;
@@ -766,7 +773,7 @@ uint32_t MotionTracker::TrackEntity(const void *entity, uint64_t frameId)
 
 		float backQ[4];
 		QuatMulConjB(e->quat, currQuat, backQ);
-		if (d2 > 144.0f || backQ[3] < 0.258f) {
+		if (d2 > m_frameMaxDistSq || backQ[3] < 0.258f) {
 			++m_frameSnaps;
 			e->hasPrevDelta = false;
 		} else if (d2 > 1e-8f || backQ[3] < 0.9999995f) {

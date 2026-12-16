@@ -755,7 +755,7 @@ void PedSkinBatcher::SolveBoneJobsRange(uint32_t begin, uint32_t end, void *ctx)
 					} else {
 						QuatMulConjBSk(prev.quat, curr.quat, backQ);
 					}
-					if (prev.flipped == curr.flipped && bd2 <= 144.0f && backQ[3] >= 0.258f &&
+					if (prev.flipped == curr.flipped && bd2 <= self->m_solveMaxDistSq && backQ[3] >= 0.258f &&
 					    (bd2 > 1e-8f || backQ[3] < 0.9999995f)) {
 						dst[0] = curr.pos[0]; dst[1] = curr.pos[1]; dst[2] = curr.pos[2]; dst[3] = 0.0f;
 						dst[4] = ndx;         dst[5] = ndy;         dst[6] = ndz;         dst[7] = 0.0f;
@@ -790,6 +790,7 @@ void PedSkinBatcher::Flush(mc::gfx::ProxyD3D11Device9 *dev)
 	const bool localAiming = subTick && mc::input::Camera1000Hz::Instance().IsSimAimingYawLocked();
 	m_solveSubTick     = subTick;
 	m_solveLocalAiming = localAiming;
+	m_solveMaxDistSq   = subTick ? MotionTracker::Instance().FrameMaxDistSq() : 144.0f;
 	uint32_t totalBonesUploaded = m_totalBones;
 
 	uint32_t boneArenaOff = UINT32_MAX;
@@ -833,7 +834,7 @@ void PedSkinBatcher::Flush(mc::gfx::ProxyD3D11Device9 *dev)
 				const float rdx = snap.rootPos[0] - job.atomicLtm.pos.x;
 				const float rdy = snap.rootPos[1] - job.atomicLtm.pos.y;
 				const float rdz = snap.rootPos[2] - job.atomicLtm.pos.z;
-				if (rdx * rdx + rdy * rdy + rdz * rdz <= 144.0f) {
+				if (rdx * rdx + rdy * rdy + rdz * rdz <= m_solveMaxDistSq) {
 					jo.prevSnap     = &snap;
 					jo.prevPoses    = m_posesBuf[pb].data() + snap.poseOff;
 					jo.deltaBoneOff = totalBonesUploaded;

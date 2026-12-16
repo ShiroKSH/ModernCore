@@ -568,15 +568,15 @@ void Camera1000Hz::PublishSimView(const D3DMATRIX &simView, const D3DMATRIX &sim
 			const float dlz = next.localOffCurr[2] - m_prevSnap.localOffCurr[2];
 			dLoc2 = dlx * dlx + dly * dly + dlz * dlz;
 		}
-		// Snap only on genuine teleports (> 12m/tick), unexplained >150deg cuts, flipRight, or real mode/target switches.
+		// Snap only on genuine teleports (speed-aware), unexplained >150deg cuts, flipRight, or real mode/target switches.
 		const bool hardJustSwitched = probe.justSwitched && !smoothAimBlend && (!sameMode || (dYawAbs > 1.35f && abs(m_tickConsumedDx) < 4) || dLoc2 > 6.25f);
 		const float expYaw = (!m_prevSnap.mouseIgnored && abs(m_tickConsumedDx) >= 8) ? (static_cast<float>(m_tickConsumedDx) * m_prevSnap.scaleYaw * ((m_prevSnap.fovScale > 0.05f) ? m_prevSnap.fovScale : next.fovScale) * m_prevSnap.liveMouseGain) : 0.0f;
-		if ((dx * dx + dy * dy + dz * dz) > 144.0f) snapMask |= 0x01u;
+		const float maxCamD = (std::clamp)(0.25f * simDtMs, 12.0f, 60.0f); if ((dx * dx + dy * dy + dz * dz) > maxCamD * maxCamD) snapMask |= 0x01u;
 		if (fabsf(WrapPi((next.currYaw - m_prevSnap.currYaw) - expYaw)) > 2.62f || (dYawAbs > 1.30f && abs(m_tickConsumedDx) < 8)) snapMask |= 0x02u;
 		if (dPitAbs > 1.8f) snapMask |= 0x04u; if (next.flipRight != m_prevSnap.flipRight) snapMask |= 0x08u;
 		if (hardJustSwitched)                       snapMask |= 0x10u;
 		if (!smoothAimBlend && !sameMode)           snapMask |= sameTarget ? 0x20u : 0x40u;
-		if (prevPubQpc > 0 && (nowLi.QuadPart - prevPubQpc) > (std::max)(nomPeriod * 4LL, freqLi.QuadPart / 10LL)) snapMask |= 0x80u;
+		if (prevPubQpc > 0 && (nowLi.QuadPart - prevPubQpc) > maxValidDt) snapMask |= 0x80u;
 		next.snapped = (snapMask != 0u);
 	} else {
 		memcpy(next.prevPos, next.currPos, sizeof(next.prevPos));

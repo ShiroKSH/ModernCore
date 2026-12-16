@@ -434,7 +434,7 @@ void Camera1000Hz::PublishSubtickCamera(int64_t subtickPeriodQpc, bool preRender
 			usedPrevTrEval = true;
 		}
 	}
-	// Reject respawn teleports / camera cuts (>8m target, >2.5m orbit arm jump, >20m orbit arm, or >43 deg non-mouse cut).
+	// Reject respawn teleports / camera cuts (speed-aware target jump, >2.5m orbit arm jump, >20m orbit arm, or >43 deg non-mouse cut).
 	const float dpx = p.targetPos[0] - prev.currTargetPos[0];
 	const float dpy = p.targetPos[1] - prev.currTargetPos[1];
 	const float dpz = p.targetPos[2] - prev.currTargetPos[2];
@@ -442,7 +442,8 @@ void Camera1000Hz::PublishSubtickCamera(int64_t subtickPeriodQpc, bool preRender
 	const float dly = p.localOff[1]  - prev.localOffCurr[1];
 	const float dlz = p.localOff[2]  - prev.localOffCurr[2];
 	const float armSq = p.localOff[0] * p.localOff[0] + p.localOff[1] * p.localOff[1] + p.localOff[2] * p.localOff[2];
-	const uint8_t rejCode = ((dpx * dpx + dpy * dpy + dpz * dpz) > 64.0f) ? 2u
+	const float maxTgtD = (std::clamp)(0.25f * realDtMs, 8.0f, 60.0f);
+	const uint8_t rejCode = ((dpx * dpx + dpy * dpy + dpz * dpz) > maxTgtD * maxTgtD) ? 2u
 		: (((dlx * dlx + dly * dly + dlz * dlz) > 6.25f || armSq > 400.0f) ? 3u
 		: ((fabsf(WrapPiSub(actualDYaw - predDYaw)) > 0.75f || fabsf(actualDPitch - predDPitch) > 0.75f) ? 4u : 0u));
 	if (rejCode != 0u) {
@@ -452,6 +453,25 @@ void Camera1000Hz::PublishSubtickCamera(int64_t subtickPeriodQpc, bool preRender
 			ds.inTrans = p.inTransition; ds.trAnalytic = p.tr.active; ds.mode = p.mode; ds.dtMs = realDtMs;
 			ds.subDx = subDx; ds.subDy = subDy; ds.actYDeg = actualDYaw * kR2D; ds.predYDeg = predDYaw * kR2D;
 			DebugDeepRecordSubtick(ds);
+		}
+		if (rejCode == 2u) {
+			// Re-anchor subtick camera to jumped pose (snapped, zero carry) so stale m_subLast never cascades rej=2 or pulls camera backwards.
+			SubCamState anc{};
+			anc.baseFrameId = m_prevSnap.frameId; anc.publishQpc = nowLi.QuadPart; anc.periodQpc = usePer;
+			anc.currYaw = p.yaw; anc.currPitch = p.pitch; anc.currRoll = p.roll; anc.tr = p.tr;
+			anc.tr.entryYawOff = 0.0f; anc.tr.entryPitchOff = 0.0f; anc.pivotZ = p.pivotZ;
+			memcpy(anc.currTargetPos, p.targetPos, 12u); memcpy(anc.prevTargetPos, p.targetPos, 12u);
+			memcpy(anc.localOffCurr, p.localOff, 12u);   memcpy(anc.localOffPrev, p.localOff, 12u);
+			anc.scaleYaw = cal.scaleYaw; anc.scalePitch = cal.scalePitch; anc.fovScale = p.fovScale; anc.prevFovScale = p.fovScale;
+			anc.liveMouseGain = p.transMouseGain; anc.liveMouseGainPitch = p.transMouseGainPitch;
+			anc.baseRawX = m_tickBaseRawX; anc.baseRawY = m_tickBaseRawY; anc.mode = p.mode; anc.valid = true;
+			anc.mouseIgnored = m_uiCursorActive.load(std::memory_order_relaxed) || m_padMouseBlocked.load(std::memory_order_relaxed) || mc::IsGtaInputLocked();
+			m_subLast = anc; m_subCamUsed = true; m_preRenderSubPub = preRender;
+			const uint32_t seq = m_subCamSeq.load(std::memory_order_relaxed);
+			m_subCamSeq.store(seq + 1u, std::memory_order_release);
+			std::atomic_thread_fence(std::memory_order_release);
+			m_subCam = anc;
+			m_subCamSeq.store(seq + 2u, std::memory_order_release);
 		}
 		return;
 	}

@@ -302,13 +302,22 @@ void TransformPoseByRootDeltaInternal(const float oldRootPos[3], const float new
 	ioQuat[3] = dQ[3] * oq[3] - dQ[0] * oq[0] - dQ[1] * oq[1] - dQ[2] * oq[2];
 }
 
+float PoseMaxDistSqInternal(int64_t dtQpc, int64_t qpcFreq, float baseDist)
+{
+	const float dtSec = (qpcFreq > 0 && dtQpc > 0) ? static_cast<float>(static_cast<double>(dtQpc) / static_cast<double>(qpcFreq)) : 0.0f;
+	float d = 250.0f * dtSec;
+	if (d < baseDist) d = baseDist;
+	if (d > 60.0f) d = 60.0f;
+	return d * d;
+}
+
 bool InterpRigidPoseFieldsInternal(const float aPos[3], const float aQ[4], const float aSc[3], bool aFlip,
                                    const float bPos[3], const float bQ[4], const float bSc[3], bool bFlip,
-                                   float t, float outPos[3], float outQ[4], float outSc[3], bool &outFlip)
+                                   float t, float outPos[3], float outQ[4], float outSc[3], bool &outFlip, float maxDistSq)
 {
 	if (aFlip != bFlip) return false;
 	const float dx = bPos[0] - aPos[0], dy = bPos[1] - aPos[1], dz = bPos[2] - aPos[2];
-	if (dx * dx + dy * dy + dz * dz > 16.0f) return false;
+	if (dx * dx + dy * dy + dz * dz > maxDistSq) return false;
 	outPos[0] = aPos[0] + t * dx; outPos[1] = aPos[1] + t * dy; outPos[2] = aPos[2] + t * dz;
 	const float dot = aQ[0] * bQ[0] + aQ[1] * bQ[1] + aQ[2] * bQ[2] + aQ[3] * bQ[3];
 	const float tq = (fabsf(dot) > 0.85f) ? t : ((t < 0.0f) ? 0.0f : ((t > 1.0f) ? 1.0f : t));

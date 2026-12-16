@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Softik Inquisitor (@softik_inquisitor) - All Rights Reserved. Proprietary. No copy/mod/redistribution/bundling/AI training (see LICENSE).
 #include "retained/ped_attach_lock.h"
+#include "retained/motion_tracker.h"
 
 #include "core/config.h"
 #include "core/gta_addrs.h"
@@ -518,7 +519,7 @@ void SampleRemotePedsSeh(uint64_t frameId)
 					float bq[4]{};
 					QuatMulConjB(pe->prevBones[b].quat, pe->currBones[b].quat, bq);
 					// Exact same validity threshold as PedSkinBatcher::SolveBoneJobsRange (ped_skin_batch.cpp:761).
-					if (bd2 <= 144.0f && bq[3] >= 0.258f && (bd2 > 1e-8f || bq[3] < 0.9999995f)) {
+					if (bd2 <= MotionTracker::Instance().FrameMaxDistSq() && bq[3] >= 0.258f && (bd2 > 1e-8f || bq[3] < 0.9999995f)) {
 						pe->rawNegDelta[b][0] = ndx;
 						pe->rawNegDelta[b][1] = ndy;
 						pe->rawNegDelta[b][2] = ndz;
