@@ -936,8 +936,17 @@ void InstallRendererOpt(bool retainedReady)
 	if (okInsert) ++hooked;
 
 	// 7. Full CRenderer::PreRender (0x553910) + non-CObject InsertEntityIntoSortedList fast path.
+	uintptr_t preMiPtrs = g_modelInfoPtrsOnScreen;
+	bool      preUnsId  = g_unsignedIdOnScreen;
+	if (preMiPtrs == 0xA9B0C8u && okBigVis && g_modelInfoPtrsBig != 0xA9B0C8u) {
+		preMiPtrs = g_modelInfoPtrsBig;
+		preUnsId  = g_unsignedIdBig;
+	} else if (preMiPtrs == 0xA9B0C8u && okScanSec && g_modelInfoPtrsScan != 0xA9B0C8u) {
+		preMiPtrs = g_modelInfoPtrsScan;
+		preUnsId  = g_unsignedIdObj;
+	}
 	const int preRes = InstallRendererPreAndInsertOpt(
-		g_modelInfoPtrsOnScreen, g_unsignedIdOnScreen,
+		preMiPtrs, preUnsId,
 		okInsert ? reinterpret_cast<void *>(&HkInsertSorted) : reinterpret_cast<void *>(kInsertSorted));
 	const bool okPreRnd = (preRes & 1) != 0;
 	if (okPreRnd) ++hooked;

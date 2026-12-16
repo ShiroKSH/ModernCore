@@ -26,6 +26,7 @@ using InsertEntOrigFn = bool(__cdecl *)(uint8_t *ent, float dist);
 using DnUpdateFn      = void(__cdecl *)(void *atomic, int force);
 
 uintptr_t      g_miPtrsPre       = 0x00A9B0C8u;
+uint32_t       g_miCountPre      = 20000u;
 bool           g_unsignedIdPre   = false;
 uintptr_t      g_preArrs[4]      = { 0x00B748F8u, 0x00B75898u, 0x00B74830u, 0x00B745D8u };
 InsertSortedFn g_fnInsertSorted  = nullptr;
@@ -49,7 +50,7 @@ __forceinline void PreRenderEntityFiltered(uint8_t *ent, uint8_t *const *miPtrs,
 		const int32_t id = g_unsignedIdPre
 			? static_cast<int32_t>(*reinterpret_cast<const uint16_t *>(ent + 0x22u))
 			: static_cast<int32_t>(*reinterpret_cast<const int16_t *>(ent + 0x22u));
-		uint8_t *mi = (id >= 0) ? miPtrs[id] : nullptr;
+		uint8_t *mi = (id >= 0 && static_cast<uint32_t>(id) < g_miCountPre) ? miPtrs[id] : nullptr;
 		if (mi && *reinterpret_cast<const uint8_t *>(mi + 0x0Du) == 0u) {
 			const auto *miVt = *reinterpret_cast<const uintptr_t *const *>(mi);
 			const uint16_t mFlags = *reinterpret_cast<const uint16_t *>(mi + 0x12u);
@@ -95,7 +96,7 @@ void __cdecl FastPreRenderAll()
 		auto *n = *reinterpret_cast<AlphaLink *const *>(headNextAddr);
 		auto *const tail = reinterpret_cast<AlphaLink *>(tailAddr);
 		while (n != tail) {
-			if (n->data1 == 0x00732B40u) {
+			if (n->data1 == 0x00732B40u && n->data0 != 0u) {
 				auto *ent = reinterpret_cast<uint8_t *>(static_cast<uintptr_t>(n->data0));
 				*reinterpret_cast<uint32_t *>(ent + 0x1Cu) &= 0xFFFDFFFFu;
 				PreRenderEntityFiltered(ent, miPtrs, uvOff);
@@ -138,8 +139,19 @@ bool __cdecl HkInsertEntityIntoSortedListFast(uint8_t *ent, float dist)
 
 int InstallRendererPreAndInsertOpt(uintptr_t modelInfoPtrs, bool unsignedId, void *insertSortedFn)
 {
-	g_miPtrsPre      = modelInfoPtrs;
-	g_unsignedIdPre  = unsignedId;
+	const ModelInfoTable probed = ProbeModelInfoTable();
+	g_miPtrsPre     = modelInfoPtrs;
+	g_unsignedIdPre = unsignedId;
+	if (g_miPtrsPre == 0x00A9B0C8u && probed.ptrs &&
+	    reinterpret_cast<uintptr_t>(probed.ptrs) != 0x00A9B0C8u) {
+		g_miPtrsPre     = reinterpret_cast<uintptr_t>(probed.ptrs);
+		g_unsignedIdPre = probed.uint16Index;
+	}
+	if (g_miPtrsPre == 0x00A9B0C8u) {
+		g_miCountPre = 20000u;
+	} else {
+		g_miCountPre = (probed.count > 0) ? static_cast<uint32_t>(probed.count) : 20000u;
+	}
 	g_fnInsertSorted = reinterpret_cast<InsertSortedFn>(insertSortedFn);
 
 	int done = 0;
