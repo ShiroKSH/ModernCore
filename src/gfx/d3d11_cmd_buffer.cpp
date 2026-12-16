@@ -958,12 +958,11 @@ bool D3D11Executor::EnsureSimColorSnapshots(ID3D11Resource *mainColorRes)
 	D3D11_TEXTURE2D_DESC td{}; tex->GetDesc(&td); tex->Release();
 	if (m_simStartColor && m_simEndColor && m_simSnapW == td.Width && m_simSnapH == td.Height &&
 	    m_simSnapFmt == td.Format && m_simSnapSamples == td.SampleDesc.Count) return true;
-	ReleaseSimColorSnapshots();
+	auto relSnaps = [&]() { if (m_simStartColor) { m_simStartColor->Release(); m_simStartColor = nullptr; } if (m_simEndColor) { m_simEndColor->Release(); m_simEndColor = nullptr; } m_simSnapW = m_simSnapH = 0u; m_simSnapFmt = DXGI_FORMAT_UNKNOWN; m_hasSimSnaps = false; };
+	relSnaps();
 	D3D11_TEXTURE2D_DESC sd{ td.Width, td.Height, 1u, 1u, td.Format, td.SampleDesc, D3D11_USAGE_DEFAULT, 0u, 0u, 0u };
 	if (FAILED(m_dev->CreateTexture2D(&sd, nullptr, &m_simStartColor)) || !m_simStartColor ||
-	    FAILED(m_dev->CreateTexture2D(&sd, nullptr, &m_simEndColor)) || !m_simEndColor) {
-		ReleaseSimColorSnapshots(); return false;
-	}
+	    FAILED(m_dev->CreateTexture2D(&sd, nullptr, &m_simEndColor)) || !m_simEndColor) { relSnaps(); return false; }
 	m_simSnapW = td.Width; m_simSnapH = td.Height; m_simSnapFmt = td.Format; m_simSnapSamples = td.SampleDesc.Count;
 	return true;
 }

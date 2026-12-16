@@ -405,13 +405,20 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			curHud.endCmdOff = cOff + cSize; ++curHud.drawCount;
 		} else { flushHudSpan(); }
 	};
-	auto noteMsaa2dDraw = [&](uint32_t cOff, bool force2d) {
+	uint32_t lastMsaaBarrierOff = 0u;
+	bool     sawMain3d = false;
+	auto resetMsaa2d = [&](uint32_t cOff) { msaa2dCand = UINT32_MAX; if (cOff > lastMsaaBarrierOff) lastMsaaBarrierOff = cOff; };
+	auto noteMsaa2dDraw = [&](uint32_t cOff, bool force2d, bool flatRhw2d) {
 		if (!scanOnMain) return;
+		if (mainColorRes) { for (int s = 0; s < 8; ++s) if (scanTexRes[s] == mainColorRes) { resetMsaa2d(cOff); return; } }
 		if (force2d) { if (msaa2dCand == UINT32_MAX) msaa2dCand = cOff; return; }
 		const bool isRhw = scanDecl ? scanDecl->HasPositionT() : ((scanFvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW);
+		const bool persp = !isRhw && isPersp3d(scanProj);
+		if (persp) sawMain3d = true;
 		const bool zOff  = !scanZEnable || (!scanZWrite && scanZFunc == D3DCMP_ALWAYS);
-		if (zOff && !scanStencilEn && (isRhw || !isPersp3d(scanProj))) { if (msaa2dCand == UINT32_MAX) msaa2dCand = cOff; }
-		else msaa2dCand = UINT32_MAX;
+		const bool rhw2d = isRhw && !scanStencilEn && (zOff || flatRhw2d || ((!scanZWrite || msaa2dCand != UINT32_MAX) && (!info.has3dAoWorld || cOff > info.last3dAoCmdOff)));
+		if (rhw2d || (zOff && !scanStencilEn && !persp)) { if (msaa2dCand == UINT32_MAX) msaa2dCand = cOff; }
+		else resetMsaa2d(cOff);
 	};
 
 	while (p + sizeof(CmdHeader) <= end) {
@@ -552,7 +559,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		case CmdOp::SetTexture: {
 			const auto &c = *static_cast<const CmdSetTexture *>(pay);
 			if (c.stage < 8u) scanTexRes[c.stage] = c.res;
-			if (mainColorRes && c.res == mainColorRes) { info.bindsMainAsSrv = true; msaa2dCand = UINT32_MAX; }
+			if (mainColorRes && c.res == mainColorRes) { info.bindsMainAsSrv = true; resetMsaa2d(cmdOff); }
 			break;
 		}
 		case CmdOp::Clear: {
@@ -560,7 +567,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			const auto &c = *static_cast<const CmdClear *>(pay);
 			const bool targetsMain = c.rtv ? (c.rtv == mainRtv) : scanOnMain;
 			if (targetsMain) {
-				msaa2dCand = UINT32_MAX; noteMainWriteForCf();
+				resetMsaa2d(cmdOff); noteMainWriteForCf();
 				if (info.has3dAoWorld && (c.flags & D3DCLEAR_ZBUFFER) != 0u) aoWorldLocked = true;
 			}
 			if (!decidedFirst && targetsMain && !c.hasRect) {
@@ -583,7 +590,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			const LONG dh = c.hasDstRect ? (c.dstRect.bottom - c.dstRect.top) : static_cast<LONG>(c.dstH);
 			const bool isScaled = (sw != dw || sh != dh || c.forceBlit != 0u);
 			bool fm = (mainColorRes != nullptr && c.srcTex == mainColorRes);
-			if (fm || (mainColorRes && c.dstTex == mainColorRes)) msaa2dCand = UINT32_MAX;
+			if (fm || (mainColorRes && c.dstTex == mainColorRes)) resetMsaa2d(cmdOff);
 			if (fm && info.has3dAoWorld) aoWorldLocked = true;
 			for (uint32_t j = 0; j < scanStretchCnt; ++j) {
 				auto &prev = scanStretches[j];
@@ -636,7 +643,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		}
 		case CmdOp::RetainedIm3DBatch: {
 			flushHudSpan(); lastActiveCmdOff = cmdOff;
-			if (scanOnMain) { msaa2dCand = UINT32_MAX; noteMainWriteForCf(); }
+			if (scanOnMain) { sawMain3d = true; resetMsaa2d(cmdOff); noteMainWriteForCf(); }
 			if (!decidedFirst && scanOnMain) {
 				const auto &c = *static_cast<const CmdRetainedIm3DBatch *>(pay);
 				const auto *imDraws = reinterpret_cast<const Im3DDrawSubmit *>(buf.ArenaPtr(c.drawArenaOff));
@@ -653,7 +660,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			flushHudSpan(); lastActiveCmdOff = cmdOff;
 			const auto &c = *static_cast<const CmdRetainedBatch *>(pay);
 			if (scanOnMain) {
-				msaa2dCand = UINT32_MAX; noteMainWriteForCf();
+				sawMain3d = true; resetMsaa2d(cmdOff); noteMainWriteForCf();
 				if (!decidedFirst) {
 					if (sawMainZClear && sawOpaqueSkybox)
 						info.overwritesMainFirst = true;
@@ -677,7 +684,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		case CmdOp::DrawPrim: {
 			lastActiveCmdOff = cmdOff; checkCfDraw(); rejectCfUsingBoundTex(); markBoundStretchLive();
 			if (scanOnMain) noteMainWriteForCf();
-			noteMsaa2dDraw(cmdOff, false);
+			noteMsaa2dDraw(cmdOff, false, false);
 			recordHudDraw(cmdOff, hdr->size, isHudDrawEligible());
 			if (!decidedFirst && scanOnMain) {
 				const auto &dp = *static_cast<const CmdDrawPrim *>(pay);
@@ -796,8 +803,8 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			if (!handledAsCfQuad) {
 				checkCfDraw(); rejectCfUsingBoundTex(); markBoundStretchLive();
 				if (scanOnMain) noteMainWriteForCf();
-				noteMsaa2dDraw(cmdOff, false);
-			} else if (scanOnMain) { msaa2dCand = UINT32_MAX; }
+				noteMsaa2dDraw(cmdOff, false, false);
+			} else if (scanOnMain) { resetMsaa2d(cmdOff); }
 			recordHudDraw(cmdOff, hdr->size, !handledAsCfQuad && isHudDrawEligible());
 			if (!decidedFirst && scanOnMain) {
 				const bool triPt = (c.primType == D3DPT_TRIANGLELIST || c.primType == D3DPT_TRIANGLESTRIP || c.primType == D3DPT_TRIANGLEFAN);
@@ -838,7 +845,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		case CmdOp::RetainedSkinnedBatch: {
 			flushHudSpan(); lastActiveCmdOff = cmdOff;
 			const auto &c = *static_cast<const CmdRetainedSkinnedBatch *>(pay);
-			if (scanOnMain) { msaa2dCand = UINT32_MAX; noteMainWriteForCf(); }
+			if (scanOnMain) { sawMain3d = true; resetMsaa2d(cmdOff); noteMainWriteForCf(); }
 			if (!decidedFirst && scanOnMain) {
 				if (sawMainZClear && sawOpaqueSkybox) info.overwritesMainFirst = true;
 				decidedFirst = true;
@@ -857,23 +864,25 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			}
 			break;
 		}
-		case CmdOp::DrawUP: case CmdOp::DrawIndexedUP:
+		case CmdOp::DrawUP: case CmdOp::DrawIndexedUP: {
 			lastActiveCmdOff = cmdOff; checkCfDraw(); rejectCfUsingBoundTex(); markBoundStretchLive();
 			if (scanOnMain) noteMainWriteForCf();
-			noteMsaa2dDraw(cmdOff, false);
-			recordHudDraw(cmdOff, hdr->size, isHudDrawEligible());
-			if (!decidedFirst && scanOnMain) {
-				if (sawMainZClear && sawOpaqueSkybox) info.overwritesMainFirst = true;
-				decidedFirst = true;
+			bool flatUp2d = false;
+			if (scanOnMain && !scanStencilEn && IsRhwPosAtZero(scanDecl, scanFvf)) {
+				const uint32_t vOff = (hdr->op == CmdOp::DrawUP) ? static_cast<const CmdDrawUP *>(pay)->arenaOff : static_cast<const CmdDrawIndexedUP *>(pay)->vertArenaOff;
+				const uint32_t vLen = (hdr->op == CmdOp::DrawUP) ? static_cast<const CmdDrawUP *>(pay)->vertBytes : static_cast<const CmdDrawIndexedUP *>(pay)->vertBytes;
+				if (vLen >= 16u) if (const auto *vf = reinterpret_cast<const float *>(buf.ArenaPtr(vOff))) flatUp2d = (vf[2] <= 1e-4f || fabsf(vf[3] - 1.0f) < 1e-3f);
 			}
-			markPass3dAo(cmdOff);
-			break;
+			noteMsaa2dDraw(cmdOff, false, flatUp2d); recordHudDraw(cmdOff, hdr->size, isHudDrawEligible());
+			if (!decidedFirst && scanOnMain) { if (sawMainZClear && sawOpaqueSkybox) info.overwritesMainFirst = true; decidedFirst = true; }
+			markPass3dAo(cmdOff); break;
+		}
 		case CmdOp::WorldTextBatch:
 			flushHudSpan(); lastActiveCmdOff = cmdOff;
 			if (scanOnMain) { cfShaderEligibleSoFar = false; if (info.has3dAoWorld) aoWorldLocked = true; }
 			markBoundStretchLive();
 			if (scanOnMain) noteMainWriteForCf();
-			noteMsaa2dDraw(cmdOff, true);
+			noteMsaa2dDraw(cmdOff, true, false);
 			if (!decidedFirst && scanOnMain) {
 				if (sawMainZClear && sawOpaqueSkybox) info.overwritesMainFirst = true;
 				decidedFirst = true;
@@ -954,13 +963,14 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		for (uint32_t i = 0; i < offTrackCnt; ++i) if (offTracks[i].reused) { rRtvs[rCnt] = offTracks[i].rtv; rWs[rCnt] = offTracks[i].w; rHs[rCnt++] = offTracks[i].h; }
 		if (rCnt > 0u) FinalizeSmallOffTargets(info, rRtvs, rWs, rHs, rCnt, mainW, mainH);
 	}
-	if (info.mainIsMsaa && info.overwritesMainFirst && !info.bindsMainAsSrv && !info.replayBindsMainAsSrv &&
-	    msaa2dCand != UINT32_MAX && (!info.has3dAoWorld || msaa2dCand > info.last3dAoCmdOff) &&
-	    (!info.cfFold.valid || msaa2dCand > info.cfFold.stretchOff)) {
-		bool straddles = false;
+	if (info.mainIsMsaa && (info.overwritesMainFirst || sawMain3d) && msaa2dCand != UINT32_MAX) {
+		uint32_t startOff = msaa2dCand; bool straddles = false;
 		for (uint32_t i = 0; i < info.hudSpanCount; ++i)
-			if (info.hudSpans[i].firstCmdOff < msaa2dCand && info.hudSpans[i].endCmdOff > msaa2dCand) straddles = true;
-		if (!straddles) info.msaa2dStartOff = msaa2dCand;
+			if (info.hudSpans[i].firstCmdOff < startOff && info.hudSpans[i].endCmdOff > startOff) {
+				if (info.hudSpans[i].firstCmdOff > lastMsaaBarrierOff) startOff = info.hudSpans[i].firstCmdOff; else straddles = true;
+			}
+		if (!straddles && (!info.has3dAoWorld || startOff > info.last3dAoCmdOff) && (!info.cfFold.valid || startOff > info.cfFold.stretchOff))
+			info.msaa2dStartOff = startOff;
 	}
 
 	if (populateSkipVbs) {

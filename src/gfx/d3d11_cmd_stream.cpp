@@ -141,6 +141,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 	                      !m_gpuProfActive && m_cbReplayValid && (!mtInfo.cfFold.valid || useInShaderCf);
 	m_hasHudSpans = (mtInfo.hudSpanCount > 0u);
 	m_prepSkipDraw = prepSkip;
+	const bool snapsOk = !keepReplay && !directToBb && mainColorRes && (isReplay || !mtInfo.overwritesMainFirst) && EnsureSimColorSnapshots(mainColorRes);
 	const bool wantMsaa2d = !keepReplay && !directToBb && !m_prepSkipDraw && mtInfo.mainIsMsaa &&
 	                        mtInfo.msaa2dStartOff != UINT32_MAX && mainColorRes && EnsureMsaa2dTarget(mainColorRes);
 	bool msaa2dActive = false;
@@ -152,13 +153,11 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 	if (dumping) {
 		uint32_t totHudDc = 0u;
 		for (uint32_t hi = 0; hi < mtInfo.hudSpanCount; ++hi) totHudDc += mtInfo.hudSpans[hi].drawCount;
-		DebugDumpLine("  EXEC cmdBytes=%zu mainRtv=%p liveCam=%d dBb=%d cf=%d hud=%u(%u)",
+		DebugDumpLine("  EXEC cmdBytes=%zu mainRtv=%p liveCam=%d dBb=%d cf=%d msaa2d=%d hud=%u(%u)",
 		              buf.CmdBytes(), static_cast<void *>(mainRtv), liveViewOverride ? 1 : 0,
 		              directToBb ? 1 : 0, mtInfo.cfFold.valid ? (useInShaderCf ? 2 : 1) : 0,
-		              mtInfo.hudSpanCount, totHudDc);
+		              wantMsaa2d ? 1 : 0, mtInfo.hudSpanCount, totHudDc);
 	}
-
-	const bool snapsOk = !keepReplay && !directToBb && mainColorRes && (isReplay || !mtInfo.overwritesMainFirst) && EnsureSimColorSnapshots(mainColorRes);
 
 	// Isolate Replay mainColor & pure-POD D3D9 state from Sim (ZERO COM pointers -> zero UAF).
 	// When Replay renders directToBb, mainColorRes is untouched -> ZERO 1080p VRAM snapshot copies on BOTH Sim and Replay!
@@ -271,7 +270,8 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 				p += hdr->size; continue;
 			}
 		}
-		if (wantMsaa2d && !msaa2dActive && cmdOff == mtInfo.msaa2dStartOff) {
+		if (wantMsaa2d && !msaa2dActive && cmdOff == mtInfo.msaa2dStartOff &&
+		    EnsureMsaa2dTarget(mainColorRes) && m_msaa2dTex && m_msaa2dRtv && m_msaa2dSrv) {
 			flushSimDynPrimBatch(); m_canCoalesceDynPrim = false;
 			m_ctx->ResolveSubresource(m_msaa2dTex, 0u, mainColorRes, 0u, DXGI_FORMAT_B8G8R8A8_UNORM);
 			msaa2dActive = true; activeMainRtv = m_msaa2dRtv; m_execMainRtv = m_msaa2dRtv;
