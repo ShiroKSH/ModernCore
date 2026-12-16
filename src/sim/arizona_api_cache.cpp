@@ -19,7 +19,6 @@ using GetModuleHandleAFn   = HMODULE(WINAPI *)(LPCSTR);
 using GetModuleHandleWFn   = HMODULE(WINAPI *)(LPCWSTR);
 using GetFileAttributesAFn = DWORD(WINAPI *)(LPCSTR);
 using GetFileAttributesWFn = DWORD(WINAPI *)(LPCWSTR);
-using GetAsyncKeyStateFn   = SHORT(WINAPI *)(int);
 
 using LdrDllNotifyFn               = VOID(CALLBACK *)(ULONG reason, const void *data, PVOID ctx);
 using LdrRegisterDllNotificationFn = LONG(NTAPI *)(ULONG flags, LdrDllNotifyFn fn, PVOID ctx, PVOID *cookie);
@@ -81,28 +80,20 @@ struct FileAttrSlotW {
 	wchar_t  path[kMaxPathLen];
 };
 
-struct AsyncKeySlot {
-	uint32_t gen;
-	SHORT    val;
-};
-
 GetModuleHandleAFn   g_origGetModHandle  = nullptr;
 GetModuleHandleWFn   g_origGetModHandleW = nullptr;
 GetFileAttributesAFn g_origGetFileAttr   = nullptr;
 GetFileAttributesWFn g_origGetFileAttrW  = nullptr;
-GetAsyncKeyStateFn   g_origGetAsyncKey   = nullptr;
 DWORD                g_mainThreadId      = 0;
 DWORD                g_startTick         = 0;
 PVOID                g_ldrCookie         = nullptr;
 volatile LONG        g_dllEpoch          = 1;
-volatile LONG        g_keyGen            = 1;
 bool                 g_installed         = false;
 
 ModSlot       g_modSlots[kModSlots]{};
 ModSlotW      g_modSlotsW[kModSlots]{};
 FileAttrSlot  g_fileSlots[kFileSlots]{};
 FileAttrSlotW g_fileSlotsW[kFileSlots]{};
-AsyncKeySlot  g_asyncKeySlots[256]{};
 
 bool IsArizonaLauncherOnly()
 {
@@ -488,21 +479,6 @@ DWORD WINAPI HkGetFileAttributesW(LPCWSTR path)
 	return attrs;
 }
 
-SHORT WINAPI HkGetAsyncKeyState(int vKey)
-{
-	if (static_cast<uint32_t>(vKey) < 256u && GetCurrentThreadId() == g_mainThreadId) {
-		const uint32_t gen = static_cast<uint32_t>(g_keyGen);
-		AsyncKeySlot &s = g_asyncKeySlots[vKey];
-		if (s.gen == gen)
-			return s.val;
-		const SHORT v = g_origGetAsyncKey(vKey);
-		s.val = static_cast<SHORT>(v & ~1); // First call in frame gets exact bit 0x0001; duplicates see cleared edge bit.
-		s.gen = gen;
-		return v;
-	}
-	return g_origGetAsyncKey(vKey);
-}
-
 bool InstallHotpatch(uint8_t *fn, const void *hookFn, void **outOrig)
 {
 	if (!fn || !hookFn || !outOrig || !IsReadableRange(fn - 5, 10))
@@ -629,32 +605,10 @@ void InstallArizonaApiCaches()
 	                                                reinterpret_cast<void **>(&g_origGetFileAttrW));
 	if (!attrWOk) g_origGetFileAttrW = nullptr;
 
-	bool asyncKeyOk = false;
-	// Never globally inline-hook user32!GetKeyboardLayout: MSCTF.dll calls it internally during IME/layout
-	// switches and enters infinite recursion (0xC00000FD stack overflow) if it observes a stale cached HKL.
-	if (HMODULE u32 = GetModuleHandleW(L"user32.dll")) {
-		if (auto *fnKey = reinterpret_cast<uint8_t *>(GetProcAddress(u32, "GetAsyncKeyState"))) {
-			asyncKeyOk = InstallHotpatch(fnKey, reinterpret_cast<const void *>(&HkGetAsyncKeyState),
-			                             reinterpret_cast<void **>(&g_origGetAsyncKey));
-			if (!asyncKeyOk) g_origGetAsyncKey = nullptr;
-		}
-	}
-
-	LogInfo("ArizonaApiCaches: ModA=%d ModW=%d AttrA=%d AttrW=%d AsyncKey=%d (ldrNotify=%d)",
-	        modOk ? 1 : 0, modWOk ? 1 : 0, attrOk ? 1 : 0, attrWOk ? 1 : 0,
-	        asyncKeyOk ? 1 : 0, ldrOk ? 1 : 0);
-}
-
-void NotifyArizonaApiNewFrame()
-{
-	if (g_origGetAsyncKey)
-		InterlockedIncrement(&g_keyGen);
-}
-
-void NotifyArizonaApiKeyEvent()
-{
-	if (g_origGetAsyncKey)
-		InterlockedIncrement(&g_keyGen);
+	// Never globally inline-hook user32!GetKeyboardLayout (MSCTF.dll recursion) or user32!GetAsyncKeyState
+	// (bit 0x0001 read-and-clear edge starvation breaks CEF/inventory ESC close across callers in the same frame).
+	LogInfo("ArizonaApiCaches: ModA=%d ModW=%d AttrA=%d AttrW=%d (ldrNotify=%d)",
+	        modOk ? 1 : 0, modWOk ? 1 : 0, attrOk ? 1 : 0, attrWOk ? 1 : 0, ldrOk ? 1 : 0);
 }
 
 } // namespace mc::sim

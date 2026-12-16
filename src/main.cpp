@@ -107,7 +107,6 @@ void PublishSimViewToCamera(const D3DMATRIX &simView, const D3DMATRIX &simProj, 
 	loop.InstallSampFpsLimitHook();
 	if (g_activeDev) mc::retained::TryActivateWorldTextL5(g_activeDev);
 	mc::sim::TickArizonaSjljFast();
-	mc::sim::NotifyArizonaApiNewFrame();
 	if ((frameId & 0x3Fu) == 1u) mc::sim::InstallDsoundAplCache();
 	mc::SampTickServerFps(g_activeDev ? g_activeDev->MeasuredRenderFps() : 0.0f);
 	mc::ui::TickOverlayController();

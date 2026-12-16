@@ -10,7 +10,6 @@
 #include "../core/samp_detect.h"
 #include "../core/telemetry.h"
 #include "../input/camera_1000hz.h"
-#include "../sim/arizona_api_cache.h"
 
 #include <atomic>
 #include <math.h>
@@ -161,18 +160,42 @@ HCURSOR PickMenuCursor()
 	return s_arrow;
 }
 
+void RestoreGtaMousePatches()
+{
+	static constexpr uint8_t kNop5[5]  = { 0x90, 0x90, 0x90, 0x90, 0x90 };
+	static constexpr uint8_t kSkip4[4] = { 0x33, 0xC0, 0x0F, 0x84 };
+	static constexpr uint8_t kRet1[1]  = { 0xC3 };
+	// Only overwrite sites that still hold our injected bytes (never clobber SA-MP/CEF patches).
+	PatchBytes(0x00541DF5u, kNop5, g_orig541DF5, 5);
+	PatchBytes(0x0053F417u, kNop5, g_orig53F417, 5);
+	PatchBytes(0x0053F41Fu, kSkip4, g_orig53F41F, 4);
+	PatchBytes(0x006194A0u, kRet1, g_orig6194A0, 1);
+	__try {
+		*reinterpret_cast<uint32_t *>(0x00B73424u) = 0;
+		*reinterpret_cast<uint32_t *>(0x00B73428u) = 0;
+		reinterpret_cast<void(__cdecl *)()>(0x00541BD0u)();
+	} __except (EXCEPTION_EXECUTE_HANDLER) {
+	}
+	SetDiMouseAcquired(true);
+	g_patchedGtaMouse = false;
+}
+
 void ApplyMenuCursorLock(bool lock)
 {
 	if (lock == g_cursorLocked) {
 		if (lock) {
 			ClipCursor(nullptr);
 			SetCursor(PickMenuCursor());
-		} else if (g_hideCursorFrames > 0) {
-			--g_hideCursorFrames;
-			if (!IsExternalUiActive())
-				SetCursor(nullptr);
-			else
-				g_hideCursorFrames = 0;
+		} else {
+			if (g_patchedGtaMouse && IsGta10US() && !IsExternalUiActive())
+				RestoreGtaMousePatches();
+			if (g_hideCursorFrames > 0) {
+				--g_hideCursorFrames;
+				if (!IsExternalUiActive())
+					SetCursor(nullptr);
+				else
+					g_hideCursorFrames = 0;
+			}
 		}
 		return;
 	}
@@ -181,8 +204,7 @@ void ApplyMenuCursorLock(bool lock)
 
 	if (lock) {
 		const bool extUiNow = IsExternalUiActive();
-		g_patchedGtaMouse = false;
-		if (IsGta10US() && !extUiNow) {
+		if (!g_patchedGtaMouse && IsGta10US() && !extUiNow) {
 			uint8_t cur541DF5[5]{}, cur53F417[5]{}, cur53F41F[4]{}, cur6194A0[1]{};
 			if (SafeReadBytes(reinterpret_cast<const void *>(0x00541DF5u), cur541DF5, 5) &&
 			    SafeReadBytes(reinterpret_cast<const void *>(0x0053F417u), cur53F417, 5) &&
@@ -221,21 +243,8 @@ void ApplyMenuCursorLock(bool lock)
 		if (g_gameHwnd && GetCapture() == g_gameHwnd)
 			ReleaseCapture();
 		const bool extUiNow = IsExternalUiActive();
-		if (g_patchedGtaMouse && IsGta10US()) {
-			if (!extUiNow) {
-				PatchBytes(0x00541DF5u, nullptr, g_orig541DF5, 5);
-				PatchBytes(0x0053F417u, nullptr, g_orig53F417, 5);
-				PatchBytes(0x0053F41Fu, nullptr, g_orig53F41F, 4);
-				PatchBytes(0x006194A0u, nullptr, g_orig6194A0, 1);
-				__try {
-					*reinterpret_cast<uint32_t *>(0x00B73424u) = 0;
-					*reinterpret_cast<uint32_t *>(0x00B73428u) = 0;
-					reinterpret_cast<void(__cdecl *)()>(0x00541BD0u)();
-				} __except (EXCEPTION_EXECUTE_HANDLER) {
-				}
-				SetDiMouseAcquired(true);
-			}
-			g_patchedGtaMouse = false;
+		if (g_patchedGtaMouse && IsGta10US() && !extUiNow) {
+			RestoreGtaMousePatches();
 		}
 		RestoreCursorVisibilityBalanced(extUiNow);
 	}
@@ -733,9 +742,6 @@ bool HandleMenuKeyMsg(UINT msg, WPARAM wp, LPARAM lp)
 
 bool FilterQueuedInputMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
-	if (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP)
-		mc::sim::NotifyArizonaApiKeyEvent();
-
 	if (msg >= WM_KEYFIRST && msg <= WM_KEYLAST)
 		return HandleMenuKeyMsg(msg, wp, lp);
 
@@ -798,7 +804,10 @@ void SetOverlayCursorContext(HWND hwnd, bool (*extD3dCursorVisFn)())
 void TickOverlayController()
 {
 	if (!g_getMsgHook && g_gameHwnd && IsWindow(g_gameHwnd)) {
-		g_getMsgHook = SetWindowsHookExA(WH_GETMESSAGE, &MenuGetMsgHook, nullptr, GetCurrentThreadId());
+		const DWORD tid = GetCurrentThreadId();
+		g_getMsgHook = IsWindowUnicode(g_gameHwnd)
+			? SetWindowsHookExW(WH_GETMESSAGE, &MenuGetMsgHook, nullptr, tid)
+			: SetWindowsHookExA(WH_GETMESSAGE, &MenuGetMsgHook, nullptr, tid);
 	}
 
 	if (!g_cmdRegDone) {

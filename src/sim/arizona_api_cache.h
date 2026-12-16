@@ -3,10 +3,9 @@
 
 namespace mc::sim {
 
-// Arizona RP ONLY: atomic main-thread caches for GetModuleHandleA/W, GetFileAttributesA/W,
-// GetKeyboardLayout (50 ms TTL), and same-SimFrame-only GetAsyncKeyState (exact bit-0 parity).
+// Arizona RP ONLY: atomic main-thread caches for GetModuleHandleA/W and GetFileAttributesA/W.
+// Note: GetAsyncKeyState is intentionally NOT hooked because bit 0x0001 has kernel read-and-clear
+// edge semantics across distinct callers in the same frame (hooking it breaks CEF/inventory ESC close).
 void InstallArizonaApiCaches();
-void NotifyArizonaApiNewFrame();
-void NotifyArizonaApiKeyEvent();
 
 } // namespace mc::sim
