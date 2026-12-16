@@ -449,7 +449,7 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 			PostMessageA(hwnd, kMsgDeferRestore, 0, 0);
 		} else {
 			ClipCursor(nullptr);
-			if (g_mainDevice) { g_mainDevice->OnWindowDeactivated(); g_mainDevice->EnsureTaskbarTab(hwnd, "Deact", true); }
+			if (g_mainDevice) { g_mainDevice->OnWindowDeactivated(); if (g_mainDevice->CurrentFrameId() > 0) g_mainDevice->EnsureTaskbarTab(hwnd, "Deact", true); }
 			RecordLifecycle(LifecycleEvent::AltTabOut);
 			const bool fsWin = g_mainDevice && (g_mainDevice->IsFullscreenEmulated() || g_mainDevice->IsExclusiveFullscreenActive());
 			if (fsWin && g_mainDevice->CurrentFrameId() > 0 &&
