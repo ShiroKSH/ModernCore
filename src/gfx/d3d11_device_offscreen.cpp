@@ -454,4 +454,58 @@ bool D3D11Presenter::ReadbackFrontBufferToCpu(ID3D11Texture2D *mainColorTex, uin
 	return ctx.ok;
 }
 
+bool ProxyD3D11Device9::ReadbackBufferToCpu(ID3D11Buffer *buf, uint32_t size, uint64_t mainCmdWriteFrame,
+                                            std::vector<uint8_t> &outCpu)
+{
+	outCpu.resize(size, 0u);
+	if (!buf || size == 0u) return false;
+	const bool isSim = (__readfsdword(0x24u) == m_simThreadId);
+	if (isSim) DrainAsyncUploads();
+
+	struct BufRbCtx {
+		ID3D11Buffer *src;
+		uint32_t      size;
+		uint8_t      *dst;
+		bool          ok;
+	} rctx{ buf, size, outCpu.data(), false };
+
+	auto doCopy = [](void *u, ID3D11Device *dev, ID3D11DeviceContext *dctx) {
+		auto *c = static_cast<BufRbCtx *>(u);
+		if (!dev || !dctx || !c->src || !c->dst || c->size == 0u) return;
+		D3D11_BUFFER_DESC bd{};
+		bd.ByteWidth      = c->size;
+		bd.Usage          = D3D11_USAGE_STAGING;
+		bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		ID3D11Buffer *stg = nullptr;
+		if (FAILED(dev->CreateBuffer(&bd, nullptr, &stg)) || !stg) return;
+		dctx->CopyResource(stg, c->src);
+		D3D11_MAPPED_SUBRESOURCE ms{};
+		if (SUCCEEDED(dctx->Map(stg, 0, D3D11_MAP_READ, 0, &ms)) && ms.pData) {
+			memcpy(c->dst, ms.pData, c->size);
+			dctx->Unmap(stg, 0);
+			c->ok = true;
+		}
+		stg->Release();
+	};
+
+	const uint64_t curFrame = m_frameId.load(std::memory_order_relaxed);
+	const bool needFlush = isSim && !m_savedMainCmd && (mainCmdWriteFrame == curFrame) &&
+	                       m_curCmd && m_curCmd->CmdBytes() > 0u && m_curSlot >= 0;
+	if (needFlush) {
+		const bool canPreserve = !m_mainColorDirtyThisFrame && !m_emittedRetainedThisFrame;
+		SyncHeldDeviceRefs();
+		m_presenter.BeginSubmitSlotWithSync(
+			m_curSlot, m_mainColor ? m_mainColor->Rtv() : nullptr, &m_deferQueue,
+			curFrame, canPreserve, doCopy, &rctx);
+		m_curCmd = &m_presenter.AcquireWriteSlot(m_curSlot);
+		EmitTargets();
+		ReplayAllStateToCmd();
+		if (!canPreserve) m_suppressReplayThisFrame = true;
+		m_presenter.WaitSyncDone();
+	} else {
+		m_presenter.RunSyncOnRenderThread(doCopy, &rctx, true);
+	}
+	return rctx.ok;
+}
+
 } // namespace mc::gfx

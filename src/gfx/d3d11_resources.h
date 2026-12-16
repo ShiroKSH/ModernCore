@@ -483,6 +483,10 @@ private:
 	bool                 m_pendingDiscard   = false;
 	bool                 m_hasOverwrite     = false;
 	bool                 m_cpuDirty         = false;
+	bool                 m_everUploaded     = false;
+	bool                 m_keepCpuShadow    = false;
+	UINT                 m_writtenLo        = 0xFFFFFFFFu;
+	UINT                 m_writtenHi        = 0;
 	UINT                 m_overStart        = 0;
 	UINT                 m_overEnd          = 0;
 	UINT                 m_gpuStart         = 0;
@@ -535,6 +539,10 @@ private:
 	bool                m_pendingDiscard   = false;
 	bool                m_hasOverwrite     = false;
 	bool                m_cpuDirty         = false;
+	bool                m_everUploaded     = false;
+	bool                m_keepCpuShadow    = false;
+	UINT                m_writtenLo        = 0xFFFFFFFFu;
+	UINT                m_writtenHi        = 0;
 	UINT                m_overStart        = 0;
 	UINT                m_overEnd          = 0;
 	UINT                m_gpuStart         = 0;

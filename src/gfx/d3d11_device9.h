@@ -177,6 +177,7 @@ public:
 	                           const uint8_t *src, int srcPitch, uint32_t rowBytes);
 	void RecordGenerateMips(D11Texture9 *owner, ID3D11ShaderResourceView *srv);
 	bool ReadbackSurfaceToCpu(D11Surface9 *surf, const char *reason = "unknown", bool frontBuffer = false);
+	bool ReadbackBufferToCpu(ID3D11Buffer *buf, uint32_t size, uint64_t mainCmdWriteFrame, std::vector<uint8_t> &outCpu);
 
 	void OnWindowResized(UINT w, UINT h);
 	void OnWindowDeactivated();

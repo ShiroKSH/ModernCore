@@ -70,10 +70,20 @@ HRESULT STDMETHODCALLTYPE D11VertexBuffer9::GetDevice(IDirect3DDevice9 **pp)
 HRESULT STDMETHODCALLTYPE D11VertexBuffer9::Lock(UINT Offset, UINT SizeToLock, void **ppbData, DWORD Flags)
 {
 	if (!ppbData || m_desc.Size == 0 || Offset >= m_desc.Size) return D3DERR_INVALIDCALL;
-	if (m_cpuBuf.size() < m_desc.Size)
-		m_cpuBuf.resize(m_desc.Size, 0);
 	const UINT span = (SizeToLock == 0 || Offset + SizeToLock > m_desc.Size)
 		? (m_desc.Size - Offset) : SizeToLock;
+	if (m_cpuBuf.size() < m_desc.Size) {
+		const bool overlaps = m_everUploaded && (Offset < m_writtenHi) && (Offset + span > m_writtenLo);
+		const bool needPreserve = !IsDynamic() && m_dev && m_buf &&
+		                          (((Flags & D3DLOCK_READONLY) != 0 && m_everUploaded) ||
+		                           (overlaps && (Flags & D3DLOCK_DISCARD) == 0));
+		if (needPreserve) {
+			m_dev->ReadbackBufferToCpu(m_buf, m_desc.Size, m_mainCmdWriteFrame, m_cpuBuf);
+			m_keepCpuShadow = true;
+		} else {
+			m_cpuBuf.resize(m_desc.Size, 0);
+		}
+	}
 	m_lockOff   = Offset;
 	m_lockSize  = span;
 	m_lockFlags = Flags;
@@ -88,7 +98,7 @@ HRESULT STDMETHODCALLTYPE D11VertexBuffer9::Unlock()
 	const DWORD lFlags = m_lockFlags;
 	m_lockSize         = 0;
 	if ((lFlags & D3DLOCK_READONLY) || !m_dev || !m_buf || lSz == 0) {
-		if (!IsDynamic()) std::vector<uint8_t>().swap(m_cpuBuf);
+		if (!IsDynamic() && !m_keepCpuShadow) std::vector<uint8_t>().swap(m_cpuBuf);
 		return D3D_OK;
 	}
 	if (IsDynamic()) {
@@ -117,7 +127,10 @@ HRESULT STDMETHODCALLTYPE D11VertexBuffer9::Unlock()
 		}
 	} else {
 		m_dev->RecordUploadBuffer(this, m_buf, lOff, m_cpuBuf.data() + lOff, lSz, false, false);
-		std::vector<uint8_t>().swap(m_cpuBuf);
+		m_everUploaded = true;
+		if (lOff < m_writtenLo) m_writtenLo = lOff;
+		if (lOff + lSz > m_writtenHi) m_writtenHi = lOff + lSz;
+		if (!m_keepCpuShadow) std::vector<uint8_t>().swap(m_cpuBuf);
 	}
 	return D3D_OK;
 }
@@ -278,10 +291,20 @@ HRESULT STDMETHODCALLTYPE D11IndexBuffer9::GetDevice(IDirect3DDevice9 **pp)
 HRESULT STDMETHODCALLTYPE D11IndexBuffer9::Lock(UINT Offset, UINT SizeToLock, void **ppbData, DWORD Flags)
 {
 	if (!ppbData || m_desc.Size == 0 || Offset >= m_desc.Size) return D3DERR_INVALIDCALL;
-	if (m_cpuBuf.size() < m_desc.Size)
-		m_cpuBuf.resize(m_desc.Size, 0);
 	const UINT span = (SizeToLock == 0 || Offset + SizeToLock > m_desc.Size)
 		? (m_desc.Size - Offset) : SizeToLock;
+	if (m_cpuBuf.size() < m_desc.Size) {
+		const bool overlaps = m_everUploaded && (Offset < m_writtenHi) && (Offset + span > m_writtenLo);
+		const bool needPreserve = !IsDynamic() && m_dev && m_buf &&
+		                          (((Flags & D3DLOCK_READONLY) != 0 && m_everUploaded) ||
+		                           (overlaps && (Flags & D3DLOCK_DISCARD) == 0));
+		if (needPreserve) {
+			m_dev->ReadbackBufferToCpu(m_buf, m_desc.Size, m_mainCmdWriteFrame, m_cpuBuf);
+			m_keepCpuShadow = true;
+		} else {
+			m_cpuBuf.resize(m_desc.Size, 0);
+		}
+	}
 	m_lockOff   = Offset;
 	m_lockSize  = span;
 	m_lockFlags = Flags;
@@ -296,7 +319,7 @@ HRESULT STDMETHODCALLTYPE D11IndexBuffer9::Unlock()
 	const DWORD lFlags = m_lockFlags;
 	m_lockSize         = 0;
 	if ((lFlags & D3DLOCK_READONLY) || !m_dev || !m_buf || lSz == 0) {
-		if (!IsDynamic() && m_desc.Size > 128u * 1024u)
+		if (!IsDynamic() && !m_keepCpuShadow && m_desc.Size > 128u * 1024u)
 			std::vector<uint8_t>().swap(m_cpuBuf);
 		return D3D_OK;
 	}
@@ -326,8 +349,11 @@ HRESULT STDMETHODCALLTYPE D11IndexBuffer9::Unlock()
 		}
 	} else {
 		m_dev->RecordUploadBuffer(this, m_buf, lOff, m_cpuBuf.data() + lOff, lSz, false, false);
+		m_everUploaded = true;
+		if (lOff < m_writtenLo) m_writtenLo = lOff;
+		if (lOff + lSz > m_writtenHi) m_writtenHi = lOff + lSz;
 		// Retain small static IB shadow (<= 128 KB) so D3DPT_TRIANGLEFAN DrawIndexedPrimitive can expand indices.
-		if (m_desc.Size > 128u * 1024u)
+		if (!m_keepCpuShadow && m_desc.Size > 128u * 1024u)
 			std::vector<uint8_t>().swap(m_cpuBuf);
 	}
 	return D3D_OK;

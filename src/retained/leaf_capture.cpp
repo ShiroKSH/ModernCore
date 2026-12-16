@@ -780,21 +780,23 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 				else if (rcb == gta::kMatFxRenderCB && g_cfg.retainedDynamic && g_origMatFxCb) { matched = true; isMfx = true; }
 				else if (rcb == gta::kDefaultRenderCB && g_origDefaultCb) { matched = true; }
 			}
-			const bool prevFb = g_inAllInOneFallback;
+			const bool prevFb = g_inAllInOneFallback; ScopedPassthroughMotion pm;
 			if (matched) {
 				const rw::RpGeometry *geom = atomic ? atomic->geometry : nullptr;
 				if (geom && geom->numVertices > 0 && (geom->flags & 0x03000000u) == 0u &&
 				    (geom->flags & (rw::kRpGeomPrelit | rw::kRpGeomNormals)) != 0u &&
 				    geom->mesh && geom->mesh->numMeshes > 0 && (isBld || isCar || isMfx || !atomic->pipeline || atomic->pipeline->pluginId == 0u)) {
 					if (TryCaptureSeh(atomic, geom->flags, isDn, isBld, isCar, isMfx)) return 1;
+					pm.TrackAtomicIf(atomic, !isCarPid);
 					g_inAllInOneFallback = true;
 					const int32_t r = g_origAllInOneNode(self, params);
 					g_inAllInOneFallback = prevFb; return r;
 				}
 				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(4u);
+				pm.TrackAtomicIf(atomic, !isCarPid);
 			} else {
 				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(3u);
-				FlushLeafCaptureIfTransparent(); ScopedPassthroughMotion pm; pm.TrackAtomicIf(atomic, !isCarPid);
+				FlushLeafCaptureIfTransparent(); pm.TrackAtomicIf(atomic, !isCarPid);
 			}
 			g_inAllInOneFallback = true;
 			const int32_t r = g_origAllInOneNode(self, params);

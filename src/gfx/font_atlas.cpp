@@ -776,7 +776,7 @@ bool IsCallerSampDll(HMODULE d3dxMod, const void *retAddr, void *retAddrSlot)
 			const uintptr_t slotAddr = reinterpret_cast<uintptr_t>(sp + i);
 			if (slotAddr < stackLimit || slotAddr + sizeof(uintptr_t) > stackBase) break;
 			const void *cand = reinterpret_cast<const void *>(sp[i]);
-			if (IsAddressInModule(cand, hSamp) && IsCallReturnSite(cand))
+			if (IsAddressInModule(cand, hSamp) && reinterpret_cast<uintptr_t>(cand) >= reinterpret_cast<uintptr_t>(hSamp) + 0x1000u && IsCallReturnSite(cand))
 				return true;
 		}
 	} __except (EXCEPTION_EXECUTE_HANDLER) {
