@@ -854,8 +854,10 @@ void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit
 				}
 			}
 			if (!out) m_swapChain->GetContainingOutput(&out);
-			const bool isNativeRes = (m_swapW == monW && m_swapH == monH);
-			UINT targetW = m_swapW, targetH = m_swapH;
+			const UINT gw = m_gameW.load(std::memory_order_relaxed), gh = m_gameH.load(std::memory_order_relaxed);
+			const UINT wantW = (gw >= 64u && gh >= 64u) ? gw : m_swapW, wantH = (gw >= 64u && gh >= 64u) ? gh : m_swapH;
+			const bool isNativeRes = (wantW == monW && wantH == monH);
+			UINT targetW = wantW, targetH = wantH;
 			if (isNativeRes) {
 				// Zero-modeset native FSE: no ALLOW_MODE_SWITCH and no ResizeTarget -> prevents VidPN/DSC blackout on 2nd monitor.
 				if ((m_swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH) != 0u) {
@@ -863,7 +865,7 @@ void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit
 					if (SUCCEEDED(m_swapChain->ResizeBuffers(SwapBufferCount(), m_swapW, m_swapH, DXGI_FORMAT_B8G8R8A8_UNORM, nf))) m_swapChainFlags = nf;
 				}
 			} else {
-				DXGI_MODE_DESC wantMd{ m_swapW, m_swapH, { m_displayRefreshHz, 1u }, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_MODE_SCALING_UNSPECIFIED };
+				DXGI_MODE_DESC wantMd{ wantW, wantH, { m_displayRefreshHz, 1u }, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_MODE_SCALING_UNSPECIFIED };
 				DXGI_MODE_DESC matchedMd = wantMd;
 				if (!out || FAILED(out->FindClosestMatchingMode(&wantMd, &matchedMd, m_dev))) matchedMd = wantMd;
 				if ((m_swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH) == 0u) {

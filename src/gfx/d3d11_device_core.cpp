@@ -171,6 +171,7 @@ bool ProxyD3D11Device9::CreateMainTargets(UINT w, UINT h)
 	}
 	if (isMsaa)
 		LogInfo("MainTargets: %ux%u hardware MSAA %ux active (type=%u qual=%lu)", w, h, msaaCount, static_cast<unsigned>(m_pp.MultiSampleType), static_cast<unsigned long>(m_pp.MultiSampleQuality));
+	m_presenter.SetGameResolution(w, h);
 
 	if (!m_mainColor) {
 		D3DSURFACE_DESC sd{ D3DFMT_A8R8G8B8, D3DRTYPE_SURFACE, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, m_pp.MultiSampleType, m_pp.MultiSampleQuality, w, h };
@@ -319,11 +320,34 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::SetCursorProperties(UINT XHotSpot, 
 
 void STDMETHODCALLTYPE ProxyD3D11Device9::SetCursorPosition(int X, int Y, DWORD)
 {
-	// D3D9 SetCursorPosition receives screen coordinates (or client in fullscreen); convert to client space.
+	// D3D9 SetCursorPosition receives screen coordinates (or client in fullscreen); convert to swapchain client space.
 	POINT pt{ X, Y };
-	if (m_hwnd && m_pp.Windowed != FALSE)
+	if (m_hwnd && m_pp.Windowed != FALSE) {
 		ScreenToClient(m_hwnd, &pt);
+	} else {
+		const UINT bbW = BackBufferWidth(), bbH = BackBufferHeight();
+		const UINT swW = m_presenter.SwapWidth(), swH = m_presenter.SwapHeight();
+		if (bbW >= 64u && bbH >= 64u && swW >= 64u && swH >= 64u && (swW != bbW || swH != bbH)) {
+			pt.x = static_cast<LONG>((static_cast<int64_t>(pt.x) * static_cast<int64_t>(swW)) / static_cast<int64_t>(bbW));
+			pt.y = static_cast<LONG>((static_cast<int64_t>(pt.y) * static_cast<int64_t>(swH)) / static_cast<int64_t>(bbH));
+		}
+	}
 	m_presenter.SetCursorPos(pt.x, pt.y);
+}
+
+LPARAM ProxyD3D11Device9::ScaleClientMouseLParam(HWND hwnd, LPARAM lParam) const
+{
+	const uint32_t bbW = BackBufferWidth(), bbH = BackBufferHeight();
+	RECT cr{};
+	if (bbW < 64u || bbH < 64u || !hwnd || !GetClientRect(hwnd, &cr) || cr.right < 64 || cr.bottom < 64)
+		return lParam;
+	if (static_cast<uint32_t>(cr.right) == bbW && static_cast<uint32_t>(cr.bottom) == bbH)
+		return lParam;
+	const int mx = static_cast<int>(static_cast<short>(LOWORD(lParam)));
+	const int my = static_cast<int>(static_cast<short>(HIWORD(lParam)));
+	const int sx = static_cast<int>((static_cast<int64_t>(mx) * static_cast<int64_t>(bbW)) / static_cast<int64_t>(cr.right));
+	const int sy = static_cast<int>((static_cast<int64_t>(my) * static_cast<int64_t>(bbH)) / static_cast<int64_t>(cr.bottom));
+	return MAKELPARAM(static_cast<short>(sx), static_cast<short>(sy));
 }
 
 BOOL STDMETHODCALLTYPE ProxyD3D11Device9::ShowCursor(BOOL bShow)

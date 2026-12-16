@@ -486,6 +486,8 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 		}
 	}
 
+	if (g_mainDevice && msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST && msg != WM_MOUSEWHEEL && msg != WM_MOUSEHWHEEL)
+		lParam = g_mainDevice->ScaleClientMouseLParam(hwnd, lParam);
 	return g_wndProcUnicode ? CallWindowProcW(g_prevWndProc, hwnd, msg, wParam, lParam)
 	                        : CallWindowProcA(g_prevWndProc, hwnd, msg, wParam, lParam);
 }

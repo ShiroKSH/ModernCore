@@ -61,6 +61,7 @@ public:
 	                                        bool preserveReplay, SyncTaskFn fn, void *user);
 	void            WaitSyncDone();
 	void            ResizeSwapChain(UINT width, UINT height, bool force = false);
+	void            SetGameResolution(UINT width, UINT height) { m_gameW.store(width, std::memory_order_relaxed); m_gameH.store(height, std::memory_order_relaxed); }
 	void            SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit = false);
 	void            SetUserWindowed(bool windowed) { m_userWindowed.store(windowed, std::memory_order_release); }
 	bool            IsExclusiveFullscreen() const { return m_isExclusiveFs.load(std::memory_order_acquire); }
@@ -240,6 +241,7 @@ private:
 	bool                      m_gammaHasRamp = false;
 	std::atomic<bool>         m_gammaActive{ false };
 	std::atomic<uint32_t>     m_gammaGen{ 0u };
+	std::atomic<UINT>         m_gameW{ 0u }, m_gameH{ 0u };
 	uint32_t                  m_uploadedGammaGen = 0u;
 
 	// Decoupled 1000+ Hz RenderThread replay state (owned strictly by [RenderThread])
