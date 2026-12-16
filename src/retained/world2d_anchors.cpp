@@ -109,8 +109,8 @@ void World2DAnchorCollector::SpatialGrid::Insert3D(uint16_t idx1, float wx, floa
 	gen[b]     = curGen;
 }
 
-bool World2DAnchorCollector::IsNearScreenGrid(const SpatialGrid &g, const std::vector<RawCalcAnchor> &list,
-                                              float sx, float sy) const
+uint16_t World2DAnchorCollector::FindNearScreenGrid(const SpatialGrid &g, const std::vector<RawCalcAnchor> &list,
+                                                    float sx, float sy) const
 {
 	constexpr float kMinDistSq = 16.0f; // 4px * 4px
 	const int gx = static_cast<int>(floorf(sx * 0.25f));
@@ -122,11 +122,11 @@ bool World2DAnchorCollector::IsNearScreenGrid(const SpatialGrid &g, const std::v
 			for (uint16_t k = g.head[b]; k != 0u; k = g.next[k]) {
 				const auto &a = list[k - 1u];
 				const float ox = a.screenPos[0] - sx, oy = a.screenPos[1] - sy;
-				if (ox * ox + oy * oy < kMinDistSq) return true;
+				if (ox * ox + oy * oy < kMinDistSq) return k;
 			}
 		}
 	}
-	return false;
+	return 0u;
 }
 
 bool World2DAnchorCollector::IsNearOutScreenGrid(float sx, float sy) const
@@ -212,9 +212,23 @@ void World2DAnchorCollector::ResetFrame()
 void World2DAnchorCollector::RecordCalcScreenAnchor(float wx, float wy, float wz,
                                                     float sx, float sy, float depthZ)
 {
-	if (!m_installed || !IsSubTickInterpActive() || m_calcAnchors.size() >= mc::gfx::kMaxWorld2DAnchors)
+	if (!m_installed || !IsSubTickInterpActive())
 		return;
-	if (IsNearScreenGrid(m_calcScreenGrid, m_calcAnchors, sx, sy))
+	// Drop wildly offscreen projections (e.g. near-plane explosions scr=(65924, 1631)) before consuming anchor slots.
+	const float maxW = (m_lastVpW > 0u) ? static_cast<float>(m_lastVpW) : 4096.0f;
+	const float maxH = (m_lastVpH > 0u) ? static_cast<float>(m_lastVpH) : 4096.0f;
+	if (sx < -maxW || sx > 2.0f * maxW || sy < -maxH || sy > 2.0f * maxH)
+		return;
+	if (const uint16_t nearIdx1 = FindNearScreenGrid(m_calcScreenGrid, m_calcAnchors, sx, sy)) {
+		auto &existing = m_calcAnchors[nearIdx1 - 1u];
+		// Depth-aware dedup: when two peds overlap in screen space within 4px, keep the closer (front) ped.
+		if (depthZ < existing.depthZ - 0.05f) {
+			existing.worldPos[0]  = wx; existing.worldPos[1]  = wy; existing.worldPos[2]  = wz;
+			existing.screenPos[0] = sx; existing.screenPos[1] = sy; existing.depthZ       = depthZ;
+		}
+		return;
+	}
+	if (m_calcAnchors.size() >= mc::gfx::kMaxWorld2DAnchors)
 		return;
 	RawCalcAnchor r{};
 	r.worldPos[0]  = wx;
@@ -338,6 +352,8 @@ void World2DAnchorCollector::FinalizeAndSubmit(mc::gfx::ProxyD3D11Device9 *dev,
 	}
 
 	const auto &mt = MotionTracker::Instance();
+	m_lastVpW = vpW;
+	m_lastVpH = vpH;
 	const float fVpW = static_cast<float>(vpW);
 	const float fVpH = static_cast<float>(vpH);
 
@@ -351,6 +367,9 @@ void World2DAnchorCollector::FinalizeAndSubmit(mc::gfx::ProxyD3D11Device9 *dev,
 	for (const auto &c : m_calcAnchors) {
 		if (m_outAnchors.size() >= mc::gfx::kMaxWorld2DAnchors)
 			break;
+		if (c.screenPos[0] < -fVpW || c.screenPos[0] > 2.0f * fVpW ||
+		    c.screenPos[1] < -fVpH || c.screenPos[1] > 2.0f * fVpH)
+			continue;
 		if (IsNearOutScreenGrid(c.screenPos[0], c.screenPos[1]))
 			continue;
 

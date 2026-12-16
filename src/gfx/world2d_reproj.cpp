@@ -148,7 +148,7 @@ bool World2DReproj::Init(ID3D11Device *dev)
 	m_clusters.reserve(128u);
 	m_prevClusters.reserve(256u);
 	m_currClusters.reserve(256u);
-	m_matchedOrthoRects.reserve(256u);
+	m_matchedRects.reserve(256u);
 	m_primCluster.reserve(2048u);
 	m_scratchTags.reserve(8192u);
 	return true;
@@ -166,7 +166,7 @@ void World2DReproj::Shutdown()
 	m_clusters.clear();
 	m_prevClusters.clear();
 	m_currClusters.clear();
-	m_matchedOrthoRects.clear();
+	m_matchedRects.clear();
 	m_primCluster.clear();
 	m_scratchTags.clear();
 }
@@ -192,7 +192,7 @@ void World2DReproj::BeginSimFrame(const CmdWorld2DAnchors *cmd, const World2DAnc
 		m_hasPrevFrame = true;
 	}
 	m_currClusters.clear();
-	m_matchedOrthoRects.clear();
+	m_matchedRects.clear();
 
 	m_simView = cmd->simView;
 	m_simProj = cmd->simProj;
@@ -241,17 +241,10 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 	const float cx = 0.5f * (c.minX + c.maxX), cy = 0.5f * (c.minY + c.maxY);
 	const bool inRadarCorner = (cx < 0.24f * fw && cy > 0.64f * fh);
 	const bool inTopRightHud = (c.minX > 0.72f * fw && c.maxY < 0.36f * fh);
-	// Never hijack custom Lua/CLEO/SAMPFUNCS RHW crosshairs (3rd-person ~0.53W/0.40H or 1st-person center 0.50W/0.50H).
+	// Guard custom Lua/CLEO/SAMPFUNCS RHW crosshairs (3rd-person ~0.53W/0.40H or 1st-person center 0.50W/0.50H).
 	const bool inCrosshair = (w <= 128.0f && h <= 128.0f) &&
 	                         ((fabsf(cx - 0.53f * fw) < 0.045f * fw && fabsf(cy - 0.40f * fh) < 0.065f * fh) ||
 	                          (fabsf(cx - 0.50f * fw) < 0.035f * fw && fabsf(cy - 0.50f * fh) < 0.045f * fh));
-	if (isRhw && (inRadarCorner || inTopRightHud || inCrosshair)) {
-		if (inCrosshair && mc::IsDebugSessionActive())
-			mc::DebugSessionRecordW2dEvent(1u, true, isVertsOnly, c.minX, c.minY, c.maxX, c.maxY, c.primCount, 0u, 0u);
-		return 0u;
-	}
-	if (isVertsOnly && ((c.minX > 0.72f * fw && c.minY > 0.14f * fh && c.maxY < 0.68f * fh) || (c.minX < 0.08f * fw && c.maxY < 0.36f * fh)))
-		return 0u;
 
 	bool isStaticHud = false, strictStaticHud = false;
 	uint8_t prevProvenHud = 0u;
@@ -265,7 +258,7 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 			if (exactBox || cornerAnchored) {
 				isStaticHud = true;
 				if (exactBox) strictStaticHud = true;
-				if (pc.provenHud) { prevProvenHud = 1u; break; }
+				if (pc.provenHud && (exactBox || fabsf(h - pc.h) < 2.0f)) { prevProvenHud = 1u; break; }
 			}
 		}
 	}
@@ -273,11 +266,38 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 
 	uint16_t bestId   = 0u;
 	float    bestCost = 1e30f;
+	bool     fromRhwParent = false;
+	// Motion-verified spatial HUD guard: block static HUD/crosshairs/radar, but NEVER kill moving 3D nametags panning through HUD zones.
+	const bool blockSpatialHud = (isStaticHud || !m_hasPrevFrame || !camMoved);
+	// Rigid RHW parent-child lock: HP/armor bars drawn directly below an already-matched nametag text
+	// inherit that nametag's exact anchor so bars never detach or hijack a distant background ped in crowds.
+	if (isRhw && !isVertsOnly && !(blockSpatialHud && (inCrosshair || inRadarCorner)) && c.primCount <= 24u && w <= 160.0f && h <= 36.0f) {
+		for (size_t ri = m_matchedRects.size(); ri > 0u; --ri) {
+			const auto &mr = m_matchedRects[ri - 1u];
+			if ((mr.flags & 1u) == 0u) continue;
+			const float mrCx = 0.5f * (mr.minX + mr.maxX);
+			if (c.minX >= mr.minX - 16.0f && c.maxX <= mr.maxX + 16.0f && fabsf(cx - mrCx) <= 24.0f &&
+			    c.minY >= mr.maxY - 4.0f && c.minY <= mr.maxY + 24.0f) {
+				bestId = mr.anchorId;
+				fromRhwParent = true;
+				break;
+			}
+		}
+	}
+	if (bestId == 0u && isRhw && blockSpatialHud && (inRadarCorner || inTopRightHud || inCrosshair)) {
+		if (inCrosshair && mc::IsDebugSessionActive())
+			mc::DebugSessionRecordW2dEvent(1u, true, isVertsOnly, c.minX, c.minY, c.maxX, c.maxY, c.primCount, 0u, 0u);
+		return 0u;
+	}
+	if (isVertsOnly && blockSpatialHud && ((c.minX > 0.72f * fw && c.minY > 0.14f * fh && c.maxY < 0.68f * fh) || (c.minX < 0.08f * fw && c.maxY < 0.36f * fh)))
+		return 0u;
+
 	// Small ImGui badge/pill/icon (e.g. "Новичок") directly touching an already-matched nametag/text rect
 	// inherits that badge's exact anchor instead of accidentally binding to a nearby background ped.
-	if (!isRhw && !isVertsOnly && !strictStaticHud && !inRadarCorner && c.primCount <= 6u) {
+	if (bestId == 0u && !isRhw && !isVertsOnly && !strictStaticHud && !inRadarCorner && c.primCount <= 6u) {
 		float bestAdj = 14.0f * 14.0f;
-		for (const auto &mr : m_matchedOrthoRects) {
+		for (const auto &mr : m_matchedRects) {
+			if ((mr.flags & 1u) != 0u) continue;
 			const float gx = (c.maxX < mr.minX) ? (mr.minX - c.maxX) : ((c.minX > mr.maxX) ? (c.minX - mr.maxX) : 0.0f);
 			const float gy = (c.maxY < mr.minY) ? (mr.minY - c.maxY) : ((c.minY > mr.maxY) ? (c.minY - mr.maxY) : 0.0f);
 			if (gx <= 14.0f && gy <= 8.0f) {
@@ -286,6 +306,7 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 			}
 		}
 	}
+	const bool movingRhw = isRhw && !isStaticHud && m_hasPrevFrame && camMoved;
 	if (bestId == 0u) for (uint32_t i = 1u; i <= m_anchorCount; ++i) {
 		const World2DAnchor &a = m_anchors[i];
 		const uint32_t kind = a.flags & 0xFu;
@@ -301,6 +322,8 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 		const float ay = a.screenPos[1];
 		const float dxBox = (ax < c.minX) ? (c.minX - ax) : ((ax > c.maxX) ? (ax - c.maxX) : 0.0f);
 		float dyBox = (ay < c.minY) ? (c.minY - ay) : ((ay > c.maxY) ? (ay - c.maxY) : 0.0f);
+		const bool ancMoving = movingRhw && ((a.flags & 0x10u) != 0u) &&
+			((ax - a.prevScreenPos[0]) * (ax - a.prevScreenPos[0]) + (ay - a.prevScreenPos[1]) * (ay - a.prevScreenPos[1]) >= 4.0f);
 		if (kind == kW2DKindPed) {
 			// Nametags/HP/family bars sit ABOVE the ped's head (up to ~180px when close up, <=32px below).
 			if (dxBox > 96.0f) continue;
@@ -311,23 +334,24 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 				if ((c.minY - ay) > 32.0f) continue;
 			}
 		} else {
-			// ImGui multi-row badges ("Новичок", quest NPCs, multi-line 3D cards) extend further from CalcScreenCoors.
-			const float maxBx = (kind == kW2DKindCalcScreen) ? (isRhw ? 24.0f : 150.0f) : 64.0f;
+			// Arizona projects TOP of nametag: text sits +6..8px below ay, HP/armor bars sit +28..56px below ay.
+			const float maxBx = (kind == kW2DKindCalcScreen) ? (isRhw ? (ancMoving ? 56.0f : 28.0f) : 150.0f) : 64.0f;
 			const float maxBy = (kind == kW2DKindCalcScreen)
-				? (isRhw ? ((c.maxY < ay) ? 120.0f : 24.0f) : ((c.maxY < ay) ? 180.0f : 140.0f))
+				? (isRhw ? ((c.maxY < ay) ? 72.0f : 64.0f) : ((c.maxY < ay) ? 180.0f : 140.0f))
 				: 56.0f;
 			if (dxBox > maxBx || dyBox > maxBy)
 				continue;
 		}
 		const float dxC = ax - cx;
 		const float dyC = ay - cy;
-		const float maxC = (kind == kW2DKindCalcScreen) ? (isRhw ? 120.0f : 360.0f) : 320.0f;
+		const float maxC = (kind == kW2DKindCalcScreen) ? (isRhw ? (ancMoving ? 180.0f : 140.0f) : 360.0f) : 320.0f;
 		if (dxC * dxC + dyC * dyC > maxC * maxC)
 			continue;
-		// Strongly prefer exact CSprite::CalcScreenCoors anchors over generic Ped/Vehicle fallback anchors
-		// so background peds never steal a nametag/badge from its exact CalcScreenCoors projection.
+		// Strongly prefer exact CSprite::CalcScreenCoors anchors over generic Ped/Vehicle fallback anchors;
+		// for RHW, weight horizontal centering strongly since nametags/bars center on ax.
 		const float kindBias = (kind == kW2DKindCalcScreen) ? 0.0f : ((kind == kW2DKindPed) ? 10000.0f : 16000.0f);
-		const float cost = dxBox * dxBox + dyBox * dyBox + 0.05f * (dxC * dxC + dyC * dyC) + kindBias;
+		const float cxW = isRhw ? 0.25f : 0.05f;
+		const float cost = dxBox * dxBox + dyBox * dyBox + cxW * dxC * dxC + 0.05f * dyC * dyC + kindBias;
 		if (cost < bestCost) {
 			bestCost = cost;
 			bestId   = static_cast<uint16_t>(i);
@@ -337,7 +361,8 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 	// Cross-draw-call cohesion for multi-draw ImGui badges (pills/icons/borders adjacent to a matched badge rect).
 	if (bestId == 0u && !isRhw && !isVertsOnly && !strictStaticHud && !inRadarCorner && c.primCount <= 12u) {
 		float bestAdj = 28.0f * 28.0f;
-		for (const auto &mr : m_matchedOrthoRects) {
+		for (const auto &mr : m_matchedRects) {
+			if ((mr.flags & 1u) != 0u) continue;
 			const float gx = (c.maxX < mr.minX) ? (mr.minX - c.maxX) : ((c.minX > mr.maxX) ? (c.minX - mr.maxX) : 0.0f);
 			const float gy = (c.maxY < mr.minY) ? (mr.minY - c.maxY) : ((c.minY > mr.maxY) ? (c.minY - mr.maxY) : 0.0f);
 			const float d2 = gx * gx + gy * gy;
@@ -367,15 +392,15 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 				}
 			}
 			// Reject as static 2D HUD ONLY when the matched 3D anchor genuinely moved (>=2.5px) while this box stayed frozen,
-			// or when an RHW/verts-only box sits frozen in static screen edges (never poison stationary nametags on slow camera pan!).
+			// or when an unparented RHW/verts-only box stayed strictly frozen in screen edge HUD zones while the camera moved.
 			const bool edgeHud = (c.minX > 0.72f * fw || c.maxX < 0.28f * fw || c.minY < 0.14f * fh || c.maxY > 0.78f * fh);
-			if (anchorMoved || (strictStaticHud && (isRhw || isVertsOnly) && edgeHud)) {
-				if (outProvenHud && (anchorMoved || (strictStaticHud && camMoved))) *outProvenHud = 1u;
+			if (anchorMoved || (!fromRhwParent && strictStaticHud && camMoved && (isRhw || isVertsOnly) && edgeHud)) {
+				if (outProvenHud && camMoved && strictStaticHud && anchorMoved) *outProvenHud = 1u;
 				return 0u;
 			}
 		}
-		if (!isRhw && m_matchedOrthoRects.size() < 512u)
-			m_matchedOrthoRects.push_back({ c.minX, c.minY, c.maxX, c.maxY, bestId, 0u });
+		if (m_matchedRects.size() < 512u && (!isRhw || (c.primCount >= 8u && h >= 6.0f && h <= 80.0f)))
+			m_matchedRects.push_back({ c.minX, c.minY, c.maxX, c.maxY, bestId, isRhw ? 1u : 0u });
 		if (mc::IsDebugSessionActive())
 			mc::DebugSessionRecordW2dEvent(3u, isRhw, isVertsOnly, c.minX, c.minY, c.maxX, c.maxY, c.primCount, m_anchors[bestId].flags & 0xFu, bestId);
 		return bestId;
@@ -563,8 +588,8 @@ bool World2DReproj::TagIndexedDraw(ID3D11DeviceContext *ctx,
 		const size_t cLo  = (cCnt > 8u) ? (cCnt - 8u) : 0u;
 		for (size_t ci = cCnt; ci > cLo; --ci) {
 			Cluster2D &cl = m_clusters[ci - 1u];
-			if (pMinX <= cl.maxX + 18.0f && pMaxX >= cl.minX - 18.0f &&
-			    pMinY <= cl.maxY + 12.0f && pMaxY >= cl.minY - 12.0f) {
+			if (pMinX <= cl.maxX + 12.0f && pMaxX >= cl.minX - 12.0f &&
+			    pMinY <= cl.maxY + 8.0f && pMaxY >= cl.minY - 8.0f) {
 				const float nMinX = (std::min)(cl.minX, pMinX);
 				const float nMaxX = (std::max)(cl.maxX, pMaxX);
 				const float nMinY = (std::min)(cl.minY, pMinY);
@@ -591,18 +616,10 @@ bool World2DReproj::TagIndexedDraw(ID3D11DeviceContext *ctx,
 	for (uint32_t p = 0u; p < primCount; ++p) {
 		const uint32_t ci = m_primCluster[p];
 		if (ci == UINT32_MAX) continue;
-		const Cluster2D &cl = m_clusters[ci];
-		uint16_t aid = cl.anchorId;
+		const uint16_t aid = m_clusters[ci].anchorId;
 		if (aid == 0u) continue;
 		uint32_t v0 = 0u, v1 = 0u, v2 = 0u;
 		if (triVerts(p, v0, v1, v2)) {
-			if (cl.pad != 0u) {
-				float x0, y0, x1, y1, x2, y2;
-				if (ProjectVertex2D(vbData + static_cast<size_t>(v0) * stride, isRhw, wvp, fVpX, fVpY, fVpW, fVpH, x0, y0) &&
-				    ProjectVertex2D(vbData + static_cast<size_t>(v1) * stride, isRhw, wvp, fVpX, fVpY, fVpW, fVpH, x1, y1) &&
-				    ProjectVertex2D(vbData + static_cast<size_t>(v2) * stride, isRhw, wvp, fVpX, fVpY, fVpW, fVpH, x2, y2))
-					aid = PickSplitAnchor(cl, (x0 + x1 + x2) * (1.0f / 3.0f), (y0 + y1 + y2) * (1.0f / 3.0f));
-			}
 			m_scratchTags[v0] = aid;
 			m_scratchTags[v1] = aid;
 			m_scratchTags[v2] = aid;
@@ -625,48 +642,16 @@ bool World2DReproj::MatchCurrentClusters(bool isRhw, bool scissorEn, const RECT 
 		uint8_t provHud = 0u;
 		cl.anchorId = MatchClusterToAnchor(cl, isRhw, scissorEn, scissorRect, camMoved, m_prevCamPos, m_simCamPos, false, &provHud);
 		cl.pad = 0u;
-		if (cl.anchorId != 0u && !isRhw && m_hasCalcScreenAnchors && cl.primCount >= 16u) {
-			uint16_t firstA = 0u;
-			for (uint32_t i = 1u; i <= m_anchorCount; ++i) {
-				const World2DAnchor &a = m_anchors[i];
-				if ((a.flags & 0xFu) != kW2DKindCalcScreen) continue;
-				if (a.screenPos[0] < cl.minX - 24.0f || a.screenPos[0] > cl.maxX + 24.0f ||
-				    a.screenPos[1] < cl.minY - 24.0f || a.screenPos[1] > cl.maxY + 48.0f) continue;
-				if (firstA == 0u) { firstA = static_cast<uint16_t>(i); continue; }
-				const World2DAnchor &f = m_anchors[firstA];
-				const float wx = a.worldPos[0] - f.worldPos[0], wy = a.worldPos[1] - f.worldPos[1], wz = a.worldPos[2] - f.worldPos[2];
-				const float sx = a.screenPos[0] - f.screenPos[0], sy = a.screenPos[1] - f.screenPos[1];
-				if (wx * wx + wy * wy + wz * wz > 0.25f || sx * sx + sy * sy > 256.0f) { cl.pad = 1u; break; }
-			}
-		}
 		if (m_currClusters.size() < 1024u)
 			m_currClusters.push_back({ 0.5f * (cl.minX + cl.maxX), 0.5f * (cl.minY + cl.maxY), cl.maxX - cl.minX, cl.maxY - cl.minY, cl.primCount, provHud });
 		else if (mc::IsDebugSessionActive())
 			mc::DebugSessionRecordW2dEvent(2u, isRhw, false, cl.minX, cl.minY, cl.maxX, cl.maxY, cl.primCount, 0u, 0u);
 		if (cl.anchorId != 0u) anyMatched = true;
 		if (dumpW2d && ci < 16u)
-			mc::DebugDumpLine("    W2D_CL[%u] idx rhw=%d box=(%.0f..%.0f,%.0f..%.0f) p=%u anc=%u spl=%u",
-			                  static_cast<unsigned>(ci), isRhw ? 1 : 0, cl.minX, cl.maxX, cl.minY, cl.maxY, cl.primCount, cl.anchorId, cl.pad);
+			mc::DebugDumpLine("    W2D_CL[%u] idx rhw=%d box=(%.0f..%.0f,%.0f..%.0f) p=%u anc=%u",
+			                  static_cast<unsigned>(ci), isRhw ? 1 : 0, cl.minX, cl.maxX, cl.minY, cl.maxY, cl.primCount, cl.anchorId);
 	}
 	return anyMatched;
-}
-
-uint16_t World2DReproj::PickSplitAnchor(const Cluster2D &cl, float px, float py) const
-{
-	uint16_t best = cl.anchorId;
-	float bestD2 = 1e30f;
-	for (uint32_t i = 1u; i <= m_anchorCount; ++i) {
-		const World2DAnchor &a = m_anchors[i];
-		if ((a.flags & 0xFu) != kW2DKindCalcScreen) continue;
-		if (a.screenPos[0] < cl.minX - 24.0f || a.screenPos[0] > cl.maxX + 24.0f ||
-		    a.screenPos[1] < cl.minY - 24.0f || a.screenPos[1] > cl.maxY + 48.0f) continue;
-		const float dx = px - a.screenPos[0];
-		float dy = py - a.screenPos[1];
-		if (dy < 0.0f) dy *= 0.65f; // nametags/cards sit slightly above their head anchor
-		const float d2 = dx * dx + dy * dy;
-		if (d2 < bestD2) { bestD2 = d2; best = static_cast<uint16_t>(i); }
-	}
-	return best;
 }
 
 bool World2DReproj::TagNonIndexedDraw(ID3D11DeviceContext *ctx,
@@ -727,8 +712,8 @@ bool World2DReproj::TagNonIndexedDraw(ID3D11DeviceContext *ctx,
 		const size_t cLo  = (cCnt > 8u) ? (cCnt - 8u) : 0u;
 		for (size_t ci = cCnt; ci > cLo; --ci) {
 			Cluster2D &cl = m_clusters[ci - 1u];
-			if (pMinX <= cl.maxX + 18.0f && pMaxX >= cl.minX - 18.0f &&
-			    pMinY <= cl.maxY + 12.0f && pMaxY >= cl.minY - 12.0f) {
+			if (pMinX <= cl.maxX + 12.0f && pMaxX >= cl.minX - 12.0f &&
+			    pMinY <= cl.maxY + 8.0f && pMaxY >= cl.minY - 8.0f) {
 				const float nMinX = (std::min)(cl.minX, pMinX);
 				const float nMaxX = (std::max)(cl.maxX, pMaxX);
 				const float nMinY = (std::min)(cl.minY, pMinY);
@@ -755,18 +740,10 @@ bool World2DReproj::TagNonIndexedDraw(ID3D11DeviceContext *ctx,
 	for (uint32_t p = 0u; p < primCount; ++p) {
 		const uint32_t ci = m_primCluster[p];
 		if (ci == UINT32_MAX) continue;
-		const Cluster2D &cl = m_clusters[ci];
-		uint16_t aid = cl.anchorId;
+		const uint16_t aid = m_clusters[ci].anchorId;
 		if (aid == 0u) continue;
 		uint32_t v0 = 0u, v1 = 0u, v2 = 0u;
 		triVerts(p, v0, v1, v2);
-		if (cl.pad != 0u) {
-			float x0, y0, x1, y1, x2, y2;
-			if (ProjectVertex2D(base + static_cast<size_t>(v0) * stride, isRhw, wvp, fVpX, fVpY, fVpW, fVpH, x0, y0) &&
-			    ProjectVertex2D(base + static_cast<size_t>(v1) * stride, isRhw, wvp, fVpX, fVpY, fVpW, fVpH, x1, y1) &&
-			    ProjectVertex2D(base + static_cast<size_t>(v2) * stride, isRhw, wvp, fVpX, fVpY, fVpW, fVpH, x2, y2))
-				aid = PickSplitAnchor(cl, (x0 + x1 + x2) * (1.0f / 3.0f), (y0 + y1 + y2) * (1.0f / 3.0f));
-		}
 		m_scratchTags[v0] = aid;
 		m_scratchTags[v1] = aid;
 		m_scratchTags[v2] = aid;

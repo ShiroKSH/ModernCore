@@ -114,14 +114,13 @@ private:
 	struct MatchedRect2D {
 		float    minX, minY, maxX, maxY;
 		uint16_t anchorId;
-		uint16_t pad;
+		uint16_t flags; // bit 0 = isRhw
 	};
 
 	uint16_t MatchClusterToAnchor(const Cluster2D &c, bool isRhw, bool scissorEn, const RECT &sc,
 	                              bool camMoved, const float prevCamPos[3], const float currCamPos[3],
 	                              bool isVertsOnly = false, uint8_t *outProvenHud = nullptr);
 	bool     MatchCurrentClusters(bool isRhw, bool scissorEn, const RECT &scissorRect);
-	uint16_t PickSplitAnchor(const Cluster2D &cl, float px, float py) const;
 	bool     TryUploadTags(ID3D11DeviceContext *ctx, const uint16_t *tags, uint32_t count, uint32_t &outBase);
 
 	ID3D11Buffer *m_tagVb   = nullptr; // 256 KB dynamic R16_UINT (131072 vertices/frame)
@@ -148,7 +147,7 @@ private:
 	std::vector<Cluster2D>     m_clusters;
 	std::vector<PrevCluster2D> m_prevClusters;
 	std::vector<PrevCluster2D> m_currClusters;
-	std::vector<MatchedRect2D> m_matchedOrthoRects;
+	std::vector<MatchedRect2D> m_matchedRects;
 	std::vector<uint32_t>      m_primCluster;
 	std::vector<uint16_t>      m_scratchTags;
 };

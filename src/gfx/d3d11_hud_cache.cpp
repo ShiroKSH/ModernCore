@@ -658,8 +658,9 @@ bool D3D11Executor::TryPromoteSimDrawPrim(const FrameCmdBuffer &buf, uint32_t cm
 				DynPrimStateKey mk = curKey; mk.rsBlend = m_simBatchKey.rsBlend; mk.rsAt = m_simBatchKey.rsAt;
 				if (mk == m_simBatchKey) { curKey = m_simBatchKey; forceOpaqueAlpha = true; }
 			}
-			if (m_simBatchActive && curKey == m_simBatchKey &&
-			    m_simBatchStride == stride && m_simBatchCpu.size() + outBytes <= 2u * 1024u * 1024u) {
+			// Keep separate multi-glyph textured RHW draws (e.g. Arizona nametags) distinct for World2D tagging while still coalescing untextured bar quads.
+			const bool splitW2dText = m_simBatchW2dOk && m_world2d.HasActiveAnchors() && curKey.tex[0] != nullptr && (c.primCount >= 6u || m_simBatchVerts >= 18u);
+			if (m_simBatchActive && !splitW2dText && curKey == m_simBatchKey && m_simBatchStride == stride && m_simBatchCpu.size() + outBytes <= 2u * 1024u * 1024u) {
 				const size_t baseOff = m_simBatchCpu.size();
 				appendPrimVerts(primSrc);
 				if (forceOpaqueAlpha) {

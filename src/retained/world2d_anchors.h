@@ -76,11 +76,13 @@ private:
 		void Insert3D(uint16_t idx1, float wx, float wy, float wz);
 	};
 
-	bool IsNearScreenGrid(const SpatialGrid &g, const std::vector<RawCalcAnchor> &list, float sx, float sy) const;
-	bool IsNearOutScreenGrid(float sx, float sy) const;
-	bool FindPrevCalcAnchor(float wx, float wy, float wz, float outPrevWorld[3], float outPrevScreen[2], float &outDistSq) const;
+	uint16_t FindNearScreenGrid(const SpatialGrid &g, const std::vector<RawCalcAnchor> &list, float sx, float sy) const;
+	bool     IsNearOutScreenGrid(float sx, float sy) const;
+	bool     FindPrevCalcAnchor(float wx, float wy, float wz, float outPrevWorld[3], float outPrevScreen[2], float &outDistSq) const;
 
 	bool        m_installed   = false;
+	uint32_t    m_lastVpW     = 0u;
+	uint32_t    m_lastVpH     = 0u;
 	uint16_t    m_vehGridGen  = 1u;
 	VehGridSlot m_vehGrid[kVehGridSize]{};
 	SpatialGrid m_calcScreenGrid{};
