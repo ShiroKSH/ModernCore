@@ -726,31 +726,23 @@ void *__cdecl hkRpClumpRender(void *clump)
 bool TryCaptureSkinnedSeh(rw::RpAtomic *atomic)
 {
 	if (!g_dev || !g_skinBatch || !g_cfg.retainedDynamic || !atomic ||
-	    SentinelLevel() < DegradeLevel::kL3CoupledRetained ||
-	    !g_dev->IsRenderingToMainTarget()) {
+	    SentinelLevel() < DegradeLevel::kL3CoupledRetained || !g_dev->IsRenderingToMainTarget())
 		return false;
-	}
 	__try {
-		if (!atomic->geometry)
-			return false;
+		if (!atomic->geometry) return false;
 		static int32_t s_atmOff = 0, s_geomOff = 0;
 		if (s_atmOff <= 0 || s_geomOff <= 0) {
 			SafeReadBytes(reinterpret_cast<const void *>(gta::kSkinGlobalsAtomicOff), &s_atmOff, 4);
 			SafeReadBytes(reinterpret_cast<const void *>(gta::kSkinGlobalsGeomOff), &s_geomOff, 4);
-			if (s_atmOff <= 0 || s_geomOff <= 0)
-				return false;
+			if (s_atmOff <= 0 || s_geomOff <= 0) return false;
 		}
-		const auto *hier = *reinterpret_cast<const rw::RpHAnimHierarchy *const *>(
-			reinterpret_cast<const uint8_t *>(atomic) + s_atmOff);
-		const auto *skin = *reinterpret_cast<const rw::RpSkin *const *>(
-			reinterpret_cast<const uint8_t *>(atomic->geometry) + s_geomOff);
+		const auto *hier = *reinterpret_cast<const rw::RpHAnimHierarchy *const *>(reinterpret_cast<const uint8_t *>(atomic) + s_atmOff);
+		const auto *skin = *reinterpret_cast<const rw::RpSkin *const *>(reinterpret_cast<const uint8_t *>(atomic->geometry) + s_geomOff);
 		if (!skin || !hier) return false;
-		if (!g_skinBatch->HasPending())
-			FlushIm3DBatch();
+		if (!g_skinBatch->HasPending()) FlushIm3DBatch();
 		return g_skinBatch->CaptureSkinnedAtomic(g_dev, atomic, skin, hier);
 	} __except (EXCEPTION_EXECUTE_HANDLER) {
-		if (++g_sehFaults >= 3)
-			SentinelStepDown("SkinnedCapture SEH fault threshold -> L2 passthrough");
+		if (++g_sehFaults >= 3) SentinelStepDown("SkinnedCapture SEH fault threshold -> L2 passthrough");
 		return false;
 	}
 }
@@ -793,10 +785,20 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(4u);
 				pm.TrackAtomicIf(atomic, !isCarPid);
 			} else {
-				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(3u);
+				const auto act = QueryExtAllInOneGeomProbe(g_dev, atomic, icb, ricb, lcb, rcb,
+				                                           reinterpret_cast<uintptr_t>(&hkCarEnvMapRenderCB), isDn, isBld, isCar);
+				if (act == ExtGeomProbeAction::kCapture && TryCaptureSeh(atomic, atomic->geometry->flags, isDn, isBld, isCar, false))
+					return 1;
+				if (act == ExtGeomProbeAction::kProbe) {
+					FlushLeafCaptureIfTransparent(); pm.TrackAtomicIf(atomic, !isCarPid);
+					const uint32_t seq0 = g_dev->CustomShaderBindSeq();
+					g_inAllInOneFallback = true; const int32_t r = g_origAllInOneNode(self, params);
+					g_inAllInOneFallback = prevFb; FinishExtAllInOneGeomProbe(g_dev, atomic->geometry, seq0); return r;
+				}
+				if (act != ExtGeomProbeAction::kCapture && IsDebugSessionActive()) DebugDeepRecordLeafReject(3u);
 				FlushLeafCaptureIfTransparent(); pm.TrackAtomicIf(atomic, !isCarPid);
 			}
-			if (matched || !IsNormalMapFixPipeCallbacks(icb, ricb, lcb, rcb)) g_inAllInOneFallback = true;
+			g_inAllInOneFallback = true;
 			const int32_t r = g_origAllInOneNode(self, params);
 			g_inAllInOneFallback = prevFb; return r;
 		}
@@ -807,10 +809,8 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 int32_t __cdecl hkSkinD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodeParam *params)
 {
 	auto *atomic = (params && params->dataParam) ? static_cast<rw::RpAtomic *>(params->dataParam) : nullptr;
-	if (atomic && TryCaptureSkinnedSeh(atomic))
-		return 1;
-	FlushLeafCaptureBatch();
-	ScopedPassthroughMotion pm;
+	if (atomic && TryCaptureSkinnedSeh(atomic)) return 1;
+	FlushLeafCaptureBatch(); ScopedPassthroughMotion pm;
 	if (atomic) pm.TrackAtomicIf(atomic, false);
 	return g_origSkinNode(self, params);
 }
@@ -819,6 +819,7 @@ int32_t __cdecl hkRpGeometryDestroy(rw::RpGeometry *geom)
 {
 	if (geom && geom->refCount <= 1) {
 		FlushLeafCaptureRigidAndSkinned();
+		EvictExtAllInOneGeomProbe(geom);
 		if (g_geomCache) g_geomCache->Evict(geom);
 		if (g_skinBatch) g_skinBatch->EvictGeometry(geom);
 	}
@@ -916,23 +917,17 @@ void FlushLeafCaptureRigidAndSkinned()
 	g_dev->RestoreProxyTex0IfDirty();
 }
 
-void FlushLeafCaptureBatch()
-{
-	FlushLeafCaptureRigidAndSkinned();
-	FlushIm3DBatch();
-}
+void FlushLeafCaptureBatch() { FlushLeafCaptureRigidAndSkinned(); FlushIm3DBatch(); }
 
 void OnRetainedDeviceReset()
 {
-	g_pendingStart = 0u; g_pendingCount = 0u; g_sortSeq = 0;
-	g_pendingAlphaDraws.clear();
+	g_pendingStart = 0u; g_pendingCount = 0u; g_sortSeq = 0; g_pendingAlphaDraws.clear();
 	g_pendingHasLit = false; g_pendingLights.valid = false;
 	if (g_geomCache) g_geomCache->Clear();
 	if (g_skinBatch) g_skinBatch->ClearCache();
-	MotionTracker::Instance().ResetAll();
-	PedAttachLock::Instance().ResetAll();
-	World2DAnchorCollector::Instance().ResetFrame();
-	ResetIm3DCapture();
+	ResetExtAllInOneGeomProbe();
+	MotionTracker::Instance().ResetAll(); PedAttachLock::Instance().ResetAll();
+	World2DAnchorCollector::Instance().ResetFrame(); ResetIm3DCapture();
 }
 
 bool InstallLeafCapture(mc::gfx::ProxyD3D11Device9 *dev)

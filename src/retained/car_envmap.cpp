@@ -1,9 +1,12 @@
 // Copyright (c) 2026 Softik Inquisitor (@softik_inquisitor) - All Rights Reserved. Proprietary. No copy/mod/redistribution/bundling/AI training (see LICENSE).
 #include "car_envmap.h"
+#include "../core/config.h"
 #include "../core/gta_addrs.h"
 #include "../core/log.h"
 #include "../core/patch.h"
+#include "../core/sentinel.h"
 #include "../gfx/d3d11_device9.h"
+#include "../sim/cpu_opt_gta.h"
 
 #include <algorithm>
 #include <math.h>
@@ -593,19 +596,88 @@ namespace {
 const void *g_activeVehRoot = nullptr;
 uint32_t    g_activeVehMid  = 0u;
 
-bool GetModuleImageBounds(const char *name, uintptr_t &outBase, uintptr_t &outEnd)
+struct ExtGeomProbeSlot {
+	uintptr_t geom;
+	uint64_t  lastProbeFrame;
+	bool      usesCust;
+};
+constexpr uint32_t kExtGeomProbeCap = 4096u;
+ExtGeomProbeSlot g_extGeomProbe[kExtGeomProbeCap]{};
+
+ExtGeomProbeSlot *FindExtGeomProbeSlot(uintptr_t key, bool create)
 {
-	outBase = outEnd = 0u;
-	HMODULE hm = GetModuleHandleA(name);
-	if (!hm) return false;
-	const auto base = reinterpret_cast<uintptr_t>(hm);
-	const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
-	if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
-	const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + static_cast<uintptr_t>(dos->e_lfanew));
-	if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
-	outBase = base;
-	outEnd  = base + static_cast<uintptr_t>(nt->OptionalHeader.SizeOfImage);
-	return true;
+	uint32_t h = static_cast<uint32_t>((key >> 4u) ^ (key >> 17u));
+	h *= 2654435761u;
+	const uint32_t base = h & (kExtGeomProbeCap - 1u);
+	ExtGeomProbeSlot *firstEmpty = nullptr;
+	ExtGeomProbeSlot *oldest     = nullptr;
+	for (uint32_t i = 0; i < 16u; ++i) {
+		ExtGeomProbeSlot &s = g_extGeomProbe[(base + i) & (kExtGeomProbeCap - 1u)];
+		if (s.geom == key) return &s;
+		if (s.geom == 0u) {
+			if (!firstEmpty) firstEmpty = &s;
+		} else if (!oldest || s.lastProbeFrame < oldest->lastProbeFrame) {
+			oldest = &s;
+		}
+	}
+	if (!create) return nullptr;
+	ExtGeomProbeSlot *dst = firstEmpty ? firstEmpty : oldest;
+	if (dst) { dst->geom = key; dst->lastProbeFrame = 0ull; dst->usesCust = false; }
+	return dst;
+}
+
+bool HasGlobalGraphicOverhaulMod(uint64_t frameId)
+{
+	if (SentinelEnv().hasLocalD3D9 || mc::sim::IsBuildingDnExternalMod()) return true;
+	static bool     s_hasOverhaul   = false;
+	static uint64_t s_lastCheckFrm  = 0xFFFFFFFFFFFFFFFFull;
+	if (s_hasOverhaul) return true;
+	if (s_lastCheckFrm != 0xFFFFFFFFFFFFFFFFull && (frameId == s_lastCheckFrm || (frameId & 255ull) != 0ull))
+		return false;
+	s_lastCheckFrm = frameId;
+	static constexpr const char *kOverhaulMods[] = {
+		"skygfx.asi", "skygfx_extended.asi", "SkyGfxExtended.asi",
+		"ps2reflections.asi", "enbseries.asi", "d3d9_enb.dll",
+		"sa_directx.asi", "RenderHook.asi",
+	};
+	for (const char *mod : kOverhaulMods) {
+		if (GetModuleHandleA(mod) != nullptr) {
+			s_hasOverhaul = true;
+			LogInfo("LeafCapture: graphic overhaul mod (%s) detected -> external AllInOne pipes stay in passthrough", mod);
+			return true;
+		}
+	}
+	return false;
+}
+
+void LogExtAllInOneCallbacksOnce(uintptr_t icb, uintptr_t ricb, uintptr_t lcb, uintptr_t rcb)
+{
+	auto isGta = [](uintptr_t p) -> bool { return p == 0u || (p >= 0x00401000u && p < 0x00857000u); };
+	static uint32_t  s_loggedCnt = 0u;
+	static uintptr_t s_seenRcb[4]{};
+	if (s_loggedCnt >= 4u || (isGta(icb) && isGta(ricb) && isGta(lcb) && isGta(rcb))) return;
+	for (uint32_t i = 0; i < s_loggedCnt; ++i) if (s_seenRcb[i] == rcb) return;
+	s_seenRcb[s_loggedCnt++] = rcb;
+	auto fmtMod = [](uintptr_t addr, char (&buf)[64]) {
+		buf[0] = '\0';
+		if (addr == 0u) { strcpy_s(buf, "null"); return; }
+		if (addr >= 0x00401000u && addr < 0x00857000u) { snprintf(buf, sizeof(buf), "gta+0x%X", static_cast<unsigned>(addr)); return; }
+		HMODULE hm = nullptr;
+		if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		                       reinterpret_cast<LPCSTR>(addr), &hm) && hm) {
+			char path[MAX_PATH]{};
+			if (GetModuleFileNameA(hm, path, MAX_PATH) > 0u) {
+				const char *b = path;
+				for (const char *c = path; *c; ++c) if (*c == '\\' || *c == '/') b = c + 1;
+				snprintf(buf, sizeof(buf), "%s+0x%X", b, static_cast<unsigned>(addr - reinterpret_cast<uintptr_t>(hm)));
+				return;
+			}
+		}
+		snprintf(buf, sizeof(buf), "0x%08X", static_cast<unsigned>(addr));
+	};
+	char bI[64], bRi[64], bL[64], bR[64];
+	fmtMod(icb, bI); fmtMod(ricb, bRi); fmtMod(lcb, bL); fmtMod(rcb, bR);
+	LogInfo("LeafCapture: external AllInOne pipe cbs icb=%s ricb=%s lcb=%s rcb=%s -> per-geometry shader probe active", bI, bRi, bL, bR);
 }
 
 const void *ResolveVehRootSeh(const void *veh)
@@ -632,49 +704,60 @@ const void *ResolveRwObjRootSeh(const void *rwObjPtr)
 }
 } // namespace
 
-bool IsNormalMapFixPipeCallbacks(uintptr_t icb, uintptr_t ricb, uintptr_t lcb, uintptr_t rcb)
+ExtGeomProbeAction QueryExtAllInOneGeomProbe(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpAtomic *atomic,
+                                             uintptr_t icb, uintptr_t ricb, uintptr_t lcb, uintptr_t rcb,
+                                             uintptr_t expectedCarCbTarget,
+                                             bool &outIsDn, bool &outIsBld, bool &outIsCar)
 {
-	static int       s_checked = 0;
-	static uintptr_t s_nmBase  = 0u, s_nmEnd = 0u;
-	if (!s_checked) {
-		s_checked = 1;
-		GetModuleImageBounds("NormalMapFix.asi", s_nmBase, s_nmEnd);
+	outIsDn = outIsBld = outIsCar = false;
+	if (!dev || !atomic || !atomic->geometry || dev->HasCustomShadersBound()) return ExtGeomProbeAction::kSkip;
+	const uint64_t frameId = dev->CurrentFrameId();
+	if (HasGlobalGraphicOverhaulMod(frameId)) return ExtGeomProbeAction::kSkip;
+	const uint32_t pid = atomic->pipeline ? atomic->pipeline->pluginId : 0u;
+	if (pid == rw::kCustomBuildingDnPipeId) { outIsDn = true; outIsBld = true; }
+	else if (pid == rw::kCustomBuildingPipeId) { outIsBld = true; }
+	else if (pid == rw::kCustomCarEnvMapPipeId) {
+		if (!g_cfg.retainedDynamic || ShouldRouteCurCarToPassthrough(frameId, expectedCarCbTarget))
+			return ExtGeomProbeAction::kSkip;
+		outIsCar = true;
+	} else if (pid != 0u) {
+		return ExtGeomProbeAction::kSkip;
 	}
-	auto isGta = [](uintptr_t p) -> bool { return p == 0u || (p >= 0x00401000u && p < 0x00857000u); };
-	auto okCb = [&](uintptr_t p) -> bool {
-		return isGta(p) || (s_nmBase != 0u && p >= s_nmBase && p < s_nmEnd);
-	};
-	const bool allow = (s_nmBase != 0u) && okCb(icb) && okCb(ricb) && okCb(lcb) && okCb(rcb);
-	static uint32_t s_loggedMask = 0u;
-	if (!allow && s_loggedMask < 4u && (!isGta(icb) || !isGta(ricb) || !isGta(lcb) || !isGta(rcb))) {
-		auto fmtMod = [](uintptr_t addr, char (&buf)[64]) {
-			buf[0] = '\0';
-			if (addr == 0u) { strcpy_s(buf, "null"); return; }
-			if (addr >= 0x00401000u && addr < 0x00857000u) { snprintf(buf, sizeof(buf), "gta+0x%X", static_cast<unsigned>(addr)); return; }
-			HMODULE hm = nullptr;
-			if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-			                       reinterpret_cast<LPCSTR>(addr), &hm) && hm) {
-				char path[MAX_PATH]{};
-				if (GetModuleFileNameA(hm, path, MAX_PATH) > 0u) {
-					const char *b = path;
-					for (const char *c = path; *c; ++c) if (*c == '\\' || *c == '/') b = c + 1;
-					snprintf(buf, sizeof(buf), "%s+0x%X", b, static_cast<unsigned>(addr - reinterpret_cast<uintptr_t>(hm)));
-					return;
-				}
-			}
-			snprintf(buf, sizeof(buf), "0x%08X", static_cast<unsigned>(addr));
-		};
-		static uintptr_t s_seenRcb[4]{};
-		bool seen = false;
-		for (uint32_t i = 0; i < s_loggedMask; ++i) if (s_seenRcb[i] == rcb) seen = true;
-		if (!seen) {
-			s_seenRcb[s_loggedMask++] = rcb;
-			char bI[64], bRi[64], bL[64], bR[64];
-			fmtMod(icb, bI); fmtMod(ricb, bRi); fmtMod(lcb, bL); fmtMod(rcb, bR);
-			LogInfo("LeafCapture: external AllInOne pipe cbs icb=%s ricb=%s lcb=%s rcb=%s", bI, bRi, bL, bR);
-		}
+	const rw::RpGeometry *geom = atomic->geometry;
+	if (geom->numVertices <= 0 || (geom->flags & 0x03000000u) != 0u ||
+	    (geom->flags & (rw::kRpGeomPrelit | rw::kRpGeomNormals)) == 0u ||
+	    !geom->mesh || geom->mesh->numMeshes == 0u) {
+		return ExtGeomProbeAction::kSkip;
 	}
-	return allow;
+	LogExtAllInOneCallbacksOnce(icb, ricb, lcb, rcb);
+	const uintptr_t key = reinterpret_cast<uintptr_t>(geom);
+	const ExtGeomProbeSlot *slot = FindExtGeomProbeSlot(key, false);
+	const uint64_t stagger = static_cast<uint64_t>((key >> 4u) & 255u);
+	if (!slot || (frameId >= slot->lastProbeFrame + 256ull && ((frameId + stagger) & 255ull) == 0ull))
+		return ExtGeomProbeAction::kProbe;
+	return slot->usesCust ? ExtGeomProbeAction::kPassthrough : ExtGeomProbeAction::kCapture;
+}
+
+void FinishExtAllInOneGeomProbe(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpGeometry *geom, uint32_t startCustSeq)
+{
+	if (!dev || !geom) return;
+	const bool used = (dev->CustomShaderBindSeq() != startCustSeq) || dev->HasCustomShadersBound();
+	if (ExtGeomProbeSlot *slot = FindExtGeomProbeSlot(reinterpret_cast<uintptr_t>(geom), true)) {
+		slot->usesCust       = used;
+		slot->lastProbeFrame = dev->CurrentFrameId();
+	}
+}
+
+void EvictExtAllInOneGeomProbe(const rw::RpGeometry *geom)
+{
+	if (!geom) return;
+	if (ExtGeomProbeSlot *slot = FindExtGeomProbeSlot(reinterpret_cast<uintptr_t>(geom), false))
+		slot->geom = 0u;
+}
+
+void ResetExtAllInOneGeomProbe()
+{
+	memset(g_extGeomProbe, 0, sizeof(g_extGeomProbe));
 }
 
 ScopedActiveVehMotion::ScopedActiveVehMotion(const void *veh, uint32_t mid)
