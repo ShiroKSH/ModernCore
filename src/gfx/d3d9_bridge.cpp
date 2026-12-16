@@ -420,8 +420,9 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 		if (fsWin && g_mainDevice->CurrentFrameId() > 0 && (curSt & WS_CAPTION) == 0 &&
 		    !IsIconic(hwnd) && GetForegroundWindow() != hwnd) {
 			ClipCursor(nullptr);
-			g_mainDevice->OnFullscreenDeactivated();
-			ShowWindow(hwnd, SW_MINIMIZE);
+			const LONG exSt = GetWindowLongA(hwnd, GWL_EXSTYLE);
+			if ((exSt & WS_EX_APPWINDOW) == 0 || (exSt & WS_EX_TOOLWINDOW) != 0) SetWindowLongA(hwnd, GWL_EXSTYLE, (exSt & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
+			g_mainDevice->OnFullscreenDeactivated(); ShowWindow(hwnd, SW_MINIMIZE);
 		}
 		return 0;
 	}
@@ -434,7 +435,7 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 			if (wParam == static_cast<WPARAM>(GWL_STYLE) && (ss->styleNew & WS_POPUP) != 0)
 				ss->styleNew |= WS_MINIMIZEBOX | WS_SYSMENU;
 			else if (wParam == static_cast<WPARAM>(GWL_EXSTYLE))
-				ss->styleNew &= ~WS_EX_TOPMOST;
+				ss->styleNew = (ss->styleNew & ~(WS_EX_TOPMOST | WS_EX_TOOLWINDOW)) | WS_EX_APPWINDOW;
 		}
 	}
 	if (msg == WM_SIZE && wParam != SIZE_MINIMIZED && g_mainDevice && !g_mainDevice->IsInMainSwapOp()) {

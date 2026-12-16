@@ -233,7 +233,7 @@ void ProxyD3D11Device9::PlaceUserWindow()
 	if (!GetMonitorInfoA(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &mi))
 		return;
 	LONG style         = static_cast<LONG>(WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE | WS_CLIPSIBLINGS);
-	const LONG exStyle = GetWindowLongA(m_hwnd, GWL_EXSTYLE) & ~WS_EX_TOPMOST;
+	const LONG exStyle = (GetWindowLongA(m_hwnd, GWL_EXSTYLE) & ~(WS_EX_TOPMOST | WS_EX_TOOLWINDOW)) | WS_EX_APPWINDOW;
 	RECT wr{ 0, 0, static_cast<LONG>(clientW), static_cast<LONG>(clientH) };
 	AdjustWindowRectEx(&wr, static_cast<DWORD>(style), FALSE, static_cast<DWORD>(exStyle));
 	int ww = wr.right - wr.left;
@@ -354,7 +354,7 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 	if (borderless) {
 		style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX);
 		style |= WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_VISIBLE;
-		exStyle &= ~(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE);
+		exStyle = (exStyle & ~(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE)) | WS_EX_APPWINDOW;
 		SetWindowLongA(m_hwnd, GWL_STYLE, style);
 		SetWindowLongA(m_hwnd, GWL_EXSTYLE, exStyle);
 		SetWindowPos(m_hwnd, HWND_NOTOPMOST, monRc.left, monRc.top,
