@@ -45,6 +45,9 @@ public:
 	// Scoped render context flags (SimThread only).
 	static bool  IsInCObjectRender();
 	static void *CurrentRenderObject();
+	static bool  IsInPedRender();
+	static bool  IsInPedWeaponRender();
+	static bool  IsInLocalWeaponRender();
 	static bool  IsInVehicleRender();
 	static void  SetInVehicleRender(bool inVeh);
 

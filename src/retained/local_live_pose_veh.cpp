@@ -201,6 +201,10 @@ void MatrixToQuatPosScaleInternal(const rw::RwMatrix &m, float outPos[3], float 
 	                + c0[2] * (c1[0] * c2[1] - c1[1] * c2[0]);
 	outFlipped = (det < 0.0f);
 	if (outFlipped) { c0[0] = -c0[0]; c0[1] = -c0[1]; c0[2] = -c0[2]; }
+	// Gram-Schmidt orthonormalization: clean SO(3) rotation even on non-uniformly scaled/sheared attachments.
+	const float d01 = c0[0] * c1[0] + c0[1] * c1[1] + c0[2] * c1[2];
+	c1[0] -= d01 * c0[0]; c1[1] -= d01 * c0[1]; c1[2] -= d01 * c0[2]; normLen(c1, 0.0f, 1.0f, 0.0f);
+	c2[0] = c0[1] * c1[2] - c0[2] * c1[1]; c2[1] = c0[2] * c1[0] - c0[0] * c1[2]; c2[2] = c0[0] * c1[1] - c0[1] * c1[0];
 	const float m00 = c0[0], m01 = c1[0], m02 = c2[0];
 	const float m10 = c0[1], m11 = c1[1], m12 = c2[1];
 	const float m20 = c0[2], m21 = c1[2], m22 = c2[2];

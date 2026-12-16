@@ -82,11 +82,13 @@ struct RescueEntry {
 
 mc::gfx::ProxyD3D11Device9 *g_dev              = nullptr;
 bool                        g_installed        = false;
-bool                        g_objHooked        = false;
+bool                        g_objHooked        = false, g_weapHooked = false, g_pedRndHooked = false;
 bool                        g_postPedsHooked   = false;
-CObjectRenderFn             g_origCObjectRnd   = nullptr;
+CObjectRenderFn             g_origCObjectRnd   = nullptr, g_origPedWeapRnd = nullptr, g_origPedRnd = nullptr;
 VoidCdeclFn                 g_origPostPeds     = nullptr;
 uint8_t                     g_savedPostCall[5] = {};
+uint8_t                     g_savedObjE9[5] = {}, g_savedWeapE9[5] = {}, g_savedPedE9[5] = {};
+bool                        g_objChained = false, g_weapChained = false, g_pedChained = false;
 
 uintptr_t g_pedPoolAddr = gta::kPedPoolPtr;
 int       g_pedStride   = kDefaultPedStride;
@@ -97,6 +99,8 @@ uintptr_t g_visCntAddr  = gta::kVisibleEntitiesCount;
 int32_t   g_skinAtmOff  = 0;
 
 void *g_curRenderObj = nullptr;
+void *g_curWeapPed   = nullptr;
+int   g_inPedRender  = 0;
 bool  g_inVehRender  = false;
 
 uint64_t       g_curFrameId   = UINT64_MAX;
@@ -172,6 +176,10 @@ inline void ExtractNodePose(const rw::RwMatrix &m, BonePose &out)
 	                + c0[2] * (c1[0] * c2[1] - c1[1] * c2[0]);
 	out.flipped = (det < 0.0f);
 	if (out.flipped) { c0[0] = -c0[0]; c0[1] = -c0[1]; c0[2] = -c0[2]; }
+	// Gram-Schmidt orthonormalization removes shear from non-uniformly scaled attachments.
+	const float d01 = c0[0] * c1[0] + c0[1] * c1[1] + c0[2] * c1[2];
+	c1[0] -= d01 * c0[0]; c1[1] -= d01 * c0[1]; c1[2] -= d01 * c0[2]; Vec3Norm(c1);
+	c2[0] = c0[1] * c1[2] - c0[2] * c1[1]; c2[1] = c0[2] * c1[0] - c0[0] * c1[2]; c2[2] = c0[0] * c1[1] - c0[1] * c1[0];
 	BasisToQuat(c0, c1, c2, out.quat);
 	out.pos[0] = m.pos.x; out.pos[1] = m.pos.y; out.pos[2] = m.pos.z;
 }
@@ -541,6 +549,43 @@ void __fastcall hkCObjectRender(void *self, void *edx)
 	g_curRenderObj = prev;
 }
 
+void __fastcall hkCPedRenderWeapon(void *self, void *edx)
+{
+	void *prev = g_curWeapPed;
+	g_curWeapPed = self;
+	g_origPedWeapRnd(self, edx);
+	g_curWeapPed = prev;
+}
+
+void __fastcall hkCPedRender(void *self, void *edx)
+{
+	++g_inPedRender;
+	g_origPedRnd(self, edx);
+	--g_inPedRender;
+}
+
+bool HookTrampolineOrChainE9(uintptr_t addr, size_t copyLen, const uint8_t *expect, void *hook,
+                             CObjectRenderFn &outOrig, uint8_t savedE9[5], bool &outChained)
+{
+	outChained = false;
+	if (PatchTrampoline(addr, copyLen, expect, hook, reinterpret_cast<void **>(&outOrig)))
+		return true;
+	uint8_t cur[5]{};
+	if (!SafeReadBytes(reinterpret_cast<const void *>(addr), cur, 5) || cur[0] != 0xE9u)
+		return false;
+	int32_t origRel = 0; memcpy(&origRel, cur + 1, 4);
+	const uintptr_t target = (addr + 5u) + static_cast<uintptr_t>(static_cast<intptr_t>(origRel));
+	if (!IsExecutableCodeAddr(target)) return false;
+	memcpy(savedE9, cur, 5);
+	uint8_t patch[5] = { 0xE9u, 0, 0, 0, 0 };
+	const int32_t newRel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(hook) - (addr + 5u));
+	memcpy(patch + 1, &newRel, 4);
+	if (!PatchBytes(addr, cur, patch, 5)) return false;
+	outOrig = reinterpret_cast<CObjectRenderFn>(target);
+	outChained = true;
+	return true;
+}
+
 void __cdecl hkProcessPedsAfterPreRender()
 {
 	// Pre-call: temporarily clear bDontUpdateHierarchy (0x800000) on CJ peds (modelId == 0)
@@ -594,6 +639,14 @@ PedAttachLock &PedAttachLock::Instance()
 
 bool PedAttachLock::IsInCObjectRender()   { return g_curRenderObj != nullptr; }
 void *PedAttachLock::CurrentRenderObject(){ return g_curRenderObj; }
+bool PedAttachLock::IsInPedRender()       { return g_inPedRender > 0; }
+bool PedAttachLock::IsInPedWeaponRender() { return g_curWeapPed != nullptr; }
+bool PedAttachLock::IsInLocalWeaponRender()
+{
+	if (!g_curWeapPed) return false;
+	void *localPed = nullptr;
+	return SafeReadBytes(reinterpret_cast<const void *>(0x00B6F5F0u), &localPed, sizeof(localPed)) && localPed == g_curWeapPed;
+}
 bool PedAttachLock::IsInVehicleRender()   { return g_inVehRender; }
 void PedAttachLock::SetInVehicleRender(bool inVeh) { g_inVehRender = inVeh; }
 
@@ -603,11 +656,13 @@ bool PedAttachLock::Install(mc::gfx::ProxyD3D11Device9 *dev)
 	g_dev = dev;
 	ProbeLiveAddresses();
 
-	// Verified 1.0 US CObject::Render (0x0059F180) 9-byte prologue.
-	static constexpr uint8_t kExpectObjRnd[9] = { 0x56, 0x8B, 0xF1, 0x8B, 0x8E, 0x40, 0x01, 0x00, 0x00 };
-	g_objHooked = PatchTrampoline(gta::kCObjectRender, 9, kExpectObjRnd,
-	                              reinterpret_cast<void *>(&hkCObjectRender),
-	                              reinterpret_cast<void **>(&g_origCObjectRnd));
+	// Verified 1.0 US prologues with automatic E9 JMP-chaining when samp.dll / azmp.dll / _core.asi already hooked.
+	static constexpr uint8_t kExpectObjRnd[9]  = { 0x56, 0x8B, 0xF1, 0x8B, 0x8E, 0x40, 0x01, 0x00, 0x00 };
+	static constexpr uint8_t kExpectWeapRnd[7] = { 0x53, 0x56, 0x57, 0x6A, 0xFF, 0x8B, 0xF9 };
+	static constexpr uint8_t kExpectPedRnd[7]  = { 0x83, 0xEC, 0x14, 0x53, 0x55, 0x8B, 0xE9 };
+	g_objHooked    = HookTrampolineOrChainE9(gta::kCObjectRender, 9, kExpectObjRnd, reinterpret_cast<void *>(&hkCObjectRender), g_origCObjectRnd, g_savedObjE9, g_objChained);
+	g_weapHooked   = HookTrampolineOrChainE9(gta::kCPedRenderWeapon, 7, kExpectWeapRnd, reinterpret_cast<void *>(&hkCPedRenderWeapon), g_origPedWeapRnd, g_savedWeapE9, g_weapChained);
+	g_pedRndHooked = HookTrampolineOrChainE9(gta::kCPedRender, 7, kExpectPedRnd, reinterpret_cast<void *>(&hkCPedRender), g_origPedRnd, g_savedPedE9, g_pedChained);
 
 	// Chain existing E8 rel32 call at 0x0053EA03 (Idle -> CWorld::ProcessPedsAfterPreRender, already hooked by samp.dll/azmp.dll).
 	uint8_t curCall[5]{};
@@ -625,24 +680,21 @@ bool PedAttachLock::Install(mc::gfx::ProxyD3D11Device9 *dev)
 		g_postPedsHooked = PatchBytes(gta::kIdleProcessPedsAfterPreRenderCall, curCall, patch, 5);
 	}
 
-	g_installed = g_objHooked || g_postPedsHooked;
-	LogInfo("PedAttachLock: installed (CObj=%d PostPeds=%d pedPool=0x%08X/+0x%X visArr=0x%08X)",
-	        g_objHooked ? 1 : 0, g_postPedsHooked ? 1 : 0,
+	g_installed = g_objHooked || g_weapHooked || g_pedRndHooked || g_postPedsHooked;
+	LogInfo("PedAttachLock: installed (CObj=%d(ch=%d) Weap=%d Ped=%d PostPeds=%d pedPool=0x%08X/+0x%X visArr=0x%08X)",
+	        g_objHooked ? 1 : 0, g_objChained ? 1 : 0, g_weapHooked ? 1 : 0, g_pedRndHooked ? 1 : 0, g_postPedsHooked ? 1 : 0,
 	        static_cast<unsigned>(g_pedPoolAddr), g_pedStride, static_cast<unsigned>(g_visArrAddr));
 	return g_installed;
 }
 
 void PedAttachLock::Shutdown()
 {
-	if (g_postPedsHooked) {
-		PatchBytes(gta::kIdleProcessPedsAfterPreRenderCall, nullptr, g_savedPostCall, 5);
-		g_postPedsHooked = false;
-	}
-	g_origPostPeds = nullptr;
-	g_curRenderObj = nullptr;
-	g_inVehRender  = false;
-	g_dev          = nullptr;
-	g_installed    = false;
+	if (g_objChained)   { PatchBytes(gta::kCObjectRender, nullptr, g_savedObjE9, 5); g_objChained = false; }
+	if (g_weapChained)  { PatchBytes(gta::kCPedRenderWeapon, nullptr, g_savedWeapE9, 5); g_weapChained = false; }
+	if (g_pedChained)   { PatchBytes(gta::kCPedRender, nullptr, g_savedPedE9, 5); g_pedChained = false; }
+	if (g_postPedsHooked) { PatchBytes(gta::kIdleProcessPedsAfterPreRenderCall, nullptr, g_savedPostCall, 5); g_postPedsHooked = false; }
+	g_origPostPeds = nullptr; g_curRenderObj = nullptr; g_curWeapPed = nullptr; g_inPedRender = 0; g_inVehRender = false;
+	g_dev = nullptr; g_installed = false;
 	ResetAll();
 }
 

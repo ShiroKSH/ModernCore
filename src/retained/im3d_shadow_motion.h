@@ -31,4 +31,7 @@ void ApplyStoredShadowMotionToMesh(mc::gfx::WorldIm3DVertex *verts, uint32_t num
 void ApplyVerifiedQuadParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t numVerts,
                                      const uint16_t *indices, uint32_t numIndices, uint64_t frameId);
 
+// Applies moving-vehicle / particle motion tracking to non-indexed / strip / fan FX (e.g. nitro ribbons & exhaust plumes).
+void ApplyIm3DStripParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t numVerts, uint64_t frameId);
+
 } // namespace mc::retained

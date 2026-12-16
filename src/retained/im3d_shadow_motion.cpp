@@ -273,4 +273,26 @@ void ApplyVerifiedQuadParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t n
 	}
 }
 
+void ApplyIm3DStripParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t numVerts, uint64_t frameId)
+{
+	if (!verts || numVerts < 3u || numVerts > 256u) return;
+	float minX = verts[0].posW[0], maxX = minX;
+	float minY = verts[0].posW[1], maxY = minY;
+	float minZ = verts[0].posW[2], maxZ = minZ;
+	for (uint32_t i = 1u; i < numVerts; ++i) {
+		const float x = verts[i].posW[0], y = verts[i].posW[1], z = verts[i].posW[2];
+		if (x < minX) minX = x; if (x > maxX) maxX = x;
+		if (y < minY) minY = y; if (y > maxY) maxY = y;
+		if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+	}
+	const float dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
+	const float diagSq = dx * dx + dy * dy + dz * dz;
+	if (!(diagSq > 1e-6f) || diagSq > 16.0f) return;
+	const float cx = 0.5f * (minX + maxX), cy = 0.5f * (minY + maxY), cz = 0.5f * (minZ + maxZ);
+	const uint32_t mid = ParticleMotionTracker::Instance().TrackQuad(frameId, cx, cy, cz, diagSq);
+	if (mid != 0u) {
+		for (uint32_t i = 0u; i < numVerts; ++i) verts[i].motionId = mid;
+	}
+}
+
 } // namespace mc::retained

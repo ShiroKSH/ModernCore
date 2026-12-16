@@ -199,7 +199,7 @@ uint32_t ResolveCoronaMotionIdSeh(const rw::RwV3d &worldPos)
 {
 	if (!g_dev || !IsSubTickInterpActive()) return 0u;
 	struct CoronaPrev { uint32_t id = 0; uint64_t frame = 0; float pos[3]{}; };
-	static constexpr uint32_t kCorPrevSize = 512u;
+	static constexpr uint32_t kCorPrevSize = 1024u;
 	static constexpr uint32_t kCorPrevMask = kCorPrevSize - 1u;
 	static CoronaPrev s_corPrev[kCorPrevSize]{};
 	__try {
@@ -208,7 +208,7 @@ uint32_t ResolveCoronaMotionIdSeh(const rw::RwV3d &worldPos)
 		static const uint8_t *s_corBase = nullptr;
 		static uint32_t s_corMax = 0u;
 		static uint64_t s_corCacheFid = UINT64_MAX;
-		static ActiveCor s_activeCors[256]{};
+		static ActiveCor s_activeCors[1024]{};
 		static uint32_t s_activeCnt = 0u;
 		static uint32_t s_corCursor = 0u;
 
@@ -235,7 +235,7 @@ uint32_t ResolveCoronaMotionIdSeh(const rw::RwV3d &worldPos)
 			s_corCacheFid = fid;
 			s_activeCnt   = 0u;
 			s_corCursor   = 0u;
-			for (uint32_t i = 0; i < s_corMax && s_activeCnt < 256u; ++i) {
+			for (uint32_t i = 0; i < s_corMax && s_activeCnt < 1024u; ++i) {
 				const uint8_t *c = s_corBase + static_cast<size_t>(i) * 0x3Cu;
 				const uint32_t id = *reinterpret_cast<const uint32_t *>(c + 0x0Cu);
 				if (id == 0u) continue;
@@ -309,10 +309,11 @@ uint32_t ResolveCoronaMotionIdSeh(const rw::RwV3d &worldPos)
 				const uint32_t slot = (h0 + probe) & kCorPrevMask;
 				CoronaPrev &cp = s_corPrev[slot];
 				if (cp.id == bestId) {
-					if (cp.frame + 1u == fid) {
-						corDx = bestPos[0] - cp.pos[0];
-						corDy = bestPos[1] - cp.pos[1];
-						corDz = bestPos[2] - cp.pos[2];
+					if (cp.frame < fid && fid - cp.frame <= 2u) {
+						const float invDt = (fid - cp.frame == 2u) ? 0.5f : 1.0f;
+						corDx = (bestPos[0] - cp.pos[0]) * invDt;
+						corDy = (bestPos[1] - cp.pos[1]) * invDt;
+						corDz = (bestPos[2] - cp.pos[2]) * invDt;
 						moved = (corDx * corDx + corDy * corDy + corDz * corDz) > 1e-4f;
 					}
 					cp.frame = fid;
@@ -620,7 +621,7 @@ void *__cdecl hkRwIm3DTransform(rw::RwIm3DVertex *verts, uint32_t numVerts, rw::
 
 	const float zBias = (rs.depthBias < 0.0f) ? (-rs.depthBias * 0.0002f) : 0.0f;
 	const uint32_t activeMid = g_activeIm3DMotionId;
-	g_curAllowNearFx = (!g_inRenderStoredShadows && activeMid == 0u && ltm == nullptr && numVerts <= 2048u &&
+	g_curAllowNearFx = (!g_inRenderStoredShadows && activeMid == 0u && numVerts <= 2048u &&
 	                    rs.alphaBlend && !rs.zWrite &&
 	                    (rs.dstBlend == D3DBLEND_ONE || rs.dstBlend == D3DBLEND_INVSRCALPHA) &&
 	                    IsSubTickInterpActive());
@@ -709,7 +710,10 @@ int32_t __cdecl hkRwIm3DRenderIndexedPrimitive(uint32_t primType, uint16_t *indi
 		if (g_inRenderStoredShadows && g_activeIm3DMotionId == 0u && HasActiveShadowMotionBoxes()) {
 			ApplyStoredShadowMotionToMesh(g_verts.data() + g_curBaseVert, g_curNumVerts, indices, n);
 		} else if (g_curAllowNearFx) {
-			ApplyVerifiedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, indices, n, g_dev->CurrentFrameId());
+			if (g_curNumVerts >= 4u && (g_curNumVerts & 3u) == 0u && n == (g_curNumVerts >> 2u) * 6u)
+				ApplyVerifiedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, indices, n, g_dev->CurrentFrameId());
+			else
+				ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
 		}
 		for (uint32_t i = 0; i + 2u < n; i += 3u) {
 			g_indices.push_back(g_curBaseVert + indices[i + 0u]);
@@ -717,6 +721,7 @@ int32_t __cdecl hkRwIm3DRenderIndexedPrimitive(uint32_t primType, uint16_t *indi
 			g_indices.push_back(g_curBaseVert + indices[i + 2u]);
 		}
 	} else if (primType == kRwPrimTriStrip) {
+		if (g_curAllowNearFx) ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
 		for (uint32_t i = 0; i + 2u < n; ++i) {
 			const uint32_t i0 = indices[i], i1 = indices[i + 1], i2 = indices[i + 2];
 			if (i0 == i1 || i1 == i2 || i0 == i2) continue;
@@ -731,6 +736,7 @@ int32_t __cdecl hkRwIm3DRenderIndexedPrimitive(uint32_t primType, uint16_t *indi
 			}
 		}
 	} else { // kRwPrimTriFan
+		if (g_curAllowNearFx) ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
 		const uint32_t r = g_curBaseVert + indices[0];
 		for (uint32_t i = 1u; i + 1u < n; ++i) {
 			g_indices.push_back(r);
@@ -775,6 +781,7 @@ int32_t __cdecl hkRwIm3DRenderPrimitive(uint32_t primType)
 	}
 
 	const uint32_t idxStart = static_cast<uint32_t>(g_indices.size());
+	if (g_curAllowNearFx) ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
 	if (primType == kRwPrimTriList) {
 		for (uint32_t i = 0; i + 2u < g_curNumVerts; i += 3u) {
 			g_indices.push_back(g_curBaseVert + i + 0u);

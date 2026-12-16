@@ -436,32 +436,35 @@ bool RegisterLocalPedSkeleton(const void *clump, const rw::RpHAnimHierarchy *hie
 		return false;
 	const uint64_t ibHash = HashInvBind(invBind, boneCount);
 	const bool changed = (g_reg.clump != clump || g_reg.hier != hier || g_reg.boneCount != boneCount || g_reg.invBindHash != ibHash);
-	// Modular/multi-atomic custom skins (e.g. Amazing RP outfits/accessories): keep primary skeleton intact and
-	// decline live-override on secondary atomics in the same frame so wrong invBind is NEVER bound!
-	if (frameId != 0u && g_reg.lastRegFrameId == frameId && changed)
-		return false;
+	// Modular/multi-atomic custom skins (e.g. Amazing RP 7-atomic outfits): keep primary body skeleton intact,
+	// unless the earlier atomic lacked RightHand bone 24 (e.g. hair/head piece) and this atomic has it!
+	if (frameId != 0u && g_reg.lastRegFrameId == frameId && changed) {
+		bool promoteBody = false;
+		if (g_reg.rHandIdx < 0) {
+			__try {
+				if (hier->pNodeInfo && hier->numNodes > 0) {
+					const uint32_t lim = (std::min)(static_cast<uint32_t>(hier->numNodes), boneCount);
+					for (uint32_t i = 0; i < lim; ++i) if (hier->pNodeInfo[i].nodeID == kBoneTagRightHand) { promoteBody = true; break; }
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) { promoteBody = false; }
+		}
+		if (!promoteBody) return false;
+	}
 	if (frameId != 0u) g_reg.lastRegFrameId = frameId;
-	g_reg.clump       = clump;
-	g_reg.hier        = hier;
-	g_reg.atomicFrame = atomicFrame;
-	g_reg.boneCount   = boneCount;
-	g_reg.invBindHash = ibHash;
-	g_reg.localSpace  = localSpace;
-	g_reg.noMats      = noMats;
+	g_reg.clump = clump; g_reg.hier = hier; g_reg.atomicFrame = atomicFrame;
+	g_reg.boneCount = boneCount; g_reg.invBindHash = ibHash; g_reg.localSpace = localSpace; g_reg.noMats = noMats;
 	if (changed) {
 		memcpy(g_reg.invBind, invBind, boneCount * sizeof(rw::RwMatrix));
 		g_reg.rHandIdx = -1;
 		__try {
 			if (hier->pNodeInfo && hier->numNodes > 0) {
 				const uint32_t lim = (std::min)(static_cast<uint32_t>(hier->numNodes), boneCount);
-				for (uint32_t i = 0; i < lim; ++i) {
-					if (hier->pNodeInfo[i].nodeID == kBoneTagRightHand) { g_reg.rHandIdx = static_cast<int32_t>(i); break; }
-				}
+				for (uint32_t i = 0; i < lim; ++i) if (hier->pNodeInfo[i].nodeID == kBoneTagRightHand) { g_reg.rHandIdx = static_cast<int32_t>(i); break; }
 			}
 		} __except (EXCEPTION_EXECUTE_HANDLER) { g_reg.rHandIdx = -1; }
 		g_active.store(false, std::memory_order_relaxed);
+		g_reg.hasCapBones = false; g_reg.hasLastRoot = false; g_preSyncedPedArticPending = false;
 	}
-	if (changed) { g_reg.hasCapBones = false; g_reg.hasLastRoot = false; g_preSyncedPedArticPending = false; }
 	const bool wantPrePub = !changed && !g_preSyncedPed && !g_preRenderRejected && mc::sim::IsSubtickEngineActive() && !mc::sim::IsSubtickExiting() && g_active.load(std::memory_order_relaxed);
 	const bool wantArtic  = !changed && g_preSyncedPedArticPending && g_snap.boneCount == boneCount;
 	RigidPose nodes[kMaxLocalLiveBones];

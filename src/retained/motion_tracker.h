@@ -52,6 +52,11 @@ public:
 	// Reads the current-frame negDeltaPos (prevPos - currPos, uPrev carry-patched after PatchHandoffUPrev) for motionId.
 	bool GetDeltaNegPos(uint32_t motionId, float outNegDelta[3]) const;
 
+	// Fast O(1) check for LeafCapture building-pipe atomics: true if frame is tracked or near local ped/vehicle.
+	bool IsFrameTrackedOrNearLocal(const rw::RwFrame *fr, const float pos[3]) const;
+	// Finds nearest moving vehicle motionId within sqrt(maxDistSq) meters (for nitro/exhaust particles & vehicle FX).
+	uint32_t FindNearestVehicleMotionId(float wx, float wy, float wz, float maxDistSq) const;
+
 	bool HasMovingEntities() const { return m_hasMoving; }
 
 private:
@@ -94,6 +99,19 @@ private:
 	uint32_t TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, float &outDispPad, int depth,
 	                    const rw::RwMatrix *precomputedLtm = nullptr);
 
+	struct VehSnap {
+		rw::RwFrame *root = nullptr;
+		uint32_t     mid  = 0u;
+		float        pos[3]{}, quat[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+		float        prevPos[3]{}, prevQuat[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+		bool         hasPrev = false, isLocal = false;
+	};
+	static constexpr uint32_t kMaxVehSnaps = 64u;
+	void     RecordVehSnap(rw::RwFrame *root, uint32_t mid, const float pos[3], const float quat[4],
+	                       bool hasPrev, const float prevPos[3], const float prevQuat[4], bool isLocal);
+	uint32_t ResolveVehicleAttach(uint64_t frameId, const float currPos[3], const float currQuat[4],
+	                              bool hasPrevObj, const float prevObjPos[3], const float prevObjQuat[4]);
+
 	std::vector<uintptr_t>           m_keys;  // Hot 4B/slot key array (16 keys/cache-line)
 	std::vector<Entry>               m_table;
 	std::vector<gfx::GpuMotionDelta> m_deltas;
@@ -122,6 +140,11 @@ private:
 	uint64_t                         m_prevLocalBonesFrame = UINT64_MAX;
 	LocalBonePose                    m_localBones[kMaxLocalLiveBones]{};
 	LocalBonePose                    m_prevLocalBones[kMaxLocalLiveBones]{};
+	VehSnap                          m_vehSnaps[kMaxVehSnaps]{};
+	VehSnap                          m_prevVehSnaps[kMaxVehSnaps]{};
+	uint32_t                         m_vehSnapCnt = 0u, m_prevVehSnapCnt = 0u;
+	float                            m_localPedPos[3] = {}, m_localVehPos[3] = {};
+	bool                             m_hasLocalPedPos = false, m_hasLocalVehPos = false;
 };
 
 } // namespace mc::retained

@@ -1,11 +1,152 @@
 // Copyright (c) 2026 Softik Inquisitor (@softik_inquisitor) - All Rights Reserved. Proprietary. No copy/mod/redistribution/bundling/AI training (see LICENSE).
 #include "particle_motion.h"
 #include "motion_tracker.h"
+#include "ped_attach_lock.h"
 
 #include <math.h>
 #include <string.h>
 
 namespace mc::retained {
+
+namespace {
+inline void QuatMulConjBPm(const float a[4], const float b[4], float out[4])
+{
+	const float bx = -b[0], by = -b[1], bz = -b[2], bw = b[3];
+	out[0] = a[3] * bx + a[0] * bw + a[1] * bz - a[2] * by;
+	out[1] = a[3] * by - a[0] * bz + a[1] * bw + a[2] * bx;
+	out[2] = a[3] * bz + a[0] * by - a[1] * bx + a[2] * bw;
+	out[3] = a[3] * bw - a[0] * bx - a[1] * by - a[2] * bz;
+	if (out[3] < 0.0f) { out[0] = -out[0]; out[1] = -out[1]; out[2] = -out[2]; out[3] = -out[3]; }
+	const float n = sqrtf(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+	if (n > 1e-6f) { const float inv = 1.0f / n; out[0] *= inv; out[1] *= inv; out[2] *= inv; out[3] *= inv; }
+	else { out[0] = out[1] = out[2] = 0.0f; out[3] = 1.0f; }
+}
+inline void QuatMulPm(const float a[4], const float b[4], float out[4])
+{
+	out[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+	out[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+	out[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+	out[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+	if (out[3] < 0.0f) { out[0] = -out[0]; out[1] = -out[1]; out[2] = -out[2]; out[3] = -out[3]; }
+	const float n = sqrtf(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+	if (n > 1e-6f) { const float inv = 1.0f / n; out[0] *= inv; out[1] *= inv; out[2] *= inv; out[3] *= inv; }
+	else { out[0] = out[1] = out[2] = 0.0f; out[3] = 1.0f; }
+}
+inline void QuatRotVecPm(const float q[4], const float v[3], float out[3])
+{
+	const float tx = 2.0f * (q[1] * v[2] - q[2] * v[1]);
+	const float ty = 2.0f * (q[2] * v[0] - q[0] * v[2]);
+	const float tz = 2.0f * (q[0] * v[1] - q[1] * v[0]);
+	out[0] = v[0] + q[3] * tx + (q[1] * tz - q[2] * ty);
+	out[1] = v[1] + q[3] * ty + (q[2] * tx - q[0] * tz);
+	out[2] = v[2] + q[3] * tz + (q[0] * ty - q[1] * tx);
+}
+} // namespace
+
+// -----------------------------------------------------------------------------
+// MotionTracker VehicleAttachLock & proximity helpers (kept here to stay <= 1000 LOC)
+// -----------------------------------------------------------------------------
+
+void MotionTracker::RecordVehSnap(rw::RwFrame *root, uint32_t mid, const float pos[3], const float quat[4],
+                                  bool hasPrev, const float prevPos[3], const float prevQuat[4], bool isLocal)
+{
+	if (!root || mid == 0u) return;
+	for (uint32_t i = 0u; i < m_vehSnapCnt; ++i) {
+		if (m_vehSnaps[i].root == root) { m_vehSnaps[i].mid = mid; return; }
+	}
+	if (m_vehSnapCnt >= kMaxVehSnaps) return;
+	VehSnap &vs = m_vehSnaps[m_vehSnapCnt++];
+	vs.root = root; vs.mid = mid; vs.hasPrev = hasPrev; vs.isLocal = isLocal;
+	memcpy(vs.pos, pos, 12u); memcpy(vs.quat, quat, 16u);
+	if (hasPrev) { memcpy(vs.prevPos, prevPos, 12u); memcpy(vs.prevQuat, prevQuat, 16u); }
+}
+
+uint32_t MotionTracker::ResolveVehicleAttach(uint64_t frameId, const float currPos[3], const float currQuat[4],
+                                             bool hasPrevObj, const float prevObjPos[3], const float prevObjQuat[4])
+{
+	if (!hasPrevObj) return 0u;
+	auto testVeh = [&](const VehSnap &v) -> bool {
+		if (v.mid == 0u || !v.hasPrev) return false;
+		const float dx = currPos[0] - v.pos[0], dy = currPos[1] - v.pos[1], dz = currPos[2] - v.pos[2];
+		if (dx * dx + dy * dy + dz * dz > 30.25f) return false; // <= 5.5 m from vehicle pivot
+		const float vdx = v.pos[0] - v.prevPos[0], vdy = v.pos[1] - v.prevPos[1], vdz = v.pos[2] - v.prevPos[2];
+		const float vdot = fabsf(v.quat[0] * v.prevQuat[0] + v.quat[1] * v.prevQuat[1] + v.quat[2] * v.prevQuat[2] + v.quat[3] * v.prevQuat[3]);
+		if (vdx * vdx + vdy * vdy + vdz * vdz < 1e-6f && vdot > 0.999995f && !v.isLocal) return false;
+		float dq[4]{}, rel[3] = { prevObjPos[0] - v.prevPos[0], prevObjPos[1] - v.prevPos[1], prevObjPos[2] - v.prevPos[2] }, rRel[3]{}, predQ[4]{};
+		QuatMulConjBPm(v.quat, v.prevQuat, dq);
+		QuatRotVecPm(dq, rel, rRel);
+		QuatMulPm(dq, prevObjQuat, predQ);
+		const float ex = currPos[0] - (v.pos[0] + rRel[0]), ey = currPos[1] - (v.pos[1] + rRel[1]), ez = currPos[2] - (v.pos[2] + rRel[2]);
+		const float qd = fabsf(currQuat[0] * predQ[0] + currQuat[1] * predQ[1] + currQuat[2] * predQ[2] + currQuat[3] * predQ[3]);
+		// Match 6-DOF rigid transform with 20 cm / 10 deg tolerance for SA-MP AttachObjectToVehicle (plate frames, spoilers, neon bars).
+		return (ex * ex + ey * ey + ez * ez < 0.04f) && (qd > 0.985f);
+	};
+	for (uint32_t i = 0u; i < m_vehSnapCnt; ++i)
+		if (m_vehSnaps[i].isLocal && testVeh(m_vehSnaps[i])) return m_vehSnaps[i].mid;
+	for (uint32_t i = 0u; i < m_vehSnapCnt; ++i)
+		if (!m_vehSnaps[i].isLocal && testVeh(m_vehSnaps[i])) return m_vehSnaps[i].mid;
+	// Front-to-back render order: a rear plate CObject on a remote car can render BEFORE that car's CVehicle::Render.
+	// Track the nearby remote car on-demand from m_prevVehSnaps so its current-frame mid is ready immediately!
+	for (uint32_t i = 0u; i < m_prevVehSnapCnt; ++i) {
+		const auto &pv = m_prevVehSnaps[i];
+		if (!pv.root || pv.isLocal) continue;
+		const float dx = currPos[0] - pv.pos[0], dy = currPos[1] - pv.pos[1], dz = currPos[2] - pv.pos[2];
+		if (dx * dx + dy * dy + dz * dz > 49.0f) continue;
+		bool already = false;
+		for (uint32_t j = 0u; j < m_vehSnapCnt; ++j) if (m_vehSnaps[j].root == pv.root) { already = true; break; }
+		if (already) continue;
+		const uint32_t before = m_vehSnapCnt;
+		float pad = 0.0f;
+		if (Entry *ve = FindExisting(reinterpret_cast<uintptr_t>(pv.root))) ve->vehicleRootFrame = frameId;
+		TrackFrame(pv.root, frameId, pad, 0, nullptr);
+		for (uint32_t j = before; j < m_vehSnapCnt; ++j)
+			if (testVeh(m_vehSnaps[j])) return m_vehSnaps[j].mid;
+	}
+	return 0u;
+}
+
+bool MotionTracker::IsFrameTrackedOrNearLocal(const rw::RwFrame *fr, const float pos[3]) const
+{
+	if (!fr || !pos) return false;
+	if (m_hasLocalPedPos) {
+		const float dx = pos[0] - m_localPedPos[0], dy = pos[1] - m_localPedPos[1], dz = pos[2] - m_localPedPos[2];
+		if (dx * dx + dy * dy + dz * dz <= 6.25f) return true; // <= 2.5 m of local ped (accessories, weapons)
+	}
+	if (m_hasLocalVehPos) {
+		const float dx = pos[0] - m_localVehPos[0], dy = pos[1] - m_localVehPos[1], dz = pos[2] - m_localVehPos[2];
+		if (dx * dx + dy * dy + dz * dz <= 30.25f) return true; // <= 5.5 m of local vehicle (plate frames, spoilers)
+	}
+	const uintptr_t key = reinterpret_cast<uintptr_t>(fr);
+	uint32_t h = static_cast<uint32_t>(key >> 4u);
+	h ^= h >> 16u; h *= 0x85EBCA6Bu; h ^= h >> 13u;
+	const size_t idx = static_cast<size_t>(h) & kTableMask;
+	for (size_t probe = 0; probe < 16u; ++probe) {
+		const uintptr_t k = m_keys[(idx + probe) & kTableMask];
+		if (k == key) return true;
+		if (k == 0u) break;
+	}
+	return false;
+}
+
+uint32_t MotionTracker::FindNearestVehicleMotionId(float wx, float wy, float wz, float maxDistSq) const
+{
+	uint32_t bestId = 0u;
+	float bestD2 = maxDistSq;
+	for (uint32_t i = 0u; i < m_vehSnapCnt; ++i) {
+		const auto &v = m_vehSnaps[i];
+		if (v.mid == 0u || v.mid >= m_deltas.size()) continue;
+		const float dx = wx - v.pos[0], dy = wy - v.pos[1], dz = wz - v.pos[2];
+		const float d2 = dx * dx + dy * dy + dz * dz;
+		const float lim = v.isLocal ? (maxDistSq > 30.25f ? maxDistSq : 30.25f) : bestD2;
+		if (d2 > lim) continue;
+		const auto &gd = m_deltas[v.mid];
+		const float spd2 = gd.negDeltaPos[0] * gd.negDeltaPos[0] + gd.negDeltaPos[1] * gd.negDeltaPos[1] + gd.negDeltaPos[2] * gd.negDeltaPos[2];
+		if (!v.isLocal && spd2 < 4e-4f) continue; // ignore parked remote cars
+		if (v.isLocal) return v.mid;
+		bestD2 = d2; bestId = v.mid;
+	}
+	return bestId;
+}
 
 ParticleMotionTracker &ParticleMotionTracker::Instance()
 {
@@ -79,7 +220,8 @@ uint32_t ParticleMotionTracker::TrackQuad(uint64_t frameId, float cx, float cy, 
 	auto *prevArr          = m_buf[prevIdx];
 
 	int32_t bestIdx = -1;
-	float   bestD2  = 2.56f; // 1.6 m max prediction error per tick (covers fast sparks/exhaust even at 30 Hz)
+	float   bestD2  = 0.36f; // 0.6 m max prediction error prevents cross-quad teleportation in dense plumes
+	bool    wasStatic = false;
 
 	if (prevCnt > 0u) {
 		const int32_t gx0 = static_cast<int32_t>(floorf(cx * 0.5f));
@@ -91,15 +233,12 @@ uint32_t ParticleMotionTracker::TrackQuad(uint64_t frameId, float cx, float cy, 
 					int32_t idx = m_gridHead[HashCell(gx0 + dx, gy0 + dy, gz0 + dz)];
 					while (idx >= 0) {
 						const ParticleRec &p = prevArr[idx];
-						if (!p.used && sizeSq >= p.sizeSq * 0.25f && sizeSq <= p.sizeSq * 4.0f) {
-							const float px = cx - p.predPos[0];
-							const float py = cy - p.predPos[1];
-							const float pz = cz - p.predPos[2];
+						if (!p.used && sizeSq >= p.sizeSq * 0.5f && sizeSq <= p.sizeSq * 2.0f) {
+							const float sx = cx - p.pos[0], sy = cy - p.pos[1], sz = cz - p.pos[2];
+							if (sx * sx + sy * sy + sz * sz <= 1e-4f) wasStatic = true;
+							const float px = cx - p.predPos[0], py = cy - p.predPos[1], pz = cz - p.predPos[2];
 							const float d2 = px * px + py * py + pz * pz;
-							if (d2 < bestD2) {
-								bestD2  = d2;
-								bestIdx = idx;
-							}
+							if (d2 < bestD2) { bestD2 = d2; bestIdx = idx; }
 						}
 						idx = p.nextInCell;
 					}
@@ -110,24 +249,26 @@ uint32_t ParticleMotionTracker::TrackQuad(uint64_t frameId, float cx, float cy, 
 
 	uint32_t mid = 0u;
 	float vx = 0.0f, vy = 0.0f, vz = 0.0f;
-	if (bestIdx >= 0) {
+	// Vehicle-emitted FX (nitro flames, twin exhausts, tire smoke): lock directly to the parent vehicle's
+	// motionId (inheriting 6-DOF rotation, C0 carry, and LocalLivePose) instead of fragile cross-quad NN matching.
+	if (!wasStatic && sizeSq <= 6.25f) {
+		if (const uint32_t vehMid = MotionTracker::Instance().FindNearestVehicleMotionId(cx, cy, cz, 20.25f)) {
+			if (bestIdx >= 0) prevArr[bestIdx].used = true;
+			mid = vehMid;
+		}
+	}
+	if (mid == 0u && bestIdx >= 0) {
 		ParticleRec &p = prevArr[bestIdx];
 		p.used         = true;
-		const float dx = cx - p.pos[0];
-		const float dy = cy - p.pos[1];
-		const float dz = cz - p.pos[2];
+		const float dx = cx - p.pos[0], dy = cy - p.pos[1], dz = cz - p.pos[2];
 		const float d2 = dx * dx + dy * dy + dz * dz;
-		if (d2 > 1e-5f && d2 <= 9.0f) {
-			vx = dx;
-			vy = dy;
-			vz = dz;
+		if (d2 > 1e-5f && d2 <= 2.25f) {
+			vx = dx; vy = dy; vz = dz;
 			const float currPos[3]  = { cx, cy, cz };
 			const float negDelta[3] = { -dx, -dy, -dz };
 			mid = MotionTracker::Instance().AddTranslationMotion(frameId, currPos, negDelta);
 		}
-	} else if (MotionTracker::Instance().HasMovingEntities()) {
-		// Newly spawned particle (age 0): inherit nearby moving vehicle/ped motion for its first tick so fresh
-		// tire/exhaust smoke spawns locked to the wheel/tailpipe instead of popping ahead on alpha=0!
+	} else if (mid == 0u && !wasStatic && MotionTracker::Instance().HasMovingEntities()) {
 		mid = MotionTracker::Instance().FindNearestMovingMotionId(cx, cy, cz, 6.25f);
 	}
 

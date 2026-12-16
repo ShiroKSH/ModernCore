@@ -51,42 +51,27 @@ GeomDestroyFn  g_origGeomDestroy   = nullptr;
 ClumpRenderFn  g_origClumpRender   = nullptr;
 VehRenderFn    g_origVehicleRender = nullptr;
 bool           g_inAllInOneFallback = false;
+int            g_inClumpRender      = 0;
 
 mc::gfx::ProxyD3D11Device9 *g_dev = nullptr;
 GeometryCache              *g_geomCache = nullptr;
 PedSkinBatcher             *g_skinBatch = nullptr;
 struct RwLightSnap {
-	float amb[3] = { 0.45f, 0.45f, 0.45f };
-	float sun[3] = { 0.0f,  0.0f,  0.0f  };
-	float dir[3] = { 0.0f,  0.0f, -1.0f  };
+	float amb[3] = { 0.45f, 0.45f, 0.45f }, sun[3] = { 0.0f, 0.0f, 0.0f }, dir[3] = { 0.0f, 0.0f, -1.0f };
 	bool  valid  = false;
 };
 
 struct PendingDrawBuf {
-	mc::gfx::RetainedDrawSubmit *ptr  = nullptr;
-	size_t                       cnt  = 0;
-	size_t                       cap  = 0;
-
-	void Reserve(size_t n)
-	{
+	mc::gfx::RetainedDrawSubmit *ptr = nullptr; size_t cnt = 0, cap = 0;
+	void Reserve(size_t n) {
 		if (n <= cap) return;
-		size_t newCap = cap ? cap : 4096u;
-		while (newCap < n) newCap *= 2u;
-		auto *mem = static_cast<mc::gfx::RetainedDrawSubmit *>(
-			realloc(ptr, newCap * sizeof(mc::gfx::RetainedDrawSubmit)));
-		if (mem) { ptr = mem; cap = newCap; }
+		size_t newCap = cap ? cap : 4096u; while (newCap < n) newCap *= 2u;
+		if (auto *mem = static_cast<mc::gfx::RetainedDrawSubmit *>(realloc(ptr, newCap * sizeof(mc::gfx::RetainedDrawSubmit)))) { ptr = mem; cap = newCap; }
 	}
-	mc::gfx::RetainedDrawSubmit &PushUninitialized()
-	{
-		if (cnt >= cap) Reserve(cnt + 1u);
-		return ptr[cnt++];
-	}
-	bool   empty() const { return cnt == 0; }
-	size_t size()  const { return cnt; }
-	void   clear()       { cnt = 0; }
-	void   resize(size_t n) { if (n < cnt) cnt = n; }
-	mc::gfx::RetainedDrawSubmit *data() { return ptr; }
-	void   Release() { free(ptr); ptr = nullptr; cnt = 0; cap = 0; }
+	mc::gfx::RetainedDrawSubmit &PushUninitialized() { if (cnt >= cap) Reserve(cnt + 1u); return ptr[cnt++]; }
+	bool empty() const { return cnt == 0; } size_t size() const { return cnt; } void clear() { cnt = 0; }
+	void resize(size_t n) { if (n < cnt) cnt = n; } mc::gfx::RetainedDrawSubmit *data() { return ptr; }
+	void Release() { free(ptr); ptr = nullptr; cnt = 0; cap = 0; }
 };
 
 PendingDrawBuf g_pendingAlphaDraws;
@@ -296,10 +281,9 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 
 	auto *atmFr = static_cast<rw::RwFrame *>(atomic->object.object.parent);
 	auto *rootFr = atmFr->root ? atmFr->root : atmFr;
-	const rw::RwMatrix *ltm = (((atmFr->object.privateFlags & 0x05u) | (rootFr->object.privateFlags & 0x01u)) == 0u)
-		? &atmFr->ltm : reinterpret_cast<FrameGetLtmFn>(gta::kRwFrameGetLtm)(atmFr);
-	if (!ltm)
-		return false;
+	const bool ltmWasDirty = (((atmFr->object.privateFlags & 0x05u) | (rootFr->object.privateFlags & 0x01u)) != 0u);
+	const rw::RwMatrix *ltm = !ltmWasDirty ? &atmFr->ltm : reinterpret_cast<FrameGetLtmFn>(gta::kRwFrameGetLtm)(atmFr);
+	if (!ltm) return false;
 
 	const float s2x = ltm->right.x * ltm->right.x + ltm->right.y * ltm->right.y + ltm->right.z * ltm->right.z;
 	const float s2y = ltm->up.x    * ltm->up.x    + ltm->up.y    * ltm->up.y    + ltm->up.z    * ltm->up.z;
@@ -361,7 +345,11 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 	const uint32_t startCount = draws.size();
 	bool atomicHasLit = false;
 	float dispPad = 0.0f;
-	const uint32_t motionId = (!isBuildingPipe || PedAttachLock::IsInCObjectRender())
+	const float posArr[3] = { ltm->pos.x, ltm->pos.y, ltm->pos.z };
+	const bool trackMotion = !isBuildingPipe || ltmWasDirty || atomic->clump != nullptr || g_inClumpRender > 0 ||
+	                         PedAttachLock::IsInCObjectRender() || PedAttachLock::IsInPedRender() || PedAttachLock::IsInPedWeaponRender() ||
+	                         MotionTracker::Instance().IsFrameTrackedOrNearLocal(atmFr, posArr);
+	const uint32_t motionId = trackMotion
 		? MotionTracker::Instance().TrackAtomic(atomic, g_dev->CurrentFrameId(), dispPad, false, ltm) : 0u;
 	CarAtomicEnvCtx carEnv{};
 	if (isCarPipe)
@@ -634,13 +622,28 @@ struct ScopedPassthroughMotion {
 	~ScopedPassthroughMotion() { if (pushed && g_dev) g_dev->PopPassthroughMotionId(prev); }
 };
 
+bool ShouldTrackBuildingPassthroughSeh(const rw::RpAtomic *a)
+{
+	if (!a) return false;
+	if (g_inClumpRender > 0 || PedAttachLock::IsInCObjectRender() || PedAttachLock::IsInPedRender() || PedAttachLock::IsInPedWeaponRender()) return true;
+	__try {
+		if (a->clump != nullptr) return true;
+		auto *fr = static_cast<rw::RwFrame *>(a->object.object.parent);
+		if (!fr || reinterpret_cast<uintptr_t>(fr) < 0x10000u) return false;
+		auto *rfr = (fr->root && reinterpret_cast<uintptr_t>(fr->root) >= 0x10000u) ? fr->root : fr;
+		if (((fr->object.privateFlags & 0x05u) | (rfr->object.privateFlags & 0x01u)) != 0u) return true;
+		const float pos[3] = { fr->ltm.pos.x, fr->ltm.pos.y, fr->ltm.pos.z };
+		return MotionTracker::Instance().IsFrameTrackedOrNearLocal(fr, pos);
+	} __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 void __cdecl hkBuildingDnRenderCB(void *repEntry, void *object, uint8_t type, uint32_t flags)
 {
 	auto *atomic = static_cast<rw::RpAtomic *>(object);
 	if (!g_inAllInOneFallback && type == 1u && TryCaptureSeh(atomic, flags, true, true)) return;
 	FlushLeafCaptureIfTransparent();
 	ScopedPassthroughMotion pm;
-	if (type == 1u && PedAttachLock::IsInCObjectRender()) pm.TrackAtomicIf(atomic, false);
+	if (type == 1u && ShouldTrackBuildingPassthroughSeh(atomic)) pm.TrackAtomicIf(atomic, false);
 	g_origBuildingDnCb(repEntry, object, type, flags);
 }
 
@@ -650,7 +653,7 @@ void __cdecl hkBuildingRenderCB(void *repEntry, void *object, uint8_t type, uint
 	if (!g_inAllInOneFallback && type == 1u && TryCaptureSeh(atomic, flags, false, true)) return;
 	FlushLeafCaptureIfTransparent();
 	ScopedPassthroughMotion pm;
-	if (type == 1u && PedAttachLock::IsInCObjectRender()) pm.TrackAtomicIf(atomic, false);
+	if (type == 1u && ShouldTrackBuildingPassthroughSeh(atomic)) pm.TrackAtomicIf(atomic, false);
 	g_origBuildingCb(repEntry, object, type, flags);
 }
 
@@ -716,7 +719,10 @@ void *__cdecl hkRpClumpRender(void *clump)
 	    !IsNoDepthSkyboxState() && !IsCamCenteredRwObjSeh(clump)) {
 		pm.Push(MotionTracker::Instance().TrackClump(clump, g_dev->CurrentFrameId()));
 	}
-	return g_origClumpRender(clump);
+	++g_inClumpRender;
+	void *ret = g_origClumpRender(clump);
+	--g_inClumpRender;
+	return ret;
 }
 
 bool TryCaptureSkinnedSeh(rw::RpAtomic *atomic)
@@ -819,26 +825,17 @@ void ReadLiveRwEnvLights(mc::gfx::RetainedFrameEnv &env)
 {
 	__try {
 		const rw::RpLight *pAmb = *reinterpret_cast<const rw::RpLight *const *>(gta::kLightAmbient);
-		if (pAmb && reinterpret_cast<uintptr_t>(pAmb) >= 0x10000u &&
-		    (pAmb->object.object.flags & rw::kRpLightAtomicsFlag)) {
-			env.ambientColor[0] = pAmb->color.r;
-			env.ambientColor[1] = pAmb->color.g;
-			env.ambientColor[2] = pAmb->color.b;
+		if (pAmb && reinterpret_cast<uintptr_t>(pAmb) >= 0x10000u && (pAmb->object.object.flags & rw::kRpLightAtomicsFlag)) {
+			env.ambientColor[0] = pAmb->color.r; env.ambientColor[1] = pAmb->color.g; env.ambientColor[2] = pAmb->color.b;
 		}
 		const rw::RpLight *pDir = *reinterpret_cast<const rw::RpLight *const *>(gta::kLightDirect);
 		if (pDir && reinterpret_cast<uintptr_t>(pDir) >= 0x10000u) {
 			if (pDir->object.object.flags & rw::kRpLightAtomicsFlag) {
-				env.sunColor[0] = pDir->color.r;
-				env.sunColor[1] = pDir->color.g;
-				env.sunColor[2] = pDir->color.b;
+				env.sunColor[0] = pDir->color.r; env.sunColor[1] = pDir->color.g; env.sunColor[2] = pDir->color.b;
 			}
 			if (pDir->object.object.parent) {
-				auto fnGetLtm = reinterpret_cast<FrameGetLtmFn>(gta::kRwFrameGetLtm);
-				const rw::RwMatrix *lLtm = fnGetLtm(static_cast<rw::RwFrame *>(pDir->object.object.parent));
-				if (lLtm) {
-					env.sunDir[0] = lLtm->at.x;
-					env.sunDir[1] = lLtm->at.y;
-					env.sunDir[2] = lLtm->at.z;
+				if (const rw::RwMatrix *lLtm = reinterpret_cast<FrameGetLtmFn>(gta::kRwFrameGetLtm)(static_cast<rw::RwFrame *>(pDir->object.object.parent))) {
+					env.sunDir[0] = lLtm->at.x; env.sunDir[1] = lLtm->at.y; env.sunDir[2] = lLtm->at.z;
 				}
 			}
 		}
