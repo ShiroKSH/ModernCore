@@ -297,7 +297,14 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 		m_userWindowed     = true;
 		m_userWindowPlaced = false;
 	}
-	m_presenter.SetUserWindowed(extWindowed);
+	// Borderless windowed startup (-window on Arizona, or full-monitor wmode.asi/crashes.asi without -old_window)
+	// must stay frameless WS_POPUP rather than injecting WS_CAPTION (which overflows 1936x1119 off-screen).
+	const bool startupBorderlessWin = extWindowed && !m_userWindowed && !hasOldWindow &&
+	                                  (hasBorderlessFlag || (baseW >= monW && baseH >= monH));
+	// Allow /mc fse and classic fullscreen Alt+Tab minimize on full-monitor borderless startup (Arizona/crashes.asi
+	// forcing pp.Windowed=TRUE) while still protecting real framed windows (-old_window / Alt+Enter / smaller windows).
+	const bool realWindowed = m_userWindowed || hasOldWindow || (extWindowed && !startupBorderlessWin);
+	m_presenter.SetUserWindowed(realWindowed);
 	if (m_userWindowed) {
 		if (enterWindowed || (baseW >= 320u && baseH >= 240u)) {
 			m_userWinW = baseW;
@@ -306,12 +313,8 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 		PostMessageA(m_hwnd, kMsgDeferUserWindow, 0, 0);
 	}
 
-	// Borderless windowed startup (-window on Arizona, or full-monitor wmode.asi on Amazing without -old_window)
-	// must stay frameless WS_POPUP rather than injecting WS_CAPTION (which overflows 1936x1119 off-screen).
-	const bool startupBorderlessWin = extWindowed && !m_userWindowed && !hasOldWindow &&
-	                                  (hasBorderlessFlag || (baseW >= monW && baseH >= monH));
 	const bool borderless = (!extWindowed) || (g_cfg.borderless && !m_userWindowed) || startupBorderlessWin;
-	m_fullscreenEmulated  = (!extWindowed) && !g_cfg.borderless;
+	m_fullscreenEmulated  = (!realWindowed) && !g_cfg.borderless && (!hasBorderlessFlag || g_cfg.exclusiveFullscreen);
 	if (m_pp.Windowed != FALSE || extWindowed || m_userWindowed)
 		ResetGammaRampToIdentity();
 

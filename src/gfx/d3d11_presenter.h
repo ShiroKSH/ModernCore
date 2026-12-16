@@ -64,6 +64,7 @@ public:
 	void            SetGameResolution(UINT width, UINT height) { m_gameW.store(width, std::memory_order_relaxed); m_gameH.store(height, std::memory_order_relaxed); }
 	void            SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit = false);
 	void            SetUserWindowed(bool windowed) { m_userWindowed.store(windowed, std::memory_order_release); }
+	bool            IsUserWindowed() const { return m_userWindowed.load(std::memory_order_acquire); }
 	bool            IsExclusiveFullscreen() const { return m_isExclusiveFs.load(std::memory_order_acquire); }
 	bool            IsInMainSwapOp() const { return m_inMainSwapOp.load(std::memory_order_acquire); }
 	void            Drain();

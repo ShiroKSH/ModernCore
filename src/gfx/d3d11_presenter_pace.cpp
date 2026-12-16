@@ -906,8 +906,10 @@ void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit
 	}
 
 	ResumeFromMainThreadSwapOp();
-	if (exitedFse && !IsIconic(m_hwnd) && (GetWindowLongA(m_hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0)
-		SetWindowPos(m_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	if (exitedFse && !IsIconic(m_hwnd)) {
+		if ((GetWindowLongA(m_hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) SetWindowPos(m_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+		if (!focused && (GetWindowLongA(m_hwnd, GWL_STYLE) & WS_CAPTION) == 0) ShowWindow(m_hwnd, SW_MINIMIZE);
+	}
 }
 
 void D3D11Presenter::RefreshDisplayHz()

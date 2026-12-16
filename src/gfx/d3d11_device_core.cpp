@@ -941,7 +941,7 @@ void ProxyD3D11Device9::OnFullscreenDeactivated()
 
 void ProxyD3D11Device9::OnWindowRestored()
 {
-	if (g_cfg.exclusiveFullscreen && !g_cfg.borderless && !m_extWindowed && !m_userWindowed) {
+	if (g_cfg.exclusiveFullscreen && !g_cfg.borderless && !m_presenter.IsUserWindowed()) {
 		if (m_hwnd && IsWindow(m_hwnd) && IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
 		m_presenter.NotifyRestored(); m_presenter.SyncExclusiveFullscreenMain(true);
 	} else {
