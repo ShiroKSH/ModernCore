@@ -161,7 +161,7 @@ void D3D11Executor::HandleUploadBuffer(const FrameCmdBuffer &buf, const CmdUploa
 		D3D11_MAPPED_SUBRESOURCE ms{};
 		const D3D11_MAP mt = c.discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
 		if (SUCCEEDED(m_ctx->Map(c.buf, 0, mt, 0, &ms))) {
-			memcpy(static_cast<uint8_t *>(ms.pData) + c.dstOff, src, c.size);
+			if (ms.pData) memcpy(static_cast<uint8_t *>(ms.pData) + c.dstOff, src, c.size);
 			m_ctx->Unmap(c.buf, 0);
 			if (isReplay) ++m_curRepMapCnt;
 		}
@@ -494,7 +494,7 @@ void D3D11Executor::PreUploadUnsafeSingleGenBufs(const FrameCmdBuffer &buf)
 						D3D11_MAPPED_SUBRESOURCE ms{};
 						const D3D11_MAP mt = c.discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
 						if (SUCCEEDED(m_ctx->Map(c.buf, 0, mt, 0, &ms))) {
-							memcpy(static_cast<uint8_t *>(ms.pData) + c.dstOff, src, c.size);
+							if (ms.pData) memcpy(static_cast<uint8_t *>(ms.pData) + c.dstOff, src, c.size);
 							m_ctx->Unmap(c.buf, 0);
 						}
 					}

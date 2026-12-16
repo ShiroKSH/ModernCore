@@ -533,7 +533,7 @@ void D3D11Executor::UploadUpVerts(const uint8_t *data, uint32_t bytes, uint32_t 
 	uint32_t off = ((m_upVbOff + stride - 1u) / stride) * stride;
 	D3D11_MAP mapType = D3D11_MAP_WRITE_NO_OVERWRITE;
 	if (m_upVbNeedDiscard) { off = 0; mapType = D3D11_MAP_WRITE_DISCARD; m_upVbNeedDiscard = false; }
-	else if (off + bytes > effCap) {
+	if (off + bytes > effCap) {
 		off = 0; mapType = D3D11_MAP_WRITE_DISCARD; m_upCacheValid = false; InvalidateReplayCl();
 		if (!shadowOnly && m_upVbGpuCap < m_upVbCap && m_dev) {
 			uint32_t nc = m_upVbGpuCap; while (nc < bytes && nc < m_upVbCap) nc <<= 1u;
@@ -551,8 +551,10 @@ void D3D11Executor::UploadUpVerts(const uint8_t *data, uint32_t bytes, uint32_t 
 	if (!shadowOnly && off + bytes <= m_upVbGpuCap) {
 		D3D11_MAPPED_SUBRESOURCE ms{};
 		if (SUCCEEDED(m_ctx->Map(m_upVb, 0, mapType, 0, &ms))) {
-			if (m_inReplayExec) ++m_curRepMapCnt;
-			memcpy(static_cast<uint8_t *>(ms.pData) + off, data, bytes);
+			if (ms.pData) {
+				if (m_inReplayExec) ++m_curRepMapCnt;
+				memcpy(static_cast<uint8_t *>(ms.pData) + off, data, bytes);
+			}
 			m_ctx->Unmap(m_upVb, 0);
 		}
 	}
@@ -570,7 +572,7 @@ void D3D11Executor::UploadUpIndices(const uint8_t *data, uint32_t bytes, DXGI_FO
 	uint32_t off = (m_upIbOff + elemSz - 1u) & ~(elemSz - 1u);
 	D3D11_MAP mapType = D3D11_MAP_WRITE_NO_OVERWRITE;
 	if (m_upIbNeedDiscard) { off = 0; mapType = D3D11_MAP_WRITE_DISCARD; m_upIbNeedDiscard = false; }
-	else if (off + bytes > effCap) {
+	if (off + bytes > effCap) {
 		off = 0; mapType = D3D11_MAP_WRITE_DISCARD; m_upCacheValid = false; InvalidateReplayCl();
 		if (!shadowOnly && m_upIbGpuCap < m_upIbCap && m_dev) {
 			uint32_t nc = m_upIbGpuCap; while (nc < bytes && nc < m_upIbCap) nc <<= 1u;
@@ -593,8 +595,10 @@ void D3D11Executor::UploadUpIndices(const uint8_t *data, uint32_t bytes, DXGI_FO
 	if (!shadowOnly && off + bytes <= m_upIbGpuCap) {
 		D3D11_MAPPED_SUBRESOURCE ms{};
 		if (SUCCEEDED(m_ctx->Map(m_upIb, 0, mapType, 0, &ms))) {
-			if (m_inReplayExec) ++m_curRepMapCnt;
-			copyIdx(static_cast<uint8_t *>(ms.pData) + off);
+			if (ms.pData) {
+				if (m_inReplayExec) ++m_curRepMapCnt;
+				copyIdx(static_cast<uint8_t *>(ms.pData) + off);
+			}
 			m_ctx->Unmap(m_upIb, 0);
 		}
 	}
@@ -630,6 +634,7 @@ void D3D11Executor::UploadTex2DZeroStall(const CmdUploadTex2D &c, const uint8_t 
 			auto copyToStaging = [&](uint32_t idx, DWORD mapFlags) -> bool {
 				D3D11_MAPPED_SUBRESOURCE ms{};
 				if (FAILED(m_ctx->Map(m_texUpStg[idx], 0u, D3D11_MAP_WRITE, mapFlags, &ms))) return false;
+				if (!ms.pData) { m_ctx->Unmap(m_texUpStg[idx], 0u); return false; }
 				const uint32_t rowBytes = c.w * 4u;
 				auto *dst = static_cast<uint8_t *>(ms.pData);
 				if (ms.RowPitch == c.rowPitch && c.rowPitch == rowBytes) {
