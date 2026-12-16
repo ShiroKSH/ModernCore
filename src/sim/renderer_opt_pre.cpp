@@ -5,6 +5,7 @@
 #include "../core/patch.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 namespace mc::sim {
@@ -18,6 +19,24 @@ struct AlphaLink {
 	AlphaLink *prev;
 	AlphaLink *next;
 };
+static_assert(sizeof(AlphaLink) == 20, "GTA CLink<AlphaObjectInfo> must be 20 bytes");
+
+struct AlphaLinkListPre {
+	AlphaLink usedHead; // +0x00
+	AlphaLink usedTail; // +0x14
+	AlphaLink freeHead; // +0x28
+	AlphaLink freeTail; // +0x3C
+};
+
+constexpr uint32_t kAlphaGrowSlabNodes = 256u;
+constexpr uint32_t kAlphaGrowMaxSlabs  = 16u;
+constexpr uint32_t kAlphaGrowMaxLists  = 8u;
+struct AlphaGrowSlot {
+	void      *list      = nullptr;
+	uint32_t   slabCount = 0u;
+	AlphaLink *slabs[kAlphaGrowMaxSlabs]{};
+};
+AlphaGrowSlot g_alphaGrow[kAlphaGrowMaxLists]{};
 
 using ModelAsAtomicFn = uint8_t *(__fastcall *)(uint8_t *mi, void *edx);
 using ModelGetTypeFn  = uint8_t(__fastcall *)(uint8_t *mi, void *edx);
@@ -195,6 +214,40 @@ int InstallRendererPreAndInsertOpt(uintptr_t modelInfoPtrs, bool unsignedId, voi
 	if (insSites > 0) done |= (insSites << 4);
 	LogInfo("RendererOpt [Pre/Ins]: PreRndFull=%d InsertFastSites=%d/4", (done & 1), insSites);
 	return done;
+}
+
+void *GrowAlphaLinkFreeList(void *listVoid)
+{
+	if (!listVoid) return nullptr;
+	AlphaGrowSlot *slot = nullptr;
+	for (uint32_t i = 0; i < kAlphaGrowMaxLists; ++i) {
+		if (g_alphaGrow[i].list == listVoid) { slot = &g_alphaGrow[i]; break; }
+	}
+	if (!slot) {
+		for (uint32_t i = 0; i < kAlphaGrowMaxLists; ++i) {
+			if (!g_alphaGrow[i].list) { g_alphaGrow[i].list = listVoid; slot = &g_alphaGrow[i]; break; }
+		}
+	}
+	if (!slot || slot->slabCount >= kAlphaGrowMaxSlabs) return nullptr;
+	auto *nodes = static_cast<AlphaLink *>(calloc(kAlphaGrowSlabNodes, sizeof(AlphaLink)));
+	if (!nodes) return nullptr;
+	// Splice 256 new intrusive nodes into freeHead <-> freeTail without touching list->links (+0x50),
+	// preserving CLinkList::Clear (0x733F40) and CVisibilityPlugins::Shutdown delete[] (0x732EB0).
+	auto *al = static_cast<AlphaLinkListPre *>(listVoid);
+	AlphaLink *head = &al->freeHead;
+	AlphaLink *tail = head->next;
+	nodes[0].prev = head;
+	head->next    = &nodes[0];
+	for (uint32_t i = 0; i + 1u < kAlphaGrowSlabNodes; ++i) {
+		nodes[i].next     = &nodes[i + 1u];
+		nodes[i + 1u].prev = &nodes[i];
+	}
+	nodes[kAlphaGrowSlabNodes - 1u].next = tail;
+	if (tail) tail->prev = &nodes[kAlphaGrowSlabNodes - 1u];
+	slot->slabs[slot->slabCount++] = nodes;
+	if (slot->slabCount == 1u)
+		LogInfo("AlphaListGrow: list=%p +%u nodes (dynamic slab expansion)", listVoid, kAlphaGrowSlabNodes);
+	return &nodes[0];
 }
 
 } // namespace mc::sim

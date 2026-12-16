@@ -123,6 +123,7 @@ alignas(16) float g_frustumNA[4]{};
 alignas(16) float g_frustumNY[4]{};
 
 bool             g_installed             = false;
+bool             g_alphaSortInstalled    = false;
 bool             g_retainedReady         = true;
 bool             g_wideFrustumActive     = false;
 bool             g_wideRenderPhase       = false;
@@ -251,7 +252,9 @@ inline bool IsSphereVisibleMatSse2(const uint8_t *cam, float ox, float oy, float
 		return false;
 
 	float effRadius = radius;
-	const bool wideOn = (g_wideFrustumActive || g_wideRenderPhase) &&
+	const bool alphaFull = !g_alphaSortInstalled &&
+	                       (*reinterpret_cast<const uintptr_t *>(0x00C88158u) == 0x00C8815Cu);
+	const bool wideOn = (g_wideFrustumActive || g_wideRenderPhase) && !alphaFull &&
 	                    (*reinterpret_cast<const int32_t *>(kNoOfVisEnts) < 750);
 	if (wideOn && (g_wideNearShellR > 0.0f || g_wideGuardSin > 0.0f)) {
 		if (g_wideNearShellR > 0.0f) {
@@ -671,7 +674,7 @@ struct ListIndex {
 	FingerEntry    fing[64]{};
 };
 
-constexpr int kMaxTrackedLists = 4;
+constexpr int kMaxTrackedLists = 8;
 ListIndex g_listIdx[kMaxTrackedLists]{};
 
 ListIndex *FindOrInitListIndex(AlphaLinkList *list)
@@ -740,7 +743,10 @@ AlphaLink *__fastcall HkInsertSorted(AlphaLinkList *list, void *, const AlphaLin
 	}
 
 	AlphaLink *freeNode = list->freeHead.next;
-	if (freeNode == freeTail) return nullptr;
+	if (freeNode == freeTail) {
+		freeNode = static_cast<AlphaLink *>(GrowAlphaLinkFreeList(list));
+		if (!freeNode) return nullptr;
+	}
 	freeNode->data0 = item->data0; freeNode->data1 = item->data1; freeNode->dist = key;
 	freeNode->next->prev = freeNode->prev; freeNode->prev->next = freeNode->next;
 	AlphaLink *prev = cur->prev;
@@ -936,6 +942,7 @@ void InstallRendererOpt(bool retainedReady)
 	};
 	bool okInsert = SafeMatch(kInsertSorted, kSigInsertSorted, sizeof(kSigInsertSorted)) &&
 	                WriteJmp5(kInsertSorted, reinterpret_cast<const void *>(&HkInsertSorted));
+	g_alphaSortInstalled = okInsert;
 	if (okInsert) ++hooked;
 
 	// 7. Full CRenderer::PreRender (0x553910) + non-CObject InsertEntityIntoSortedList fast path.
