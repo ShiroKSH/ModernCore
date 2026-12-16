@@ -531,12 +531,12 @@ VsOut VsRetainedSkinned(SkinnedVsIn inp)
 // World-Space RwIm3D (Water, Shadows, Coronas, Sky, FX) Reprojected by Live ViewProj
 // -----------------------------------------------------------------------------
 struct Im3DVsIn {
-	float3 posW     : POSITION0;
-	float4 color    : COLOR0;
-	float2 uv       : TEXCOORD0;
-	float  zBias    : TEXCOORD1;
-	uint   motionId : TEXCOORD3;
-	uint   drawIdx  : TEXCOORD2; // slot 1 PER_INSTANCE_DATA (StartInstanceLocation)
+	float3 posW      : POSITION0;
+	float4 color     : COLOR0;
+	float2 uv        : TEXCOORD0;
+	uint   zBiasBits : TEXCOORD1;
+	uint   motionId  : TEXCOORD3;
+	uint   drawIdx   : TEXCOORD2; // slot 1 PER_INSTANCE_DATA (StartInstanceLocation)
 };
 
 struct Im3DVsOut {
@@ -565,16 +565,15 @@ Im3DVsOut VsRetainedIm3D(Im3DVsIn inp)
 		} else ApplySubTickMotionRel(inp.motionId, posRel, dummyN, false);
 	}
 	if (d.flags & 64u) {
-		// Pull moving-vehicle corona billboards toward live camera so headlight/nitro housings never Z-clip at 20 Hz.
-		float cDist = (inp.motionId != 0u) ? length(posRel) : 0.0f;
-		if (cDist > 0.45f) posRel -= posRel * (min(0.28f, cDist - 0.35f) / cDist);
-		float2 corner = (inp.uv * 2.0f - 1.0f) * inp.zBias;
+		float cDist = length(posRel);
+		if ((d.flags & 256u) && cDist > 0.45f) posRel -= posRel * (min((inp.motionId != 0u) ? 0.28f : 0.15f, cDist - 0.35f) / cDist);
+		float2 corner = float2(f16tof32(inp.zBiasBits & 0xFFFFu), f16tof32(inp.zBiasBits >> 16u));
 		float3 camRight = float3(mView[0][0], mView[1][0], mView[2][0]);
 		float3 camUp    = float3(mView[0][1], mView[1][1], mView[2][1]);
 		posRel += camRight * corner.x - camUp * corner.y;
 	}
 	float4 clip = mul(float4(posRel, 1.0f), mViewProj);
-	if ((d.flags & 64u) == 0u && inp.zBias > 0.0f) { clip.z += inp.zBias * clip.w; if (clip.w > 0.0f) clip.z = min(clip.w, clip.z); }
+	if ((d.flags & 64u) == 0u) { float zb = asfloat(inp.zBiasBits); if (zb > 0.0f) { clip.z += zb * clip.w; if (clip.w > 0.0f) clip.z = min(clip.w, clip.z); } }
 	if ((d.flags & 128u) != 0u && clip.w > 0.0f) clip.z = min(clip.w, clip.z * 1.002f);
 	o.pos   = clip;
 	o.color = inp.color;
@@ -594,7 +593,7 @@ float4 PsRetainedIm3D(Im3DVsOut inp) : SV_TARGET
 {
 	float4 col = (inp.flags & 1u) ? (g_texSingle.Sample(g_smpLinear, inp.uv) * inp.color) : inp.color;
 	if (inp.flags & 8u) { if (col.a <= inp.alphaRef) discard; }
-	if (inp.flags & 16u) col.rgb = lerp(fogColor.rgb, col.rgb, saturate(inp.fog));
+	if (inp.flags & 16u) col.rgb = (inp.flags & 512u) ? (col.rgb * saturate(inp.fog)) : lerp(fogColor.rgb, col.rgb, saturate(inp.fog));
 	col.rgb = saturate(col.rgb) * motionParams.yzw;
 	return col;
 }
@@ -603,7 +602,7 @@ float4 PsRetainedIm3D(Im3DVsOut inp) : SV_TARGET
 float4 PsRetainedIm3DOpaque(Im3DVsOut inp) : SV_TARGET
 {
 	float4 col = (inp.flags & 1u) ? (g_texSingle.Sample(g_smpLinear, inp.uv) * inp.color) : inp.color;
-	if (inp.flags & 16u) col.rgb = lerp(fogColor.rgb, col.rgb, saturate(inp.fog));
+	if (inp.flags & 16u) col.rgb = (inp.flags & 512u) ? (col.rgb * saturate(inp.fog)) : lerp(fogColor.rgb, col.rgb, saturate(inp.fog));
 	col.rgb = saturate(col.rgb) * motionParams.yzw;
 	return col;
 }
@@ -970,7 +969,7 @@ bool RetainedShaders::Init(ID3D11Device *dev)
 		{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, D3D11_INPUT_PER_VERTEX_DATA,   0 },
 		{ "COLOR",    0, DXGI_FORMAT_B8G8R8A8_UNORM,  0, 12, D3D11_INPUT_PER_VERTEX_DATA,   0 },
 		{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,    0, 16, D3D11_INPUT_PER_VERTEX_DATA,   0 },
-		{ "TEXCOORD", 1, DXGI_FORMAT_R32_FLOAT,       0, 24, D3D11_INPUT_PER_VERTEX_DATA,   0 },
+		{ "TEXCOORD", 1, DXGI_FORMAT_R32_UINT,        0, 24, D3D11_INPUT_PER_VERTEX_DATA,   0 },
 		{ "TEXCOORD", 3, DXGI_FORMAT_R32_UINT,        0, 28, D3D11_INPUT_PER_VERTEX_DATA,   0 },
 		{ "TEXCOORD", 2, DXGI_FORMAT_R32_UINT,        1,  0, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
 	};

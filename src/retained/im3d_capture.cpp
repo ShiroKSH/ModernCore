@@ -364,58 +364,87 @@ uint8_t __cdecl hkCoronaCalcScreenCoors(const rw::RwV3d *inPos, rw::RwV3d *outPo
 
 mc::gfx::D11Texture9 *ExtractStage0RwTexture();
 
+uint16_t FloatToHalfIm3D(float f)
+{
+	uint32_t x = 0; memcpy(&x, &f, 4);
+	const uint32_t sign = (x >> 16u) & 0x8000u;
+	int32_t  exp  = static_cast<int32_t>((x >> 23u) & 0xFFu) - 127;
+	uint32_t mant = x & 0x007FFFFFu;
+	if (exp == 128 && mant != 0u) return 0u;
+	if (exp < -14) return static_cast<uint16_t>(sign);
+	mant += 0x00001000u;
+	if (mant & 0x00800000u) { mant = 0u; ++exp; }
+	if (exp > 15) return static_cast<uint16_t>(sign | 0x7BFFu);
+	return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp + 15) << 10u) | (mant >> 13u));
+}
+
 void __cdecl hkCoronaDrawSprite(float sx, float sy, float sz, float halfW, float halfH,
                                 uint8_t r, uint8_t g, uint8_t b, int16_t intensity, float rhw, float angle, uint8_t a)
 {
 	if (!g_dev || !g_cfg.retainedIm3D || !IsSubTickInterpActive() || !g_corValid ||
+	    g_corScaleX <= 1e-4f || g_corScaleY <= 1e-4f ||
 	    g_dev->HasCustomShadersBound() || !g_dev->IsRenderingToMainTarget() ||
 	    g_verts.size() + 4u >= mc::gfx::RetainedGpuRenderer::kIm3DVbMaxVerts ||
 	    g_indices.size() + 6u >= mc::gfx::RetainedGpuRenderer::kIm3DIbMaxIndices) {
+		g_corValid = false;
 		g_origCoronaDrawSpr(sx, sy, sz, halfW, halfH, r, g, b, intensity, rhw, angle, a);
 		return;
 	}
+	if (halfW <= 0.0f || halfH <= 0.0f) { g_corValid = false; return; }
+
+	// Match exact CSprite::RenderOneXLUSprite_Rotate_Aspect (0x70D490) near-clip fade & intensity modulation.
+	int cr = r, cg = g, cb = b, ci = static_cast<int>(intensity);
+	if (sz < 2.3f) {
+		if (sz <= 1.3f) { g_corValid = false; return; }
+		const int fade = static_cast<int>((sz - 1.3f) * 255.0f);
+		cr = (cr * fade) >> 8; cg = (cg * fade) >> 8; cb = (cb * fade) >> 8; ci = (ci * fade) >> 8;
+	}
+	if (ci <= 0) { g_corValid = false; return; }
+	cr = (std::clamp)((cr * ci) >> 8, 0, 255);
+	cg = (std::clamp)((cg * ci) >> 8, 0, 255);
+	cb = (std::clamp)((cb * ci) >> 8, 0, 255);
+
 	FlushLeafCaptureRigidAndSkinned();
 	if ((*reinterpret_cast<const uint32_t *>(gta::kRwD3D9DirtyRsCount) |
 	     *reinterpret_cast<const uint32_t *>(gta::kRwD3D9DirtyTssCount)) != 0u) {
 		reinterpret_cast<void(__cdecl *)()>(gta::kRwD3D9RenderStateFlush)();
 	}
 	const auto &rs = g_dev->SnapshotRetainedRenderStates();
+	if (rs.alphaBlend && rs.dstBlend == D3DBLEND_ONE && (cr | cg | cb) == 0) { g_corValid = false; return; }
+	const bool blendOk = !rs.alphaBlend || ((rs.blendOp == D3DBLENDOP_ADD || rs.blendOp == 0u) &&
+		((rs.srcBlend == D3DBLEND_SRCALPHA && (rs.dstBlend == D3DBLEND_INVSRCALPHA || rs.dstBlend == D3DBLEND_ONE)) ||
+		 (rs.srcBlend == D3DBLEND_ONE && rs.dstBlend == D3DBLEND_ONE) ||
+		 (rs.srcBlend == D3DBLEND_ZERO && rs.dstBlend == D3DBLEND_ONE)));
+	const bool zFuncOk = !rs.zEnable || rs.zFunc == D3DCMP_LESSEQUAL || rs.zFunc == D3DCMP_LESS || rs.zFunc == D3DCMP_ALWAYS;
 	mc::gfx::D11Texture9 *pTex = ExtractStage0RwTexture();
 	ID3D11ShaderResourceView *srv = pTex ? pTex->Srv() : nullptr;
-	if (!srv) {
+	if (!srv || !blendOk || !zFuncOk || rs.stencilEnable || (rs.colorWriteMask & 0xFu) != 0xFu) {
+		g_corValid = false;
 		g_origCoronaDrawSpr(sx, sy, sz, halfW, halfH, r, g, b, intensity, rhw, angle, a);
 		return;
 	}
 	g_dev->RetainTextureInCmd(pTex);
 
-	// Match CSprite::RenderBufferedOneXLUSprite near-clip fade (< 1.5 m) so coronas never pop in the camera lens.
-	int cr = r, cg = g, cb = b;
-	if (sz < 1.5f) {
-		if (sz <= 0.4f) return;
-		const float f = (sz - 0.4f) / 1.1f;
-		cr = static_cast<int>(cr * f);
-		cg = static_cast<int>(cg * f);
-		cb = static_cast<int>(cb * f);
-	}
-	const uint32_t bgra = (static_cast<uint32_t>(a) << 24u) |
-	                      (static_cast<uint32_t>(cr & 0xFF) << 16u) |
-	                      (static_cast<uint32_t>(cg & 0xFF) << 8u) |
-	                      static_cast<uint32_t>(cb & 0xFF);
-	const float worldR = (std::clamp)(halfW / g_corScaleX, 0.01f, 60.0f);
+	const uint32_t bgra = (static_cast<uint32_t>(a) << 24u) | (static_cast<uint32_t>(cr) << 16u) |
+	                      (static_cast<uint32_t>(cg) << 8u) | static_cast<uint32_t>(cb);
+	const float worldRx = (std::clamp)(halfW / g_corScaleX, 0.005f, 60.0f);
+	const float worldRy = (std::clamp)(halfH / g_corScaleY, 0.005f, 60.0f);
+	const float sa = sinf(angle), ca = cosf(angle);
 	const uint32_t mid = ResolveCoronaMotionIdSeh(g_corWorldPos);
 
 	const uint32_t bv = static_cast<uint32_t>(g_verts.size());
 	const uint32_t bi = static_cast<uint32_t>(g_indices.size());
-	const float uv[4][2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
+	static constexpr float uv[4][2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
 	for (int k = 0; k < 4; ++k) {
+		const float ux = uv[k][0] * 2.0f - 1.0f;
+		const float uy = uv[k][1] * 2.0f - 1.0f;
+		const float dx = (ux * ca + uy * sa) * worldRx;
+		const float dy = (-ux * sa + uy * ca) * worldRy;
+		const uint32_t pk = static_cast<uint32_t>(FloatToHalfIm3D(dx)) | (static_cast<uint32_t>(FloatToHalfIm3D(dy)) << 16u);
 		mc::gfx::WorldIm3DVertex v{};
-		v.posW[0]  = g_corWorldPos.x;
-		v.posW[1]  = g_corWorldPos.y;
-		v.posW[2]  = g_corWorldPos.z;
-		v.bgra     = bgra;
-		v.u        = uv[k][0];
-		v.v        = uv[k][1];
-		v.zBias    = worldR;
+		v.posW[0] = g_corWorldPos.x; v.posW[1] = g_corWorldPos.y; v.posW[2] = g_corWorldPos.z;
+		v.bgra = bgra; v.u = uv[k][0]; v.v = uv[k][1];
+		memcpy(&v.zBias, &pk, 4);
 		v.motionId = mid;
 		g_verts.push_back(v);
 	}
@@ -423,17 +452,21 @@ void __cdecl hkCoronaDrawSprite(float sx, float sy, float sz, float halfW, float
 	g_indices.push_back(bv + 0u); g_indices.push_back(bv + 2u); g_indices.push_back(bv + 3u);
 
 	mc::gfx::Im3DDrawSubmit d{};
-	d.startIndex = bi;
-	d.indexCount = 6u;
-	d.srv        = srv;
-	d.flags      = 1u | 64u; // textured + 3D GPU billboard
-	d.alphaRef   = 0.0f;
+	d.startIndex = bi; d.indexCount = 6u; d.srv = srv;
+	uint32_t fl = 1u | 64u; // textured + 3D GPU billboard
+	if (rs.alphaTest)            fl |= 8u;
+	if (rs.fogEnable)            fl |= 16u;
+	if (rs.stage0ClampUV)        fl |= 32u;
+	if (rs.zEnable)              fl |= 256u; // Z-tested corona camera pull (both parked & moving vehicles)
+	if (rs.alphaBlend && rs.dstBlend == D3DBLEND_ONE) fl |= 512u; // additive fog -> fade to black
+	d.flags      = fl;
+	d.alphaRef   = rs.alphaTest ? rs.alphaRefF : 0.0f;
 	d.zEnable    = rs.zEnable ? 1u : 0u;
 	d.zWrite     = 0u;
 	d.zFunc      = static_cast<uint8_t>(rs.zFunc & 0xFFu);
-	d.alphaBlend = 1u;
-	d.srcBlend   = D3DBLEND_ONE;
-	d.dstBlend   = D3DBLEND_ONE;
+	d.alphaBlend = rs.alphaBlend ? 1u : 0u;
+	d.srcBlend   = static_cast<uint8_t>(rs.srcBlend & 0xFFu);
+	d.dstBlend   = static_cast<uint8_t>(rs.dstBlend & 0xFFu);
 	d.cullMode   = 1u; // NONE
 	g_draws.push_back(d);
 	g_corValid = false;
@@ -531,11 +564,12 @@ void AppendDrawRecord(const mc::gfx::ProxyD3D11Device9::RetainedRenderStates &rs
 	d.indexCount = idxCount;
 	d.srv        = srv;
 	uint32_t fl  = 0;
-	if (useTex)                  fl |= 1u;
-	if (rs.alphaTest)            fl |= 8u;
-	if (rs.fogEnable)            fl |= 16u;
-	if (rs.stage0ClampUV)        fl |= 32u;
-	if (g_inRenderStoredShadows) fl |= 128u;
+	if (useTex)                                   fl |= 1u;
+	if (rs.alphaTest)                             fl |= 8u;
+	if (rs.fogEnable)                             fl |= 16u;
+	if (rs.stage0ClampUV)                         fl |= 32u;
+	if (g_inRenderStoredShadows)                  fl |= 128u;
+	if (wantBlend && rs.dstBlend == D3DBLEND_ONE) fl |= 512u; // additive blend -> fog fades to black, never fogColor
 	d.flags      = fl;
 	d.alphaRef   = rs.alphaRefF;
 	d.zEnable    = rs.zEnable ? 1u : 0u;
@@ -885,12 +919,20 @@ bool InstallIm3DCapture(mc::gfx::ProxyD3D11Device9 *dev)
 			                        reinterpret_cast<void **>(&g_origHudDraw));
 		}
 		static constexpr uint8_t kExpBeam[6]    = { 0x81, 0xEC, 0x94, 0x00, 0x00, 0x00 };
-		static constexpr uint8_t kExpReflS[7]   = { 0x83, 0xEC, 0x1C, 0x0F, 0xBF, 0x41, 0x22 };
 		static constexpr uint8_t kExpReflT[5]   = { 0xF6, 0x44, 0x24, 0x08, 0x01 };
 		static constexpr uint8_t kExpShdVeh[9]  = { 0x83, 0xEC, 0x44, 0x53, 0xE8, 0x07, 0x3C, 0x00, 0x00 };
 		static constexpr uint8_t kExpRndShd[6]  = { 0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8 };
 		okBeam   = PatchTrampoline(gta::kVehDoHeadLightBeam, 6, kExpBeam, reinterpret_cast<void *>(&hkVehDoHeadLightBeam), reinterpret_cast<void **>(&g_origVehHeadBeam));
-		okReflS  = PatchTrampoline(gta::kVehDoHeadLightReflSingle, 7, kExpReflS, reinterpret_cast<void *>(&hkVehDoHeadLightReflSingle), reinterpret_cast<void **>(&g_origVehHeadReflSgl));
+		uint8_t curReflS[7]{};
+		if (SafeReadBytes(reinterpret_cast<const void *>(gta::kVehDoHeadLightReflSingle), curReflS, 7) &&
+		    (curReflS[0] == 0xE9u || (curReflS[0] == 0x83u && curReflS[1] == 0xECu && curReflS[2] == 0x1Cu &&
+		                              curReflS[3] == 0x0Fu && (curReflS[4] == 0xBFu || curReflS[4] == 0xB7u) &&
+		                              curReflS[5] == 0x41u && curReflS[6] == 0x22u))) {
+			okReflS = PatchTrampoline(gta::kVehDoHeadLightReflSingle, (curReflS[0] == 0xE9u) ? 5u : 7u,
+			                          (curReflS[0] == 0xE9u) ? nullptr : curReflS,
+			                          reinterpret_cast<void *>(&hkVehDoHeadLightReflSingle),
+			                          reinterpret_cast<void **>(&g_origVehHeadReflSgl));
+		}
 		okReflT  = PatchTrampoline(gta::kVehDoHeadLightReflTwin, 5, kExpReflT, reinterpret_cast<void *>(&hkVehDoHeadLightReflTwin), reinterpret_cast<void **>(&g_origVehHeadReflTwin));
 		uint8_t curShd[9]{};
 		const bool shdMatch = SafeReadBytes(reinterpret_cast<const void *>(gta::kShadowsStoreForVehicle), curShd, 9) &&

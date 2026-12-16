@@ -720,7 +720,7 @@ void RetainedGpuRenderer::ExecuteIm3DBatch(const RetainedFrameEnv &env, const Wo
 		if (d.alphaBlend != 0u && d.zWrite == 0u && d.dstBlend == D3DBLEND_ONE &&
 		    (d.srcBlend == D3DBLEND_ONE || d.srcBlend == D3DBLEND_SRCALPHA)) {
 			const bool needAlpha = (d.srcBlend == D3DBLEND_SRCALPHA);
-			bool anyRgb          = (d.flags & 16u) != 0u;
+			bool anyRgb          = ((d.flags & 16u) != 0u) && ((d.flags & 512u) == 0u);
 			bool anyAlpha        = !needAlpha;
 			bool anyContrib      = false;
 			const uint32_t iEnd  = d.startIndex + d.indexCount;

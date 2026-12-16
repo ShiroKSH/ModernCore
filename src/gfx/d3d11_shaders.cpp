@@ -298,10 +298,15 @@ VsToPs VsFfpRHW(FfpVsIn inp)
 		// Recover true view-space W directly from projected zNdc = simProj._33 + simProj._43 / viewZ.
 		// Immune to GTA:SA / Project2DFX scaling RHW as 20.0 / viewZ (which previously shifted depth 20x closer).
 		float trueW = -reprojFlags.z / denom;
-		float4 simClip = float4(x * trueW, y * trueW, zNdc * trueW, trueW);
-		float4 liveClip = float4(dot(simClip, reprojRow[0]), dot(simClip, reprojRow[1]),
-		                         dot(simClip, reprojRow[2]), dot(simClip, reprojRow[3]));
-		o.pos = float4(liveClip.x, liveClip.y, liveClip.w - liveClip.z, liveClip.w);
+		if (trueW > 0.05f && trueW < 20000.0f) {
+			float4 simClip = float4(x * trueW, y * trueW, zNdc * trueW, trueW);
+			float4 liveClip = float4(dot(simClip, reprojRow[0]), dot(simClip, reprojRow[1]),
+			                         dot(simClip, reprojRow[2]), dot(simClip, reprojRow[3]));
+			o.pos = (liveClip.w > 0.05f) ? float4(liveClip.x, liveClip.y, liveClip.w - liveClip.z, liveClip.w)
+			                             : float4(liveClip.x, liveClip.y, 1.0f, -1.0f);
+		} else {
+			o.pos = float4(x, y, 1.0f - zNdc, 1.0f) * invRhw;
+		}
 	} else {
 		o.pos = float4(x, y, 1.0f - zNdc, 1.0f) * invRhw;
 		if (inp.anchorId != 0u) {
