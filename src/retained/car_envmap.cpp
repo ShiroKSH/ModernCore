@@ -215,7 +215,7 @@ void BeginCarAtomicEnv(const rw::RpAtomic *atomic, const rw::RwMatrix *ltm, CarA
 bool IsCarMaterialRetainedSupported(const rw::RpMaterial *mat, uint32_t /*geomFlags*/)
 {
 	if (!mat) return true;
-	if (mat->pipeline != nullptr) return false;
+	if (reinterpret_cast<uintptr_t>(mat) < 0x10000u || mat->pipeline != nullptr) return false;
 	return true;
 }
 

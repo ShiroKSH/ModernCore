@@ -269,10 +269,11 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
                               bool isCarPipe = false, bool isMatFxPipe = false, const CachedGeometry *preCg = nullptr)
 {
 	if (!g_dev || !g_geomCache || !g_cfg.retainedStatic || SentinelLevel() < DegradeLevel::kL3CoupledRetained) return false;
-	if (!atomic || !atomic->geometry || !atomic->object.object.parent || !g_dev->IsRenderingToMainTarget()) return false;
+	if (!atomic || !atomic->geometry || !atomic->object.object.parent ||
+	    !g_dev->IsRenderingToMainTarget() || g_dev->HasCustomShadersBound()) return false;
 	if (g_pendingCount == 0u) FlushIm3DBatch();
 	const rw::RpGeometry *geom = atomic->geometry;
-	if (!geom->mesh || geom->mesh->numMeshes == 0) return false;
+	if (!geom->mesh || geom->mesh->numMeshes == 0 || (geom->flags & 0x03000000u) != 0u) return false;
 
 	// Non-prelit geometry WITH vertex normals uses RetainedGpuRenderer's exact RenderWare sun+ambient path.
 	if ((geomFlags & rw::kRpGeomPrelit) == 0 && (geomFlags & rw::kRpGeomNormals) == 0) {
@@ -306,12 +307,9 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 	const float maxScale = (fabsf(maxS2 - 1.0f) < 1e-3f) ? 1.0f : sqrtf(maxS2);
 
 	const uint16_t numMeshes = geom->mesh->numMeshes;
-	if (numMeshes >= mc::gfx::RetainedGpuRenderer::kMaxDrawsPerBatch)
-		return false;
-	if ((*reinterpret_cast<const uint32_t *>(gta::kRwD3D9DirtyRsCount) |
-	     *reinterpret_cast<const uint32_t *>(gta::kRwD3D9DirtyTssCount)) != 0u) {
+	if (numMeshes >= mc::gfx::RetainedGpuRenderer::kMaxDrawsPerBatch) return false;
+	if ((*reinterpret_cast<const uint32_t *>(gta::kRwD3D9DirtyRsCount) | *reinterpret_cast<const uint32_t *>(gta::kRwD3D9DirtyTssCount)) != 0u)
 		reinterpret_cast<void(__cdecl *)()>(gta::kRwD3D9RenderStateFlush)();
-	}
 	const auto &rs = g_dev->SnapshotRetainedRenderStates();
 	const rw::RpMesh *rwMeshes = rw::FirstMesh(geom->mesh);
 	const float *camP = reinterpret_cast<const float *>(gta::kTheCamera + 0x9A4u);
@@ -321,7 +319,9 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 	if (isCamSky || !rs.zEnable || rs.stencilEnable || (rs.colorWriteMask & 0xFu) != 0xFu ||
 	    (!ignoreStaleTtf && rs.stage0Ttf != D3DTTFF_DISABLE) ||
 	    fabsf(rs.depthBias) > 1e-7f || rs.alphaFuncUnsupported ||
-	    (rs.alphaBlend && (rs.srcBlend != D3DBLEND_SRCALPHA || rs.dstBlend != D3DBLEND_INVSRCALPHA))) {
+	    (rs.zFunc != D3DCMP_LESSEQUAL && rs.zFunc != D3DCMP_LESS && rs.zFunc != 0u) ||
+	    (rs.alphaBlend && (rs.srcBlend != D3DBLEND_SRCALPHA || rs.dstBlend != D3DBLEND_INVSRCALPHA ||
+	                       (rs.blendOp != D3DBLENDOP_ADD && rs.blendOp != 0u)))) {
 		if (mc::IsRenderDebugRecording()) {
 			const uint32_t code = (rs.stage1ColorOp & 0xFFu) | ((rs.srcBlend & 0xFu) << 8u) | ((rs.dstBlend & 0xFu) << 12u) |
 			                      (rs.alphaFuncUnsupported ? 0x10000u : 0u) | (rs.zEnable ? 0u : 0x20000u);
@@ -447,9 +447,7 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 		}
 		item.matColor = static_cast<uint32_t>(mCol.r) | (static_cast<uint32_t>(mCol.g) << 8u) |
 		                (static_cast<uint32_t>(mCol.b) << 16u) | (static_cast<uint32_t>(mCol.a) << 24u);
-		if (!useLighting && !hasPrelit) {
-			item.matColor = 0xFF000000u; pTex = nullptr; texHasAlpha = false; mCol.a = 255u;
-		}
+		if (!useLighting && !hasPrelit) { draws.resize(startCount); g_dev->RestoreProxyTex0IfDirty(); return false; }
 
 		const bool isTranslucent = texHasAlpha || (!isLit && cs.hasVertexAlpha) || (mCol.a < 255u);
 		const bool rwAlphaTest   = isTranslucent && rs.alphaFuncActive;
@@ -538,11 +536,8 @@ void FlushLeafCaptureIfLit()
 
 bool TryCaptureSeh(rw::RpAtomic *atomic, uint32_t flags, bool isDn, bool isBuildingPipe, bool isCarPipe = false, bool isMatFxPipe = false)
 {
-	if (!g_dev || !g_geomCache || !g_cfg.retainedStatic || !atomic ||
-	    SentinelLevel() < DegradeLevel::kL3CoupledRetained ||
-	    !g_dev->IsRenderingToMainTarget()) {
-		return false;
-	}
+	if (!g_dev || !g_geomCache || !g_cfg.retainedStatic || !atomic || SentinelLevel() < DegradeLevel::kL3CoupledRetained ||
+	    !g_dev->IsRenderingToMainTarget() || g_dev->HasCustomShadersBound()) return false;
 	// Zero-SEH fast path for already-validated cached geometry (skips fs:[0] EH3 frame on 99.9% of rigid draws).
 	if (g_sehFaults == 0 && reinterpret_cast<uintptr_t>(atomic) >= 0x10000u &&
 	    reinterpret_cast<uintptr_t>(atomic->geometry) >= 0x10000u &&
@@ -757,31 +752,29 @@ bool TryCaptureSkinnedSeh(rw::RpAtomic *atomic)
 
 int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodeParam *params)
 {
-	// Early-intercept rigid Retained atomics BEFORE RW LRU relink, lightingCallBack, RwD3D9SetTransformWorld,
-	// and NORMALIZENORMALS scale checks (all 100% discarded when Retained captures the atomic).
+	// Early-intercept rigid Retained atomics ONLY when all pipeline callbacks are vanilla & no custom shaders are bound.
 	if (self && params && params->dataParam && g_dev && g_cfg.retainedStatic &&
-	    SentinelLevel() >= DegradeLevel::kL3CoupledRetained &&
-	    g_dev->IsRenderingToMainTarget()) {
-		const auto *privData = *reinterpret_cast<const uint8_t *const *>(
-			reinterpret_cast<const uint8_t *>(self) + 0x14);
+	    SentinelLevel() >= DegradeLevel::kL3CoupledRetained && g_dev->IsRenderingToMainTarget()) {
+		const auto *privData = *reinterpret_cast<const uint8_t *const *>(reinterpret_cast<const uint8_t *>(self) + 0x14);
 		if (privData) {
 			auto *atomic = static_cast<rw::RpAtomic *>(params->dataParam);
-			const uintptr_t rcb = *reinterpret_cast<const uintptr_t *>(privData + 0x0C);
+			auto isGtaCb = [](uintptr_t p) -> bool { return p == 0u || (p >= 0x00401000u && p < 0x00857000u); };
+			const uintptr_t icb  = *reinterpret_cast<const uintptr_t *>(privData + 0x00);
+			const uintptr_t ricb = *reinterpret_cast<const uintptr_t *>(privData + 0x04);
+			const uintptr_t lcb  = *reinterpret_cast<const uintptr_t *>(privData + 0x08);
+			const uintptr_t rcb  = *reinterpret_cast<const uintptr_t *>(privData + 0x0C);
+			const bool isCarPid = atomic && atomic->pipeline && atomic->pipeline->pluginId == rw::kCustomCarEnvMapPipeId;
 			bool matched = false, isDn = false, isBld = false, isCar = false, isMfx = false;
-			if (rcb == gta::kBuildingDnRenderCB) { matched = true; isDn = true; isBld = true; }
-			else if (rcb == gta::kBuildingRenderCB) { matched = true; isBld = true; }
-			else if (rcb == gta::kCarEnvMapRenderCB && g_cfg.retainedDynamic) { matched = true; isCar = true; }
-			else if (rcb == gta::kMatFxRenderCB && g_cfg.retainedDynamic) { matched = true; isMfx = true; }
-			else if (rcb == gta::kDefaultRenderCB) { matched = true; }
-			else if (atomic && atomic->pipeline) {
-				const uint32_t pid = atomic->pipeline->pluginId;
-				if (pid == rw::kCustomBuildingDnPipeId) { matched = true; isDn = true; isBld = true; }
-				else if (pid == rw::kCustomBuildingPipeId) { matched = true; isBld = true; }
-				else if (pid == rw::kCustomCarEnvMapPipeId && g_cfg.retainedDynamic) { matched = true; isCar = true; }
+			if (!g_dev->HasCustomShadersBound() && isGtaCb(icb) && isGtaCb(ricb) && isGtaCb(lcb)) {
+				if (rcb == gta::kBuildingDnRenderCB) { matched = true; isDn = true; isBld = true; }
+				else if (rcb == gta::kBuildingRenderCB) { matched = true; isBld = true; }
+				else if (rcb == gta::kCarEnvMapRenderCB && g_cfg.retainedDynamic) { matched = true; isCar = true; }
+				else if (rcb == gta::kMatFxRenderCB && g_cfg.retainedDynamic) { matched = true; isMfx = true; }
+				else if (rcb == gta::kDefaultRenderCB) { matched = true; }
 			}
 			if (matched) {
 				const rw::RpGeometry *geom = atomic ? atomic->geometry : nullptr;
-				if (geom && geom->numVertices > 0 && (geom->flags & 0x02000000u) == 0u &&
+				if (geom && geom->numVertices > 0 && (geom->flags & 0x03000000u) == 0u &&
 				    (geom->flags & (rw::kRpGeomPrelit | rw::kRpGeomNormals)) != 0u &&
 				    geom->mesh && geom->mesh->numMeshes > 0 && (isBld || isCar || isMfx || !atomic->pipeline || atomic->pipeline->pluginId == 0u)) {
 					if (TryCaptureSeh(atomic, geom->flags, isDn, isBld, isCar, isMfx)) return 1;
@@ -792,7 +785,7 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(4u);
 			} else {
 				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(3u);
-				FlushLeafCaptureIfTransparent(); ScopedPassthroughMotion pm; pm.TrackAtomicIf(atomic, true);
+				FlushLeafCaptureIfTransparent(); ScopedPassthroughMotion pm; pm.TrackAtomicIf(atomic, !isCarPid);
 				return g_origAllInOneNode(self, params);
 			}
 		}
