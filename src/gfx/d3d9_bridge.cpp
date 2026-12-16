@@ -412,10 +412,8 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 		g_mainDevice->OnWindowResized(static_cast<UINT>(wParam), static_cast<UINT>(lParam));
 		return 0;
 	}
-	if (msg == kMsgDeferRestore && g_mainDevice) {
-		g_mainDevice->OnWindowRestored();
-		return 0;
-	}
+	if (msg == kMsgDeferRestore && g_mainDevice) { g_mainDevice->OnWindowRestored(); return 0; }
+	if (msg == kMsgDeferUserWindow && g_mainDevice) { g_mainDevice->PlaceUserWindow(); return 0; }
 	if (msg == kMsgDeferMinimize && g_mainDevice) {
 		const LONG curSt = GetWindowLongA(hwnd, GWL_STYLE);
 		const bool fsWin = g_mainDevice->IsFullscreenEmulated() || g_mainDevice->IsExclusiveFullscreenActive();
@@ -442,8 +440,8 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 	if (msg == WM_SIZE && wParam != SIZE_MINIMIZED && g_mainDevice && !g_mainDevice->IsInMainSwapOp()) {
 		const UINT w = LOWORD(lParam);
 		const UINT h = HIWORD(lParam);
-		if (w >= 64u && h >= 64u)
-			PostMessageA(hwnd, kMsgDeferResize, w, h);
+		if (w >= 64u && h >= 64u) PostMessageA(hwnd, kMsgDeferResize, w, h);
+		else                      PostMessageA(hwnd, kMsgDeferUserWindow, 0, 0);
 	} else if (msg == WM_ACTIVATEAPP && (!g_mainDevice || !g_mainDevice->IsInMainSwapOp())) {
 		if (wParam) {
 			RecordLifecycle(LifecycleEvent::AltTabIn);

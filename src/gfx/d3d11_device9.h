@@ -16,6 +16,8 @@
 
 namespace mc::gfx {
 
+constexpr UINT kMsgDeferUserWindow = WM_APP + 0x4D4u;
+
 class D11StateBlock9;
 
 class ProxyD3D11Device9 final : public IDirect3DDevice9 {
@@ -178,6 +180,7 @@ public:
 
 	void OnWindowResized(UINT w, UINT h);
 	void OnWindowRestored();
+	void PlaceUserWindow();
 	void OnFullscreenDeactivated();
 	void FlushArenaIfNearFull(uint32_t incomingBytes);
 	const D3DPRESENT_PARAMETERS &PresentParams() const { return m_pp; }
@@ -522,6 +525,13 @@ private:
 	IDirect3DBaseTexture9    *m_resolvedTex     = nullptr;
 	IDirect3DDevice9         *m_dirtyProxyDev   = nullptr;
 	bool                      m_fullscreenEmulated      = false;
+	bool                      m_extWindowed             = false;
+	bool                      m_hasInitWindowMode       = false;
+	bool                      m_wasWindowedPP           = false;
+	bool                      m_userWindowed            = false;
+	bool                      m_userWindowPlaced        = false;
+	UINT                      m_userWinW                = 0;
+	UINT                      m_userWinH                = 0;
 	bool                      m_displayModeChanged      = false;
 	char                      m_dispDevice[32]          = {};
 	UINT                      m_dispW                   = 0;

@@ -62,6 +62,7 @@ public:
 	void            WaitSyncDone();
 	void            ResizeSwapChain(UINT width, UINT height);
 	void            SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit = false);
+	void            SetUserWindowed(bool windowed) { m_userWindowed.store(windowed, std::memory_order_release); }
 	bool            IsExclusiveFullscreen() const { return m_isExclusiveFs.load(std::memory_order_acquire); }
 	bool            IsInMainSwapOp() const { return m_inMainSwapOp.load(std::memory_order_acquire); }
 	void            Drain();
@@ -284,6 +285,7 @@ private:
 	bool                      m_cachedFocused    = false;
 	UINT                      m_swapChainFlags   = 0u;
 	std::atomic<bool>         m_isExclusiveFs{false};
+	std::atomic<bool>         m_userWindowed{false};
 	std::atomic<bool>         m_fseSyncDue{false};
 	uint64_t                  m_fseRetryAfterMs  = 0ull;
 	uint64_t                  m_fseLastCheckMs   = 0ull;

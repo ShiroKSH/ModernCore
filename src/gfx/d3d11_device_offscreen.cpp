@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Softik Inquisitor (@softik_inquisitor) - All Rights Reserved. Proprietary. No copy/mod/redistribution/bundling/AI training (see LICENSE).
 #include "d3d11_device9.h"
+#include "../core/config.h"
+#include "../core/log.h"
 #include "../core/sentinel.h"
+
+#include <algorithm>
+#include <string.h>
 
 namespace mc::gfx {
 
@@ -177,6 +182,208 @@ bool ProxyD3D11Device9::TryReadbackFromOffscreenIso(D11Surface9 *surf, uint32_t 
 	}
 	outOk = rctx.ok;
 	return true;
+}
+
+namespace {
+
+bool HasCmdFlag(const char *cmd, const char *flag)
+{
+	if (!cmd || !flag || !flag[0]) return false;
+	const size_t flen = strlen(flag);
+	for (const char *p = cmd; *p; ++p) {
+		if (_strnicmp(p, flag, flen) != 0) continue;
+		const bool leftOk  = (p == cmd || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '"');
+		const char next    = p[flen];
+		const bool rightOk = (next == '\0' || next == ' ' || next == '\t' || next == '"' || next == '=');
+		if (leftOk && rightOk) return true;
+	}
+	return false;
+}
+
+} // namespace
+
+void ProxyD3D11Device9::PlaceUserWindow()
+{
+	if (!m_hwnd || !IsWindow(m_hwnd) || IsIconic(m_hwnd))
+		return;
+
+	RECT cr{};
+	const bool gotCr = GetClientRect(m_hwnd, &cr) != FALSE;
+	const UINT curW  = gotCr ? static_cast<UINT>((std::max)(0L, cr.right - cr.left)) : 0u;
+	const UINT curH  = gotCr ? static_cast<UINT>((std::max)(0L, cr.bottom - cr.top)) : 0u;
+	const bool collapsed = (curW < 64u || curH < 64u);
+
+	if (!m_userWindowed) {
+		// Rescue non-minimized 0x0 collapsed startup/borderless windows (e.g. Arizona -window / -old_window).
+		if (!collapsed) return;
+		ApplyWindowModeForPP(m_pp);
+		if (GetClientRect(m_hwnd, &cr) && (cr.right - cr.left) >= 64 && (cr.bottom - cr.top) >= 64)
+			m_presenter.ResizeSwapChain(static_cast<UINT>(cr.right - cr.left), static_cast<UINT>(cr.bottom - cr.top));
+		return;
+	}
+
+	const UINT clientW = (m_userWinW >= 320u) ? m_userWinW : (std::max)(640u, m_pp.BackBufferWidth);
+	const UINT clientH = (m_userWinH >= 240u) ? m_userWinH : (std::max)(480u, m_pp.BackBufferHeight);
+	if (m_userWindowPlaced && !collapsed && (GetWindowLongA(m_hwnd, GWL_STYLE) & WS_THICKFRAME) == 0 &&
+	    curW == clientW && curH == clientH) {
+		return; // Already placed cleanly; keep the user's dragged position.
+	}
+
+	MONITORINFO mi{ sizeof(mi) };
+	if (!GetMonitorInfoA(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &mi))
+		return;
+	LONG style         = static_cast<LONG>(WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE | WS_CLIPSIBLINGS);
+	const LONG exStyle = GetWindowLongA(m_hwnd, GWL_EXSTYLE) & ~WS_EX_TOPMOST;
+	RECT wr{ 0, 0, static_cast<LONG>(clientW), static_cast<LONG>(clientH) };
+	AdjustWindowRectEx(&wr, static_cast<DWORD>(style), FALSE, static_cast<DWORD>(exStyle));
+	int ww = wr.right - wr.left;
+	int wh = wr.bottom - wr.top;
+	const int workW = mi.rcWork.right - mi.rcWork.left;
+	const int workH = mi.rcWork.bottom - mi.rcWork.top;
+	const bool framed = (ww <= workW && wh <= workH);
+	int wx = mi.rcWork.left + (workW - ww) / 2;
+	int wy = mi.rcWork.top  + (workH - wh) / 2;
+	if (!framed) {
+		style = static_cast<LONG>(WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE | WS_CLIPSIBLINGS);
+		ww = static_cast<int>(clientW);
+		wh = static_cast<int>(clientH);
+		wx = mi.rcMonitor.left;
+		wy = mi.rcMonitor.top;
+	}
+	SetWindowLongA(m_hwnd, GWL_STYLE, style);
+	SetWindowLongA(m_hwnd, GWL_EXSTYLE, exStyle);
+	SetWindowPos(m_hwnd, HWND_NOTOPMOST, wx, wy, ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+	m_userWindowPlaced = true;
+	ClipCursor(nullptr);
+	m_presenter.ResizeSwapChain(clientW, clientH);
+	LogInfo("DisplayMode: windowed %ux%u (%s)", clientW, clientH, framed ? "framed" : "frameless");
+}
+
+void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
+{
+	if (!m_hwnd || !IsWindow(m_hwnd))
+		return;
+	if (IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
+	HMONITOR hMon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+	MONITORINFOEXA mi{};
+	mi.cbSize = sizeof(mi);
+	RECT monRc{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+	RECT workRc = monRc;
+	char devName[32] = {};
+	if (hMon && GetMonitorInfoA(hMon, reinterpret_cast<LPMONITORINFO>(&mi))) {
+		monRc  = mi.rcMonitor;
+		workRc = mi.rcWork;
+		memcpy(devName, mi.szDevice, sizeof(devName) - 1);
+	}
+	UINT monW        = static_cast<UINT>((std::max)(64L, monRc.right - monRc.left));
+	UINT monH        = static_cast<UINT>((std::max)(64L, monRc.bottom - monRc.top));
+	const UINT baseW = (pp.BackBufferWidth  >= 64u) ? pp.BackBufferWidth  : monW;
+	const UINT baseH = (pp.BackBufferHeight >= 64u) ? pp.BackBufferHeight : monH;
+
+	const char *cmdLine          = GetCommandLineA();
+	const bool hasOldWindow      = HasCmdFlag(cmdLine, "-old_window");
+	const bool hasBorderlessFlag = HasCmdFlag(cmdLine, "-window");
+	const bool extWindowed       = (pp.Windowed != FALSE) || hasOldWindow || hasBorderlessFlag;
+	const bool wasWindowed       = m_hasInitWindowMode ? m_wasWindowedPP : extWindowed;
+	const bool enterWindowed     = m_hasInitWindowMode && !wasWindowed && extWindowed;
+	m_hasInitWindowMode          = true;
+	m_wasWindowedPP              = extWindowed;
+	m_extWindowed                = extWindowed;
+
+	if (!extWindowed) {
+		m_userWindowed     = false;
+		m_userWindowPlaced = false;
+	} else if (enterWindowed) {
+		m_userWindowed     = true;
+		m_userWindowPlaced = false;
+	}
+	m_presenter.SetUserWindowed(extWindowed);
+	if (m_userWindowed) {
+		if (enterWindowed || (baseW >= 320u && baseH >= 240u)) {
+			m_userWinW = baseW;
+			m_userWinH = baseH;
+		}
+		PostMessageA(m_hwnd, kMsgDeferUserWindow, 0, 0);
+	}
+
+	// Borderless windowed startup (-window on Arizona, or full-monitor wmode.asi on Amazing without -old_window)
+	// must stay frameless WS_POPUP rather than injecting WS_CAPTION (which overflows 1936x1119 off-screen).
+	const bool startupBorderlessWin = extWindowed && !m_userWindowed && !hasOldWindow &&
+	                                  (hasBorderlessFlag || (baseW >= monW && baseH >= monH));
+	const bool borderless = (!extWindowed) || (g_cfg.borderless && !m_userWindowed) || startupBorderlessWin;
+	m_fullscreenEmulated  = (!extWindowed) && !g_cfg.borderless;
+
+	if (m_fullscreenEmulated && !g_cfg.exclusiveFullscreen && (baseW != monW || baseH != monH)) {
+		DEVMODEA dm{};
+		dm.dmSize       = sizeof(dm);
+		dm.dmFields     = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+		dm.dmPelsWidth  = baseW;
+		dm.dmPelsHeight = baseH;
+		dm.dmBitsPerPel = 32;
+		const char *targetDev = devName[0] ? devName : nullptr;
+		if (ChangeDisplaySettingsExA(targetDev, &dm, nullptr, CDS_FULLSCREEN, nullptr) == DISP_CHANGE_SUCCESSFUL) {
+			m_displayModeChanged = true;
+			memcpy(m_dispDevice, devName, sizeof(m_dispDevice));
+			m_dispW = baseW;
+			m_dispH = baseH;
+			if (hMon && GetMonitorInfoA(hMon, reinterpret_cast<LPMONITORINFO>(&mi)))
+				monRc = mi.rcMonitor;
+			else
+				monRc = RECT{ 0, 0, static_cast<LONG>(baseW), static_cast<LONG>(baseH) };
+			monW = static_cast<UINT>((std::max)(64L, monRc.right - monRc.left));
+			monH = static_cast<UINT>((std::max)(64L, monRc.bottom - monRc.top));
+			LogInfo("DisplayMode: switched to %ux%u (CDS_FULLSCREEN)", monW, monH);
+		}
+	} else if (!m_fullscreenEmulated && m_displayModeChanged) {
+		RestoreDisplayModeIfNeeded();
+		if (hMon && GetMonitorInfoA(hMon, reinterpret_cast<LPMONITORINFO>(&mi))) {
+			monRc  = mi.rcMonitor;
+			workRc = mi.rcWork;
+			monW   = static_cast<UINT>((std::max)(64L, monRc.right - monRc.left));
+			monH   = static_cast<UINT>((std::max)(64L, monRc.bottom - monRc.top));
+		}
+	}
+
+	LONG style   = GetWindowLongA(m_hwnd, GWL_STYLE);
+	LONG exStyle = GetWindowLongA(m_hwnd, GWL_EXSTYLE);
+	if (borderless) {
+		style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX);
+		style |= WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_VISIBLE;
+		exStyle &= ~(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE);
+		SetWindowLongA(m_hwnd, GWL_STYLE, style);
+		SetWindowLongA(m_hwnd, GWL_EXSTYLE, exStyle);
+		SetWindowPos(m_hwnd, HWND_NOTOPMOST, monRc.left, monRc.top,
+		             static_cast<int>(monW), static_cast<int>(monH),
+		             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+	} else if (!m_userWindowed) {
+		// Preserve launcher/mod-owned windowed styles when already sized; only rescue unsized 0x0 HWNDs.
+		RECT curCr{};
+		const bool hasValidClient = GetClientRect(m_hwnd, &curCr) &&
+		                            (curCr.right - curCr.left) >= 64 && (curCr.bottom - curCr.top) >= 64;
+		if (!hasValidClient) {
+			LONG winStyle = static_cast<LONG>(WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE | WS_CLIPSIBLINGS);
+			exStyle &= ~WS_EX_TOPMOST;
+			RECT wr{ 0, 0, static_cast<LONG>(baseW), static_cast<LONG>(baseH) };
+			AdjustWindowRectEx(&wr, static_cast<DWORD>(winStyle), FALSE, static_cast<DWORD>(exStyle));
+			int ww = wr.right - wr.left;
+			int wh = wr.bottom - wr.top;
+			const int workW = workRc.right - workRc.left;
+			const int workH = workRc.bottom - workRc.top;
+			int wx = workRc.left + (workW - ww) / 2;
+			int wy = workRc.top  + (workH - wh) / 2;
+			if (ww > workW || wh > workH) {
+				winStyle = static_cast<LONG>(WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE | WS_CLIPSIBLINGS);
+				ww = static_cast<int>(baseW);
+				wh = static_cast<int>(baseH);
+				wx = monRc.left;
+				wy = monRc.top;
+			}
+			SetWindowLongA(m_hwnd, GWL_STYLE, winStyle);
+			SetWindowLongA(m_hwnd, GWL_EXSTYLE, exStyle);
+			SetWindowPos(m_hwnd, HWND_NOTOPMOST, wx, wy, ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+		}
+	}
+	if (!IsWindowVisible(m_hwnd)) ShowWindow(m_hwnd, SW_SHOW);
 }
 
 } // namespace mc::gfx

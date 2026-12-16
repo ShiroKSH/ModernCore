@@ -798,7 +798,8 @@ void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit
 		return;
 	}
 	const bool focused = IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd) && (GetForegroundWindow() == m_hwnd);
-	const bool want    = !forceExit && g_cfg.exclusiveFullscreen && !g_cfg.borderless && focused;
+	const bool want    = !forceExit && g_cfg.exclusiveFullscreen && !g_cfg.borderless && focused &&
+	                     !m_userWindowed.load(std::memory_order_acquire);
 	const bool curFs0  = m_isExclusiveFs.load(std::memory_order_acquire);
 	const bool due     = m_fseSyncDue.load(std::memory_order_acquire);
 	const uint64_t nowMs = GetTickCount64();

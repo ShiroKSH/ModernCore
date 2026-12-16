@@ -72,97 +72,6 @@ void ProxyD3D11Device9::RestoreDisplayModeIfNeeded()
 	m_displayModeChanged = false;
 }
 
-void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
-{
-	if (!m_hwnd || !IsWindow(m_hwnd))
-		return;
-	if (IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
-	HMONITOR hMon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
-	MONITORINFOEXA mi{};
-	mi.cbSize = sizeof(mi);
-	RECT monRc{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
-	char devName[32] = {};
-	if (hMon && GetMonitorInfoA(hMon, reinterpret_cast<LPMONITORINFO>(&mi))) {
-		monRc = mi.rcMonitor;
-		memcpy(devName, mi.szDevice, sizeof(devName) - 1);
-	}
-	UINT monW        = static_cast<UINT>((std::max)(64L, monRc.right - monRc.left));
-	UINT monH        = static_cast<UINT>((std::max)(64L, monRc.bottom - monRc.top));
-	const UINT baseW = (pp.BackBufferWidth  >= 64u) ? pp.BackBufferWidth  : monW;
-	const UINT baseH = (pp.BackBufferHeight >= 64u) ? pp.BackBufferHeight : monH;
-	const bool extWindowed = (pp.Windowed != FALSE) ||
-	                         (GetCommandLineA() && strstr(GetCommandLineA(), "-old_window") != nullptr);
-	const bool borderless = (!extWindowed) || g_cfg.borderless;
-	m_fullscreenEmulated  = (!extWindowed) && !g_cfg.borderless;
-
-	// If game requested a non-native fullscreen resolution (e.g. 1280x720 on a 1920x1080 monitor),
-	// switch monitor mode cleanly with CDS_FULLSCREEN so GetClientRect, RsGlobal, SA-MP dialogs,
-	// ESC menu, SAMPFUNCS, mimgui, and mouse coordinates all agree 1:1 on the exact resolution.
-	if (m_fullscreenEmulated && !g_cfg.exclusiveFullscreen && (baseW != monW || baseH != monH)) {
-		DEVMODEA dm{};
-		dm.dmSize       = sizeof(dm);
-		dm.dmFields     = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
-		dm.dmPelsWidth  = baseW;
-		dm.dmPelsHeight = baseH;
-		dm.dmBitsPerPel = 32;
-		const char *targetDev = devName[0] ? devName : nullptr;
-		if (ChangeDisplaySettingsExA(targetDev, &dm, nullptr, CDS_FULLSCREEN, nullptr) == DISP_CHANGE_SUCCESSFUL) {
-			m_displayModeChanged = true;
-			memcpy(m_dispDevice, devName, sizeof(m_dispDevice));
-			m_dispW = baseW;
-			m_dispH = baseH;
-			if (hMon && GetMonitorInfoA(hMon, reinterpret_cast<LPMONITORINFO>(&mi)))
-				monRc = mi.rcMonitor;
-			else
-				monRc = RECT{ 0, 0, static_cast<LONG>(baseW), static_cast<LONG>(baseH) };
-			monW = static_cast<UINT>((std::max)(64L, monRc.right - monRc.left));
-			monH = static_cast<UINT>((std::max)(64L, monRc.bottom - monRc.top));
-			LogInfo("DisplayMode: switched to %ux%u (CDS_FULLSCREEN)", monW, monH);
-		}
-	} else if (!m_fullscreenEmulated && m_displayModeChanged) {
-		RestoreDisplayModeIfNeeded();
-		if (hMon && GetMonitorInfoA(hMon, reinterpret_cast<LPMONITORINFO>(&mi))) {
-			monRc = mi.rcMonitor;
-			monW  = static_cast<UINT>((std::max)(64L, monRc.right - monRc.left));
-			monH  = static_cast<UINT>((std::max)(64L, monRc.bottom - monRc.top));
-		}
-	}
-
-	LONG style   = GetWindowLongA(m_hwnd, GWL_STYLE);
-	LONG exStyle = GetWindowLongA(m_hwnd, GWL_EXSTYLE);
-	if (borderless) {
-		style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX);
-		style |= WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_VISIBLE;
-		exStyle &= ~(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE);
-		SetWindowLongA(m_hwnd, GWL_STYLE, style);
-		SetWindowLongA(m_hwnd, GWL_EXSTYLE, exStyle);
-		SetWindowPos(m_hwnd, HWND_NOTOPMOST, monRc.left, monRc.top,
-		             static_cast<int>(monW), static_cast<int>(monH),
-		             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-	} else {
-		// Real D3D9 never mutates GWL_STYLE/SetWindowPos when pp.Windowed == TRUE; preserve borderless
-		// WS_POPUP windows created by launchers/plugins (e.g. Arizona -window) if already sized.
-		RECT curCr{};
-		const bool hasValidClient = GetClientRect(m_hwnd, &curCr) &&
-		                            (curCr.right - curCr.left) >= 64 && (curCr.bottom - curCr.top) >= 64;
-		if (!hasValidClient) {
-			style &= ~WS_POPUP;
-			style |= WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE;
-			exStyle &= ~WS_EX_TOPMOST;
-			SetWindowLongA(m_hwnd, GWL_STYLE, style);
-			SetWindowLongA(m_hwnd, GWL_EXSTYLE, exStyle);
-			RECT wr{ 0, 0, static_cast<LONG>(baseW), static_cast<LONG>(baseH) };
-			AdjustWindowRectEx(&wr, static_cast<DWORD>(style), FALSE, static_cast<DWORD>(exStyle));
-			const int ww = wr.right - wr.left;
-			const int wh = wr.bottom - wr.top;
-			const int wx = monRc.left + (static_cast<int>(monW) - ww) / 2;
-			const int wy = monRc.top  + (static_cast<int>(monH) - wh) / 2;
-			SetWindowPos(m_hwnd, HWND_NOTOPMOST, wx, wy, ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-		}
-	}
-	if (!IsWindowVisible(m_hwnd)) ShowWindow(m_hwnd, SW_SHOW);
-}
-
 bool ProxyD3D11Device9::Initialize()
 {
 	ApplyWindowModeForPP(m_pp);
@@ -971,7 +880,7 @@ void ProxyD3D11Device9::OnFullscreenDeactivated()
 
 void ProxyD3D11Device9::OnWindowRestored()
 {
-	if (g_cfg.exclusiveFullscreen && !g_cfg.borderless) {
+	if (g_cfg.exclusiveFullscreen && !g_cfg.borderless && !m_extWindowed && !m_userWindowed) {
 		if (m_hwnd && IsWindow(m_hwnd) && IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
 		m_presenter.NotifyRestored(); m_presenter.SyncExclusiveFullscreenMain(true);
 	} else {
