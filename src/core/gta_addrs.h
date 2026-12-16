@@ -81,6 +81,10 @@ constexpr uintptr_t kRwD3D9LastFvf             = 0x008E2440u; // LastFVF cache (
 constexpr uintptr_t kRwD3D9LastVertexDecl      = 0x008E2444u; // LastVertexDeclaration cache (0xFFFFFFFF = invalidated)
 constexpr uintptr_t kRwD3D9RasterExtOffset     = 0x00B4E9E0u;
 constexpr uintptr_t kRwD3D9Device              = 0x00C97C28u;
+constexpr uintptr_t kRwEngineInstance          = 0x00C97B24u;
+constexpr uintptr_t kRxPipelineGlobalsOffset   = 0x00C9BC60u;
+constexpr uintptr_t kRxPipelineCreate          = 0x008057B0u;
+constexpr uintptr_t kRxPipelineCreateResume    = 0x008057B5u;
 constexpr uintptr_t kExtraVertColPluginOff     = 0x008D12BCu;
 constexpr uintptr_t kDnBalanceParam            = 0x008D12C0u;
 constexpr uintptr_t kCarEnvMapPluginOff        = 0x008D12C4u; // CCustomCarEnvMapPipeline::ms_envMapPluginOffset

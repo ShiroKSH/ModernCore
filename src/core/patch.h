@@ -34,6 +34,10 @@ ModelInfoTable ProbeModelInfoTable();
 // Prevents modloader.asi VEH from misclassifying D3D11/DXGI worker SetThreadName (0x406D1388) as fatal.
 void InstallModloaderExceptionGuard();
 
+// Guards RxPipelineCreate (0x008057B0) against early third-party thread calls before RwEngineInit.
+void InstallRxPipelineInitGuard();
+void ShutdownRxPipelineInitGuard();
+
 // Invalidates RenderWare's CPU-side LastVertexDeclaration (and optionally LastFVF) cache on GTA:SA 1.0 US.
 void InvalidateRwVertexCache(bool includeFvf);
 

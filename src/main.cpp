@@ -278,6 +278,9 @@ void OnMainDeviceReady(mc::gfx::ProxyD3D11Device9 *dev)
 	g_activeDev  = dev;
 	g_lastStatMs = GetTickCount();
 	g_lastTelMs  = 0;
+	mc::IssueReportUploadPendingCrashAsync();
+	if (mc::SentinelHadPrevBootFail())
+		mc::IssueReportNotifyBootOrDegradeAsync("[AUTO-BOOT-FAIL]", "Previous session failed during boot (Sentinel demoted)");
 	mc::JobSystem::Instance().InitLazy();
 	mc::ui::InitOverlayController();
 	mc::ui::SetOverlayCursorContext(dev->GameHwnd(), &IsExternalD3DCursorVisibleBridge);
@@ -337,7 +340,6 @@ BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, LPVOID)
 		mc::InitPaths(hInst);
 		mc::LoadConfig();
 		mc::LogInit();
-		mc::IssueReportUploadPendingCrashAsync();
 		mc::LogInfo("Config: En=%d Tear=%d Async=%d Bdl=%d Font=%d D3dxCopy=%d Ret=%d/%d/%d HiZ=%d Decoupled=%d Raw1000=%d SimHz=%u PedTick=%u MaxFps=%u",
 		            mc::g_cfg.enabled ? 1 : 0, mc::g_cfg.allowTearing ? 1 : 0, mc::g_cfg.asyncPresent ? 1 : 0,
 		            mc::g_cfg.borderless ? 1 : 0, mc::g_cfg.fontAtlas ? 1 : 0, mc::g_cfg.d3dxGpuCopy ? 1 : 0,
@@ -345,16 +347,16 @@ BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, LPVOID)
 		            mc::g_cfg.hiZCulling ? 1 : 0, mc::g_cfg.decoupledTick ? 1 : 0, mc::g_cfg.rawInput1000Hz ? 1 : 0,
 		            mc::g_cfg.simHz, mc::g_cfg.pedTickHz, mc::g_cfg.maxFps);
 		mc::InstallModloaderExceptionGuard();
+		if (mc::g_cfg.enabled) mc::InstallRxPipelineInitGuard();
 		mc::InstallPassiveCrashObserver();
 		mc::RecordLifecycle(mc::LifecycleEvent::Boot);
 		mc::SentinelBootBegin();
 
 		if (mc::SentinelLevel() == mc::DegradeLevel::kL1PassiveSafe) {
+			mc::IssueReportUploadPendingCrashAsync();
 			if (mc::g_cfg.enabled)
 				mc::IssueReportNotifyBootOrDegradeAsync("[AUTO-BOOT-L1]", "Entered L1 Passive Safe-Mode (local d3d9 or repeated boot fail)");
 		} else {
-			if (mc::SentinelHadPrevBootFail())
-				mc::IssueReportNotifyBootOrDegradeAsync("[AUTO-BOOT-FAIL]", "Previous session failed during boot (Sentinel demoted)");
 			mc::gfx::SetDeviceReadyCallback(&OnMainDeviceReady);
 			mc::gfx::InstallD3D9Bridge();
 		}
@@ -373,6 +375,7 @@ BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, LPVOID)
 		mc::retained::World2DAnchorCollector::Instance().Shutdown();
 		mc::retained::ShutdownLeafCapture();
 		mc::gfx::ShutdownD3D9Bridge();
+		mc::ShutdownRxPipelineInitGuard();
 		mc::JobSystem::Instance().Shutdown();
 		mc::SentinelShutdown();
 		mc::LogShutdown();

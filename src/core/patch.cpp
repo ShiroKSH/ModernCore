@@ -534,6 +534,62 @@ void InstallModloaderExceptionGuard()
 	}
 }
 
+namespace {
+
+constexpr uint8_t kRxPipePrologue[11] = {
+	0xA1, 0x24, 0x7B, 0xC9, 0x00,       // mov eax, dword ptr [0x00C97B24] (RwEngineInstance)
+	0x8B, 0x0D, 0x60, 0xBC, 0xC9, 0x00  // mov ecx, dword ptr [0x00C9BC60] (RxPipelineGlobalsOffset)
+};
+uintptr_t g_rxPipeResumeAddr = gta::kRxPipelineCreateResume;
+bool      g_rxPipeGuardOn    = false;
+
+__declspec(naked) void HkRxPipelineCreateGuard()
+{
+	__asm {
+		mov  eax, dword ptr ds:[0x00C97B24]
+		test eax, eax
+		jz   ret_null
+		mov  ecx, dword ptr ds:[0x00C9BC60]
+		test ecx, ecx
+		jz   ret_null
+		cmp  dword ptr [ecx + eax], 0
+		jz   ret_null
+		cmp  dword ptr [eax + 0x144], 0
+		jz   ret_null
+		jmp  dword ptr [g_rxPipeResumeAddr]
+	ret_null:
+		xor  eax, eax
+		ret
+	}
+}
+
+} // namespace
+
+void InstallRxPipelineInitGuard()
+{
+	if (g_rxPipeGuardOn || !IsGta10US()) return;
+	uint8_t cur[11]{};
+	if (!SafeReadBytes(reinterpret_cast<const void *>(gta::kRxPipelineCreate), cur, sizeof(cur)))
+		return;
+	if (memcmp(cur, kRxPipePrologue, sizeof(kRxPipePrologue)) != 0)
+		return;
+	uint8_t jmp[5]{ 0xE9 };
+	const int32_t rel = static_cast<int32_t>(
+		reinterpret_cast<uintptr_t>(&HkRxPipelineCreateGuard) - (gta::kRxPipelineCreate + 5u));
+	memcpy(jmp + 1, &rel, 4);
+	if (PatchBytes(gta::kRxPipelineCreate, kRxPipePrologue, jmp, 5))
+		g_rxPipeGuardOn = true;
+}
+
+void ShutdownRxPipelineInitGuard()
+{
+	if (!g_rxPipeGuardOn) return;
+	uint8_t cur = 0;
+	if (SafeReadBytes(reinterpret_cast<const void *>(gta::kRxPipelineCreate), &cur, 1) && cur == 0xE9u)
+		PatchBytes(gta::kRxPipelineCreate, nullptr, kRxPipePrologue, 5);
+	g_rxPipeGuardOn = false;
+}
+
 void InvalidateRwVertexCache(bool includeFvf)
 {
 	if (!IsGta10US()) return;
