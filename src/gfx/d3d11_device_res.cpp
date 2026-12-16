@@ -62,8 +62,10 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateTexture(UINT w, UINT h, UINT 
 	if (!pp) return D3DERR_INVALIDCALL;
 	*pp = nullptr;
 	ID3D11Device *dev = m_presenter.Device();
-	if (!dev) return D3DERR_DEVICELOST;
-
+	if (!dev) {
+		if (ShouldLogAnomaly(Diag().texCreateFail, 8u)) LogWarn("CreateTexture failed: no D3D11 device (%ux%u fmt=0x%X)", w, h, static_cast<unsigned>(fmt));
+		return D3DERR_DEVICELOST;
+	}
 	if (w == 0) w = 1;
 	if (h == 0) h = 1;
 
@@ -83,42 +85,25 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateTexture(UINT w, UINT h, UINT 
 		}
 	}
 
-	const bool isRT  = (usage & D3DUSAGE_RENDERTARGET) != 0;
-	const bool isDS  = (usage & D3DUSAGE_DEPTHSTENCIL) != 0;
+	const bool isRT  = (usage & D3DUSAGE_RENDERTARGET) != 0, isDS = (usage & D3DUSAGE_DEPTHSTENCIL) != 0;
 	const FormatInfo fi = GetFormatInfo(fmt, isRT, w, h);
-	const bool isGen = ((usage & D3DUSAGE_AUTOGENMIPMAP) != 0) && !fi.isBlockCompressed && !fi.isDepth && !isDS;
-	// Enable GPU RenderTarget + GenerateMips capability on uncompressed BGRA8/RGBA8 textures so
-	// D3DXLoadSurfaceFromSurface & D3DXFilterTexture (SA-MP SetObjectMaterialText, Arizona signs/plates)
-	// stay 100% on GPU with zero ReadbackSurfaceToCpu / Drain() freezes.
+	bool isGen = ((usage & D3DUSAGE_AUTOGENMIPMAP) != 0) && !fi.isBlockCompressed && !fi.isDepth && !isDS && (fi.rtvFmt != DXGI_FORMAT_UNKNOWN);
 	const bool virtGpu = m_presenter.IsVirtualGpu(), isDyn = (usage & D3DUSAGE_DYNAMIC) != 0;
 	const bool isGpuMippable = !virtGpu && !isDyn && !fi.isBlockCompressed && !fi.isDepth && !isDS &&
 	                           (fi.texFmt == DXGI_FORMAT_B8G8R8A8_UNORM || fi.texFmt == DXGI_FORMAT_B8G8R8X8_UNORM || fi.texFmt == DXGI_FORMAT_R8G8B8A8_UNORM);
-	// D3D11 cannot GenerateMips on BC1/2/3: never allocate empty unuploaded mips 1..N when D3D9 requests AUTOGENMIPMAP + levels==0 on DXT.
-	const UINT mips = isGen
-		? ComputeMipLevels(w, h, 0)
-		: ((fi.isBlockCompressed && (usage & D3DUSAGE_AUTOGENMIPMAP) != 0 && levels == 0u)
-			? 1u
-			: ComputeMipLevels(w, h, levels));
-	const bool canGenMips = isGen || (isGpuMippable && mips > 1u);
+	UINT mips = isGen ? ComputeMipLevels(w, h, 0)
+		: ((fi.isBlockCompressed && (usage & D3DUSAGE_AUTOGENMIPMAP) != 0 && levels == 0u) ? 1u : ComputeMipLevels(w, h, levels));
+	bool canGenMips = isGen || (isGpuMippable && mips > 1u);
 
 	D3D11_TEXTURE2D_DESC td{};
-	td.Width      = w;
-	td.Height     = h;
-	td.MipLevels  = mips;
-	td.ArraySize  = 1;
-	td.Format     = fi.texFmt;
-	td.SampleDesc = { 1, 0 };
-	td.Usage      = D3D11_USAGE_DEFAULT;
-	td.BindFlags  = D3D11_BIND_SHADER_RESOURCE;
-	if (isDS || fi.isDepth)
-		td.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
-	else if (isRT || canGenMips || (isGpuMippable && w <= 512u && h <= 512u))
-		td.BindFlags |= D3D11_BIND_RENDER_TARGET;
-	if (canGenMips)
-		td.MiscFlags |= D3D11_RESOURCE_MISC_GENERATE_MIPS;
+	td.Width = w; td.Height = h; td.MipLevels = mips; td.ArraySize = 1; td.Format = fi.texFmt;
+	td.SampleDesc = { 1, 0 }; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	if (isDS || fi.isDepth) td.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
+	else if (isRT || canGenMips || (isGpuMippable && w <= 512u && h <= 512u)) td.BindFlags |= D3D11_BIND_RENDER_TARGET;
+	if (canGenMips) td.MiscFlags |= D3D11_RESOURCE_MISC_GENERATE_MIPS;
 
 	const bool poolable = !virtGpu && !isRT && !isDS && !fi.isDepth && !isGen;
-	const bool wantMip0 = (mips > 1u && !isGen && !isRT && !isDS);
+	bool wantMip0 = (mips > 1u && !isGen && !isRT && !isDS);
 	const Tex2DPoolKey pkey{ w, h, mips, fi.texFmt, fi.srvFmt, td.BindFlags, td.MiscFlags, wantMip0 };
 	ID3D11Texture2D *tex = nullptr; ID3D11ShaderResourceView *srv = nullptr, *srvMip0 = nullptr;
 	const bool fromPool = poolable && AcquirePooledTex(pkey, tex, srv, srvMip0);
@@ -126,7 +111,12 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateTexture(UINT w, UINT h, UINT 
 		LARGE_INTEGER tc0{}, tc1{};
 		const bool trackSim = (__readfsdword(0x24u) == m_simThreadId);
 		if (trackSim) QueryPerformanceCounter(&tc0);
-		const HRESULT hr = dev->CreateTexture2D(&td, nullptr, &tex);
+		HRESULT hr = dev->CreateTexture2D(&td, nullptr, &tex);
+		if ((FAILED(hr) || !tex) && !isRT && !isDS && !fi.isDepth && ((td.MiscFlags & D3D11_RESOURCE_MISC_GENERATE_MIPS) != 0u || (td.BindFlags & D3D11_BIND_RENDER_TARGET) != 0u)) {
+			if (isGen && levels == 0u) { mips = 1u; td.MipLevels = 1u; wantMip0 = false; }
+			td.MiscFlags &= ~D3D11_RESOURCE_MISC_GENERATE_MIPS; td.BindFlags = D3D11_BIND_SHADER_RESOURCE; isGen = false; canGenMips = false;
+			hr = dev->CreateTexture2D(&td, nullptr, &tex);
+		}
 		if (trackSim) {
 			QueryPerformanceCounter(&tc1); const uint64_t dq = static_cast<uint64_t>(tc1.QuadPart - tc0.QuadPart);
 			Diag().simTexCrQpc += dq; ++Diag().simTexCrCnt;
@@ -146,7 +136,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateTexture(UINT w, UINT h, UINT 
 		if (wantMip0) { sd.Texture2D.MipLevels = 1u; dev->CreateShaderResourceView(tex, &sd, &srvMip0); }
 	}
 	auto *outTex = new D11Texture9(this, tex, srv, w, h, mips, usage, fmt, pool, fi.needsCpuConv, srvMip0, isGen, canGenMips);
-	if (poolable) outTex->MarkPoolable(fi.texFmt, fi.srvFmt, td.BindFlags, td.MiscFlags, fromPool);
+	if (poolable && (td.MiscFlags == pkey.miscFlags && td.BindFlags == pkey.bindFlags)) outTex->MarkPoolable(fi.texFmt, fi.srvFmt, td.BindFlags, td.MiscFlags, fromPool);
 	*pp = outTex;
 	if (srvMip0) srvMip0->Release();
 	if (srv) srv->Release();

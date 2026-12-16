@@ -130,6 +130,44 @@ FormatInfo GetFormatInfo(D3DFORMAT fmt, bool isRenderTarget, uint32_t baseW, uin
 		fi.texFmt = fi.srvFmt = fi.rtvFmt = DXGI_FORMAT_R32G32B32A32_FLOAT;
 		fi.bytesPerPixel = 16;
 		return fi;
+	case D3DFMT_L16:
+		fi.texFmt = fi.srvFmt = fi.rtvFmt = DXGI_FORMAT_R16_UNORM;
+		fi.bytesPerPixel = 2;
+		return fi;
+	case D3DFMT_G16R16:
+		fi.texFmt = fi.srvFmt = fi.rtvFmt = DXGI_FORMAT_R16G16_UNORM;
+		fi.bytesPerPixel = 4;
+		return fi;
+	case D3DFMT_A16B16G16R16:
+		fi.texFmt = fi.srvFmt = fi.rtvFmt = DXGI_FORMAT_R16G16B16A16_UNORM;
+		fi.bytesPerPixel = 8;
+		return fi;
+	case D3DFMT_A2B10G10R10:
+		fi.texFmt = fi.srvFmt = fi.rtvFmt = DXGI_FORMAT_R10G10B10A2_UNORM;
+		fi.bytesPerPixel = 4;
+		return fi;
+	case D3DFMT_V8U8:
+		fi.texFmt = fi.srvFmt = DXGI_FORMAT_R8G8_SNORM;
+		fi.rtvFmt = isRenderTarget ? DXGI_FORMAT_R8G8_SNORM : DXGI_FORMAT_UNKNOWN;
+		fi.bytesPerPixel = 2;
+		return fi;
+	case D3DFMT_Q8W8V8U8:
+		fi.texFmt = fi.srvFmt = DXGI_FORMAT_R8G8B8A8_SNORM;
+		fi.rtvFmt = isRenderTarget ? DXGI_FORMAT_R8G8B8A8_SNORM : DXGI_FORMAT_UNKNOWN;
+		fi.bytesPerPixel = 4;
+		return fi;
+	case MAKEFOURCC('A', 'T', 'I', '1'):
+		if (sub4) { fi.texFmt = fi.srvFmt = DXGI_FORMAT_B8G8R8A8_UNORM; fi.bytesPerPixel = 8; fi.needsCpuConv = true; return fi; }
+		fi.texFmt = fi.srvFmt = DXGI_FORMAT_BC4_UNORM;
+		fi.bytesPerPixel = 8;
+		fi.isBlockCompressed = true;
+		return fi;
+	case MAKEFOURCC('A', 'T', 'I', '2'):
+		if (sub4) { fi.texFmt = fi.srvFmt = DXGI_FORMAT_B8G8R8A8_UNORM; fi.bytesPerPixel = 16; fi.needsCpuConv = true; return fi; }
+		fi.texFmt = fi.srvFmt = DXGI_FORMAT_BC5_UNORM;
+		fi.bytesPerPixel = 16;
+		fi.isBlockCompressed = true;
+		return fi;
 	case D3DFMT_D24S8:
 	case D3DFMT_D24X8:
 	case D3DFMT_D24X4S4:
@@ -162,11 +200,13 @@ uint32_t CalcMipRowPitch(D3DFORMAT fmt, uint32_t w)
 		w = 1;
 	switch (static_cast<uint32_t>(fmt)) {
 	case D3DFMT_DXT1:
+	case MAKEFOURCC('A', 'T', 'I', '1'):
 		return (AlignUp4(w) / 4u) * 8u;
 	case D3DFMT_DXT2:
 	case D3DFMT_DXT3:
 	case D3DFMT_DXT4:
 	case D3DFMT_DXT5:
+	case MAKEFOURCC('A', 'T', 'I', '2'):
 		return (AlignUp4(w) / 4u) * 16u;
 	default: {
 		const FormatInfo fi = GetFormatInfo(fmt, false);
@@ -186,6 +226,8 @@ uint32_t CalcMipSliceSize(D3DFORMAT fmt, uint32_t w, uint32_t h)
 	case D3DFMT_DXT3:
 	case D3DFMT_DXT4:
 	case D3DFMT_DXT5:
+	case MAKEFOURCC('A', 'T', 'I', '1'):
+	case MAKEFOURCC('A', 'T', 'I', '2'):
 		return pitch * (AlignUp4(h) / 4u);
 	default:
 		return pitch * h;
@@ -358,11 +400,60 @@ static void ConvertRowsToBgra8(D3DFORMAT srcFmt, const uint8_t *src, int srcPitc
 	}
 }
 
+static void DecodeBc4Block(const uint8_t *blk, uint8_t out16[16])
+{
+	uint8_t pal[8]{ blk[0], blk[1] };
+	if (pal[0] > pal[1]) {
+		for (int i = 1; i <= 6; ++i) pal[i + 1] = static_cast<uint8_t>(((7 - i) * pal[0] + i * pal[1] + 3) / 7);
+	} else {
+		for (int i = 1; i <= 4; ++i) pal[i + 1] = static_cast<uint8_t>(((5 - i) * pal[0] + i * pal[1] + 2) / 5);
+		pal[6] = 0u; pal[7] = 255u;
+	}
+	uint64_t idx = 0;
+	for (int k = 0; k < 6; ++k) idx |= (static_cast<uint64_t>(blk[2 + k]) << (k * 8));
+	for (uint32_t pi = 0; pi < 16u; ++pi) out16[pi] = pal[(idx >> (pi * 3u)) & 7u];
+}
+
+static void DecodeBc45RowsToBgra8(bool isBc5, const uint8_t *src, int srcPitch,
+                                   uint8_t *dstBgra, int dstPitch, uint32_t w, uint32_t h)
+{
+	const uint32_t blkBytes = isBc5 ? 16u : 8u;
+	const uint32_t bxCnt = (w + 3u) / 4u, byCnt = (h + 3u) / 4u;
+	for (uint32_t by = 0; by < byCnt; ++by) {
+		const uint8_t *bRow = src + static_cast<size_t>(by) * static_cast<size_t>(srcPitch);
+		for (uint32_t bx = 0; bx < bxCnt; ++bx) {
+			const uint8_t *blk = bRow + static_cast<size_t>(bx) * blkBytes;
+			uint8_t c0[16]{}, c1[16]{};
+			DecodeBc4Block(blk, c0);
+			if (isBc5) DecodeBc4Block(blk + 8, c1);
+			for (uint32_t py = 0; py < 4u; ++py) {
+				const uint32_t y = by * 4u + py;
+				if (y >= h) break;
+				uint8_t *dRow = dstBgra + static_cast<size_t>(y) * static_cast<size_t>(dstPitch);
+				for (uint32_t px = 0; px < 4u; ++px) {
+					const uint32_t x = bx * 4u + px;
+					if (x >= w) break;
+					const uint32_t pi = py * 4u + px;
+					dRow[x * 4 + 0] = isBc5 ? 0u : c0[pi];
+					dRow[x * 4 + 1] = isBc5 ? c1[pi] : c0[pi];
+					dRow[x * 4 + 2] = c0[pi];
+					dRow[x * 4 + 3] = 255u;
+				}
+			}
+		}
+	}
+}
+
 void ConvertToBgra8(D3DFORMAT srcFmt, const uint8_t *src, int srcPitch,
                     uint8_t *dstBgra, int dstPitch, uint32_t w, uint32_t h)
 {
 	if (!src || !dstBgra || w == 0 || h == 0)
 		return;
+	const uint32_t uFmt = static_cast<uint32_t>(srcFmt);
+	if (uFmt == MAKEFOURCC('A', 'T', 'I', '1') || uFmt == MAKEFOURCC('A', 'T', 'I', '2')) {
+		DecodeBc45RowsToBgra8(uFmt == MAKEFOURCC('A', 'T', 'I', '2'), src, srcPitch, dstBgra, dstPitch, w, h);
+		return;
+	}
 	const bool isDxt = (srcFmt == D3DFMT_DXT1 || srcFmt == D3DFMT_DXT2 || srcFmt == D3DFMT_DXT3 ||
 	                    srcFmt == D3DFMT_DXT4 || srcFmt == D3DFMT_DXT5);
 	const uint64_t pixels = static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
