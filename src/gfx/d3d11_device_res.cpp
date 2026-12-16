@@ -331,7 +331,10 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::UpdateSurface(IDirect3DSurface9 *sr
 	RECT dr = dstP ? RECT{ dstP->x, dstP->y, dstP->x + sw, dstP->y + sh }
 	               : RECT{ 0, 0, sw, sh };
 	if (s->D3DTex() && d->D3DTex() && s->Desc().Format == d->Desc().Format) {
-		return StretchRect(src, srcR, dst, &dr, D3DTEXF_NONE);
+		D3D11_TEXTURE2D_DESC sTd{}, dTd{};
+		s->D3DTex()->GetDesc(&sTd); d->D3DTex()->GetDesc(&dTd);
+		if (sTd.Format == dTd.Format) return StretchRect(src, srcR, dst, &dr, D3DTEXF_NONE);
+		if (TryGpuLoadSurfaceFromSurface(dst, &dr, src, srcR, D3DTEXF_NONE, 0)) return D3D_OK;
 	}
 	const uint32_t baseW = d->OwnerTex() ? d->OwnerTex()->Width()  : d->Desc().Width;
 	const uint32_t baseH = d->OwnerTex() ? d->OwnerTex()->Height() : d->Desc().Height;
@@ -382,22 +385,23 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetRenderTargetData(IDirect3DSurfac
 	// plates, previews): copy RT -> shadow GPU texture on GPU with ZERO synchronous Readback/Drain stalls!
 	// If the caller later invokes UpdateSurface/D3DXLoadSurfaceFromSurface it stays 100% GPU-resident;
 	// if it actually calls dst->LockRect()/GetDC() on CPU, LockRect performs the lazy readback on demand.
-	if (s != m_mainColor && !s->NeedsCpuConv() && !d->NeedsCpuConv() &&
-	    s->Desc().Format == d->Desc().Format &&
-	    s->Desc().Width == d->Desc().Width && s->Desc().Height == d->Desc().Height) {
-		if (!d->D3DTex()) {
-			D3D11_TEXTURE2D_DESC sd{};
-			s->D3DTex()->GetDesc(&sd);
-			ID3D11Texture2D *shadowTex = nullptr;
-			ID3D11ShaderResourceView *shadowSrv = nullptr;
-			if (AcquireShadowTex(sd.Width, sd.Height, sd.Format, shadowTex, shadowSrv)) {
-				d->AttachGpuShadowTex(shadowTex, shadowSrv, true, sd.Format);
-				if (shadowSrv) shadowSrv->Release();
-				shadowTex->Release();
+	const bool dstLazyOk = !d->NeedsCpuConv() || d->Desc().Format == D3DFMT_X8R8G8B8 || d->Desc().Format == D3DFMT_X8B8G8R8;
+	if (s != m_mainColor && !s->NeedsCpuConv() && dstLazyOk &&
+	    s->Desc().Format == d->Desc().Format && s->Desc().Width == d->Desc().Width && s->Desc().Height == d->Desc().Height) {
+		D3D11_TEXTURE2D_DESC sd{}, dd{};
+		s->D3DTex()->GetDesc(&sd);
+		if (sd.SampleDesc.Count == 1u) {
+			if (d->D3DTex()) d->D3DTex()->GetDesc(&dd);
+			if (!d->D3DTex() || dd.Format != sd.Format || dd.Width != sd.Width || dd.Height != sd.Height) {
+				ID3D11Texture2D *shadowTex = nullptr; ID3D11ShaderResourceView *shadowSrv = nullptr;
+				if (AcquireShadowTex(sd.Width, sd.Height, sd.Format, shadowTex, shadowSrv)) {
+					d->AttachGpuShadowTex(shadowTex, shadowSrv, true, sd.Format);
+					if (shadowSrv) shadowSrv->Release();
+					shadowTex->Release();
+					dd.Format = sd.Format;
+				}
 			}
-		}
-		if (d->D3DTex()) {
-			return StretchRect(rt, nullptr, dst, nullptr, D3DTEXF_NONE);
+			if (d->D3DTex() && dd.Format == sd.Format) return StretchRect(rt, nullptr, dst, nullptr, D3DTEXF_NONE);
 		}
 	}
 
