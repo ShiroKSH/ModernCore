@@ -49,10 +49,13 @@ constexpr float kTwoPi = 6.28318530717958647692f;
 
 inline float WrapPiSub(float a)
 {
+	if (!isfinite(a)) return 0.0f;
 	while (a >  kPi) a -= kTwoPi;
 	while (a < -kPi) a += kTwoPi;
 	return a;
 }
+
+inline float Fin0(float v) { return isfinite(v) ? v : 0.0f; }
 
 inline void Norm3(float v[3])
 {
@@ -158,6 +161,7 @@ void ProbeSubtickCameraSeh(SubCamProbe &out, const void *expectedTargetEnt, floa
 		Norm3(up0);
 		out.roll = atan2f(c1[0] * right0[0] + c1[1] * right0[1] + c1[2] * right0[2],
 		                  c1[0] * up0[0]    + c1[1] * up0[1]    + c1[2] * up0[2]);
+		if (!isfinite(out.yaw) || !isfinite(out.pitch) || !isfinite(out.roll)) return;
 		out.camPos[0] = pos[0]; out.camPos[1] = pos[1]; out.camPos[2] = pos[2];
 
 		if (ent && reinterpret_cast<uintptr_t>(ent) >= 0x10000u) {
@@ -508,11 +512,12 @@ void Camera1000Hz::PublishSubtickCamera(int64_t subtickPeriodQpc, bool preRender
 	next.currPitch      = p.pitch;
 	next.currRoll       = p.roll;
 	next.tr             = p.tr;
+	const float prevNmY = Fin0(prev.nonMouseDYaw), prevNmP = Fin0(prev.nonMouseDPitch), prevNmR = Fin0(prev.nonMouseDRoll);
 	if (next.tr.active || prev.tr.active) {
 		// Exact C0-continuous analytic transition handoff + zero-rewind entry offset (eliminates 4<->53 backwards snaps!).
 		const int32_t uncDx = curRawX - m_tickBaseRawX, uncDy = curRawY - m_tickBaseRawY;
-		float prevDispY = prev.currYaw - uPrev * prev.nonMouseDYaw;
-		float prevDispP = prev.currPitch - uPrev * prev.nonMouseDPitch;
+		float prevDispY = prev.currYaw - uPrev * prevNmY;
+		float prevDispP = prev.currPitch - uPrev * prevNmP;
 		if (prev.tr.active) {
 			const float rCurY = prev.mouseIgnored ? 0.0f : (std::clamp)(static_cast<float>(curRawX - prev.baseRawX) * prev.scaleYaw * prev.fovScale, -2.5f, 2.5f);
 			const float rCurP = prev.mouseIgnored ? 0.0f : (std::clamp)(static_cast<float>(curRawY - prev.baseRawY) * prev.scalePitch * prev.fovScale, -0.9f, 0.9f);
@@ -560,10 +565,10 @@ void Camera1000Hz::PublishSubtickCamera(int64_t subtickPeriodQpc, bool preRender
 		next.nonMouseDPitch = (hitPitWall && prev.pitchClampDir != 0) ? 0.0f : (nextBaseP - prevDispP);
 		(void)usedPrevTrEval;
 	} else {
-		next.nonMouseDYaw   = WrapPiSub(actualDYaw - predDYaw - gStepY + uPrev * prev.nonMouseDYaw);
-		next.nonMouseDPitch = (hitPitWall && prev.pitchClampDir != 0) ? 0.0f : (actualDPitch - predDPitch - gStepP + uPrev * prev.nonMouseDPitch);
+		next.nonMouseDYaw   = WrapPiSub(actualDYaw - predDYaw - gStepY + uPrev * prevNmY);
+		next.nonMouseDPitch = Fin0((hitPitWall && prev.pitchClampDir != 0) ? 0.0f : (actualDPitch - predDPitch - gStepP + uPrev * prevNmP));
 	}
-	next.nonMouseDRoll  = WrapPiSub(actualDRoll + uPrev * prev.nonMouseDRoll);
+	next.nonMouseDRoll  = WrapPiSub(actualDRoll + uPrev * prevNmR);
 	next.pitchClampDir  = pitClampDir;
 	next.pivotZ         = p.pivotZ;
 	const float uPrevLoc = (std::clamp)(uPrev, -0.25f, 0.98f);
@@ -692,9 +697,9 @@ void Camera1000Hz::FinalizeSubtickHandoff(Snapshot &next, uint64_t frameId, int6
 		// keeping next.publishQpc/simPeriodQpc on the true full-Sim cadence so world MotionTracker alpha never saturates at 1.35!
 		m_subLast.baseFrameId  = frameId;
 		m_subLast.mouseIgnored = next.mouseIgnored;
-		next.nonMouseDYaw     = m_subLast.nonMouseDYaw;
-		next.nonMouseDPitch   = m_subLast.nonMouseDPitch;
-		next.nonMouseDRoll    = m_subLast.nonMouseDRoll;
+		next.nonMouseDYaw     = Fin0(m_subLast.nonMouseDYaw);
+		next.nonMouseDPitch   = Fin0(m_subLast.nonMouseDPitch);
+		next.nonMouseDRoll    = Fin0(m_subLast.nonMouseDRoll);
 		memcpy(next.prevTargetPos, m_subLast.prevTargetPos, sizeof(next.prevTargetPos));
 		memcpy(next.localOffPrev,  m_subLast.localOffPrev,  sizeof(next.localOffPrev));
 		const uint32_t seq = m_subCamSeq.load(std::memory_order_relaxed);
@@ -729,9 +734,9 @@ void Camera1000Hz::FinalizeSubtickHandoff(Snapshot &next, uint64_t frameId, int6
 		const float gSY = (m_subLast.mouseIgnored == next.mouseIgnored && fabsf(dGY) > 1e-7f) ? (std::clamp)(static_cast<float>(curRawX - next.baseRawX) * dGY, -0.5f, 0.5f) : 0.0f;
 		const float gSP = (m_subLast.mouseIgnored == next.mouseIgnored && !sWall && next.pitchClampDir == 0 && m_subLast.pitchClampDir == 0 && fabsf(dGP) > 1e-7f)
 			? (std::clamp)(static_cast<float>(curRawY - next.baseRawY) * dGP, -0.4f, 0.4f) : 0.0f;
-		next.nonMouseDYaw   = WrapPiSub(WrapPiSub(next.currYaw - m_subLast.currYaw) - sPredY - gSY + uSub * m_subLast.nonMouseDYaw);
-		next.nonMouseDPitch = ((sWall && m_subLast.pitchClampDir != 0) || next.pitchClampDir != 0) ? 0.0f : (sActP - sPredP - gSP + uSub * m_subLast.nonMouseDPitch);
-		next.nonMouseDRoll  = WrapPiSub(WrapPiSub(next.currRoll - m_subLast.currRoll) + uSub * m_subLast.nonMouseDRoll);
+		next.nonMouseDYaw   = WrapPiSub(WrapPiSub(next.currYaw - m_subLast.currYaw) - sPredY - gSY + uSub * Fin0(m_subLast.nonMouseDYaw));
+		next.nonMouseDPitch = Fin0(((sWall && m_subLast.pitchClampDir != 0) || next.pitchClampDir != 0) ? 0.0f : (sActP - sPredP - gSP + uSub * Fin0(m_subLast.nonMouseDPitch)));
+		next.nonMouseDRoll  = WrapPiSub(WrapPiSub(next.currRoll - m_subLast.currRoll) + uSub * Fin0(m_subLast.nonMouseDRoll));
 		if (sWall) next.pitchClampDir = (sPredP > 0.0f) ? 1 : -1;
 		const float uSubLoc = (std::clamp)(uSub, -0.25f, 0.98f);
 		for (int i = 0; i < 3; ++i) {

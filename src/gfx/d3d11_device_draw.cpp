@@ -492,6 +492,8 @@ void ProxyD3D11Device9::RecordLast3DViewIfPerspective()
 	if (!fullVp) return;
 	m_viewProjDirty = false;
 	if (fabsf(m_proj._34) > 0.5f && fabsf(m_proj._44) < 0.5f) {
+		const float *fv = &m_view._11, *fp = &m_proj._11;
+		for (int i = 0; i < 16; ++i) { if (!isfinite(fv[i]) || !isfinite(fp[i])) return; }
 		const bool isId = fabsf(m_view._11 - 1.0f) < 1e-4f && fabsf(m_view._22 - 1.0f) < 1e-4f &&
 		                  fabsf(m_view._33 - 1.0f) < 1e-4f && fabsf(m_view._41) < 1e-4f &&
 		                  fabsf(m_view._42) < 1e-4f && fabsf(m_view._43) < 1e-4f;

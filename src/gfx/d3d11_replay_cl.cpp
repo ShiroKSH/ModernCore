@@ -321,11 +321,15 @@ void D3D11Executor::UploadVsReprojCb(ID3D11DeviceContext *ctx, ID3D11Buffer *dst
 			const float *fmm = &motionMat->_11;
 			for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) for (int k = 0; k < 4; ++k) effVP[r][c] += static_cast<double>(fmm[r * 4 + k]) * s_cLiveVP[k][c];
 		} else { memcpy(effVP, s_cLiveVP, sizeof(effVP)); }
+		bool finiteCb = isfinite(simProj._33) && isfinite(simProj._43);
 		for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) {
 			double v = 0.0; for (int k = 0; k < 4; ++k) v += s_cInv[r][k] * effVP[k][c];
-			cb[c * 4 + r] = static_cast<float>(v);
+			const float fv = static_cast<float>(v);
+			cb[c * 4 + r] = fv;
+			if (!isfinite(fv)) finiteCb = false;
 		}
-		cb[16] = 1.0f; cb[17] = simProj._33; cb[18] = simProj._43;
+		if (finiteCb) { cb[16] = 1.0f; cb[17] = simProj._33; cb[18] = simProj._43; }
+		else { const float id[20] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1, 0,0,0,0 }; memcpy(cb, id, sizeof(cb)); }
 	}
 	MapWriteDiscardCl(ctx, dstCb, cb, sizeof(cb), outMaps);
 }

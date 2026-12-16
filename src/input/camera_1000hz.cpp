@@ -143,20 +143,15 @@ void __fastcall hkPadUpdateMouse(void *padThis, void *edx)
 	Camera1000Hz::Instance().OnPadUpdateMouse();
 }
 
-float WrapPi(float a)
-{
-	while (a >  kPi) a -= kTwoPi;
-	while (a < -kPi) a += kTwoPi;
-	return a;
-}
+float WrapPi(float a) { if (!isfinite(a)) return 0.0f; while (a > kPi) a -= kTwoPi; while (a < -kPi) a += kTwoPi; return a; }
+inline float Fin0(float v) { return isfinite(v) ? v : 0.0f; }
+inline bool IsFinite3(const float v[3]) { return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]); }
+inline bool IsFiniteMat4(const D3DMATRIX &m) { const float *f = &m._11; for (int i = 0; i < 16; ++i) if (!isfinite(f[i])) return false; return true; }
 
 void Vec3Normalize(float v[3])
 {
 	const float len = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-	if (len > 1e-6f) {
-		const float inv = 1.0f / len;
-		v[0] *= inv; v[1] *= inv; v[2] *= inv;
-	}
+	if (len > 1e-6f) { const float inv = 1.0f / len; v[0] *= inv; v[1] *= inv; v[2] *= inv; }
 }
 
 void Vec3Cross(const float a[3], const float b[3], float out[3])
@@ -521,6 +516,13 @@ void Camera1000Hz::PublishSimView(const D3DMATRIX &simView, const D3DMATRIX &sim
 	float c2[3] = { simView._13, simView._23, simView._33 };
 	Vec3Normalize(c0); Vec3Normalize(c1); Vec3Normalize(c2);
 	DecomposeViewBasis(c0, c1, c2, next.currYaw, next.currPitch, next.currRoll, next.flipRight);
+	if (!IsFiniteMat4(simView) || !IsFinite3(next.currPos) || !isfinite(next.currYaw) || !isfinite(next.currPitch) || !isfinite(next.currRoll)) {
+		next.snapped = true; next.subTickAllowed = false; m_lastAllowed = false;
+		const uint32_t s = static_cast<uint32_t>(frameId & (kRingSlots - 1u)), q = m_slotSeq[s].load(std::memory_order_relaxed);
+		m_slotSeq[s].store(q + 1u, std::memory_order_release); std::atomic_thread_fence(std::memory_order_release);
+		m_snaps[s] = next; m_slotSeq[s].store(q + 2u, std::memory_order_release);
+		return;
+	}
 
 	bool allow = false;
 	CamProbeState probe{};
@@ -577,6 +579,7 @@ void Camera1000Hz::PublishSimView(const D3DMATRIX &simView, const D3DMATRIX &sim
 		if (hardJustSwitched)                       snapMask |= 0x10u;
 		if (!smoothAimBlend && !sameMode)           snapMask |= sameTarget ? 0x20u : 0x40u;
 		if (prevPubQpc > 0 && (nowLi.QuadPart - prevPubQpc) > maxValidDt) snapMask |= 0x80u;
+		if (!IsFinite3(m_prevSnap.currPos) || !isfinite(m_prevSnap.currYaw) || !isfinite(m_prevSnap.currPitch) || !isfinite(m_prevSnap.currRoll)) snapMask |= 0x80u;
 		next.snapped = (snapMask != 0u);
 	} else {
 		memcpy(next.prevPos, next.currPos, sizeof(next.prevPos));
@@ -720,18 +723,20 @@ void Camera1000Hz::PublishSimView(const D3DMATRIX &simView, const D3DMATRIX &sim
 		                        (fabsf(rawPredPit) > 0.002f) && (fabsf(actualDPitch) < 0.0015f);
 		if (hitPitWall) next.pitchClampDir = (rawPredPit > 0.0f) ? 1 : -1;
 		else if (fabsf(rawPredPit) <= 0.002f && fabsf(actualDPitch) < 0.0015f) next.pitchClampDir = m_prevSnap.pitchClampDir;
-		next.nonMouseDYaw   = WrapPi(actualDYaw - predDYaw - gainStepY + uPrev * m_prevSnap.nonMouseDYaw);
-		next.nonMouseDPitch = (hitPitWall && m_prevSnap.pitchClampDir != 0) ? 0.0f : (actualDPitch - predDPitch - ((next.pitchClampDir == 0 && m_prevSnap.pitchClampDir == 0) ? gainStepP : 0.0f) + uPrev * m_prevSnap.nonMouseDPitch);
-		next.nonMouseDRoll  = WrapPi(actualDRoll + uPrev * m_prevSnap.nonMouseDRoll);
+		const float pNmY = Fin0(m_prevSnap.nonMouseDYaw), pNmP = Fin0(m_prevSnap.nonMouseDPitch), pNmR = Fin0(m_prevSnap.nonMouseDRoll);
+		next.nonMouseDYaw   = WrapPi(actualDYaw - predDYaw - gainStepY + uPrev * pNmY);
+		next.nonMouseDPitch = Fin0((hitPitWall && m_prevSnap.pitchClampDir != 0) ? 0.0f : (actualDPitch - predDPitch - ((next.pitchClampDir == 0 && m_prevSnap.pitchClampDir == 0) ? gainStepP : 0.0f) + uPrev * pNmP));
+		next.nonMouseDRoll  = WrapPi(actualDRoll + uPrev * pNmR);
 		if (next.hasTarget && fabsf(predDPitch) > 1e-5f) {
 			const float cp = cosf(predDPitch), sp = sinf(predDPitch), lz = next.localOffPrev[2] - next.pivotZ;
 			const float nx = next.localOffPrev[0] * cp - lz * sp, nz = next.localOffPrev[0] * sp + lz * cp + next.pivotZ;
 			next.localOffPrev[0] = nx; next.localOffPrev[2] = nz;
 		}
-	} else {
-		next.nonMouseDYaw   = WrapPi(actualDYaw - gainStepY + uPrev * m_prevSnap.nonMouseDYaw);
-		next.nonMouseDPitch = actualDPitch - gainStepP + uPrev * m_prevSnap.nonMouseDPitch;
-		next.nonMouseDRoll  = WrapPi(actualDRoll + uPrev * m_prevSnap.nonMouseDRoll);
+	} else if (next.snapped) { next.nonMouseDYaw = next.nonMouseDPitch = next.nonMouseDRoll = 0.0f; }
+	else {
+		next.nonMouseDYaw   = WrapPi(actualDYaw - gainStepY + uPrev * Fin0(m_prevSnap.nonMouseDYaw));
+		next.nonMouseDPitch = Fin0(actualDPitch - gainStepP + uPrev * Fin0(m_prevSnap.nonMouseDPitch));
+		next.nonMouseDRoll  = WrapPi(actualDRoll + uPrev * Fin0(m_prevSnap.nonMouseDRoll));
 	}
 	if (IsDebugSessionActive()) {
 		DebugCamSimSample cs{}; cs.frameId = frameId; cs.mode = next.mode; cs.snapMask = snapMask; cs.snapped = next.snapped;
@@ -928,6 +933,7 @@ bool Camera1000Hz::BuildLiveView(D3DMATRIX &outView, float &outSubTickAlpha, flo
 	}
 
 	BuildViewMatrix(pos, right, up, at, outView);
+	if (!IsFiniteMat4(outView) || !isfinite(yaw) || !isfinite(pitch) || !isfinite(roll)) return false;
 	outSubTickAlpha = s.snapped ? 1.0f : alpha; outRadarDYaw = WrapPi(yaw - s.currYaw);
 	if (s.hasTarget && !s.isFirstPerson && !s.snapped && IsAimingYawLockMode(useSub ? sub.mode : s.mode)) {
 		const float aimDYaw = (useSub && mc::retained::HasLocalLivePose()) ? WrapPi(yaw - cCurrYaw) : outRadarDYaw;
@@ -973,28 +979,21 @@ bool Camera1000Hz::BuildLiveView(D3DMATRIX &outView, float &outSubTickAlpha, flo
 		dr.outYaw = yaw; dr.outPitch = pitch; dr.outRoll = roll; memcpy(dr.outPos, pos, 12); dr.projScale = outProjScale; dr.radarDYaw = outRadarDYaw;
 		CameraDebugRecordRender(dr);
 	}
+	if (!isfinite(outSubTickAlpha) || !isfinite(outProjScale) || !isfinite(outRadarDYaw)) return false;
 	if (++m_rtCamAppliedBatch >= 64u) { Diag().camApplied.fetch_add(m_rtCamAppliedBatch, std::memory_order_relaxed); m_rtCamAppliedBatch = 0u; }
 	return true;
 }
 
-bool Camera1000Hz::ToggleDebugCapture(uint32_t durationSec)
+template <class T>
+static void FillCamDbgHdr(CamDbgHeaderInfo &hdr, bool yPatched, const T *cal)
 {
-	CamDbgHeaderInfo hdr{}; hdr.yPatchedToX = m_yPatchedToX;
+	hdr.yPatchedToX = yPatched;
 	SafeReadBytes(reinterpret_cast<const void *>(gta::kMouseAccelHorz), &hdr.accelH, 4); SafeReadBytes(reinterpret_cast<const void *>(gta::kMouseAccelVert), &hdr.accelV, 4);
 	SafeReadBytes(reinterpret_cast<const void *>(gta::kMousePointerXInvert), &hdr.xInv, 1); SafeReadBytes(reinterpret_cast<const void *>(gta::kMousePointerYInvert), &hdr.yInv, 1);
-	hdr.cal4Yaw = m_calib[4].scaleYaw; hdr.cal4Pitch = m_calib[4].scalePitch; hdr.cal4YH = m_calib[4].yawHits; hdr.cal4PH = m_calib[4].pitchHits;
-	hdr.cal53Yaw = m_calib[53].scaleYaw; hdr.cal53Pitch = m_calib[53].scalePitch; hdr.cal53YH = m_calib[53].yawHits; hdr.cal53PH = m_calib[53].pitchHits;
-	return CameraDebugToggle(durationSec, hdr);
+	hdr.cal4Yaw = cal[4].scaleYaw; hdr.cal4Pitch = cal[4].scalePitch; hdr.cal4YH = cal[4].yawHits; hdr.cal4PH = cal[4].pitchHits;
+	hdr.cal53Yaw = cal[53].scaleYaw; hdr.cal53Pitch = cal[53].scalePitch; hdr.cal53YH = cal[53].yawHits; hdr.cal53PH = cal[53].pitchHits;
 }
-void Camera1000Hz::PollDebugCapture()
-{
-	if (!IsCameraDebugRecording()) return;
-	CamDbgHeaderInfo hdr{}; hdr.yPatchedToX = m_yPatchedToX;
-	SafeReadBytes(reinterpret_cast<const void *>(gta::kMouseAccelHorz), &hdr.accelH, 4); SafeReadBytes(reinterpret_cast<const void *>(gta::kMouseAccelVert), &hdr.accelV, 4);
-	SafeReadBytes(reinterpret_cast<const void *>(gta::kMousePointerXInvert), &hdr.xInv, 1); SafeReadBytes(reinterpret_cast<const void *>(gta::kMousePointerYInvert), &hdr.yInv, 1);
-	hdr.cal4Yaw = m_calib[4].scaleYaw; hdr.cal4Pitch = m_calib[4].scalePitch; hdr.cal4YH = m_calib[4].yawHits; hdr.cal4PH = m_calib[4].pitchHits;
-	hdr.cal53Yaw = m_calib[53].scaleYaw; hdr.cal53Pitch = m_calib[53].scalePitch; hdr.cal53YH = m_calib[53].yawHits; hdr.cal53PH = m_calib[53].pitchHits;
-	CameraDebugPoll(hdr);
-}
+bool Camera1000Hz::ToggleDebugCapture(uint32_t durationSec) { CamDbgHeaderInfo h{}; FillCamDbgHdr(h, m_yPatchedToX, m_calib); return CameraDebugToggle(durationSec, h); }
+void Camera1000Hz::PollDebugCapture() { if (!IsCameraDebugRecording()) return; CamDbgHeaderInfo h{}; FillCamDbgHdr(h, m_yPatchedToX, m_calib); CameraDebugPoll(h); }
 
 } // namespace mc::input
