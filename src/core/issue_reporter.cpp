@@ -272,7 +272,7 @@ bool PostMultipartReport(const std::vector<uint8_t> &body, const std::string &bo
 {
 	outId = 0;
 	outStatus = 0;
-	HINTERNET hSess = WinHttpOpen(L"ModernCore/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+	HINTERNET hSess = WinHttpOpen(L"ModernCore/1.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
 	                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
 	if (!hSess) return false;
 	WinHttpSetTimeouts(hSess, 5000, 5000, 15000, 15000);
@@ -504,7 +504,7 @@ DWORD WINAPI TelemetryPingProc(LPVOID)
 		t.renderFps, t.fps1PctLow, t.simHz, t.simMs, t.renderMs, t.gpuMs, t.freeVaMB);
 
 	if (n > 0) {
-		HINTERNET hSess = WinHttpOpen(L"ModernCore-Telem/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+		HINTERNET hSess = WinHttpOpen(L"ModernCore-Telem/1.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
 		                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
 		if (hSess) {
 			WinHttpSetTimeouts(hSess, 4000, 4000, 4000, 4000);

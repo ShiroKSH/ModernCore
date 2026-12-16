@@ -310,7 +310,7 @@ DWORD WINAPI FinalizeSessionWorkerProc(LPVOID param)
 
 	out += "================================================================================\n";
 	_snprintf_s(line, sizeof(line), _TRUNCATE,
-	            "ModernCore 1.0 beta Forensic Debug Session (%.2fs / target %us) | Build %s %s\n",
+	            "ModernCore 1.1 Forensic Debug Session (%.2fs / target %us) | Build %s %s\n",
 	            durSec, snap.targetSec, __DATE__, __TIME__);
 	out += line;
 	if (snap.noteAnsi[0]) {

@@ -3,7 +3,7 @@
 # ModernCore
 
 **Direct3D 11.1 GPU-driven рендер и развязка тикрейта для GTA: San Andreas**  
-Для **GTA:SA 1.0 US и SA-MP** (`ModernCore 1.0 beta`, автор: Softik Inquisitor)
+Для **GTA:SA 1.0 US и SA-MP** (`ModernCore 1.1`, автор: Softik Inquisitor)
 
 [![Telegram](https://img.shields.io/badge/Telegram-@softik__inquisitor-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/softik_inquisitor)
 [![YouTube](https://img.shields.io/badge/YouTube-@softikq-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@softikq)

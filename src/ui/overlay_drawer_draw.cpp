@@ -327,11 +327,11 @@ void NativeUiRenderer::RenderDrawer(UINT sw, UINT sh, const TelemetrySnapshot &t
 	PushRect(px, 0.0f, pw, ph, ScaleAlpha(kColPanelBg, alpha));
 	PushRect(px, 0.0f, 1.0f, ph, ScaleAlpha(kColPanelEdge, alpha));
 
-	// ---------------- Header: clean "ModernCore 1.0 beta"
+	// ---------------- Header: clean "ModernCore 1.1"
 	{
 		const float hdrH = lo.headerRect.h;
 		const float titleY = CenteredTextY(3, 0.0f, hdrH);
-		PushText(3, px + padX, titleY, "ModernCore 1.0 beta", ScaleAlpha(kColTextPrimary, alpha));
+		PushText(3, px + padX, titleY, "ModernCore 1.1", ScaleAlpha(kColTextPrimary, alpha));
 	}
 
 	// ---------------- Settings Rows (clean whitespace rhythm, zero horizontal separator clutter)
