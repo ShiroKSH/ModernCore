@@ -45,10 +45,10 @@ bool MapWriteDiscardCl(ID3D11DeviceContext *ctx, ID3D11Buffer *cb, const void *s
 	if (!ctx || !cb) return false;
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		if (mapCnt) ++(*mapCnt);
-		memcpy(ms.pData, src, bytes);
+		const bool ok = (ms.pData != nullptr);
+		if (ok) { if (mapCnt) ++(*mapCnt); memcpy(ms.pData, src, bytes); }
 		ctx->Unmap(cb, 0);
-		return true;
+		return ok;
 	}
 	return false;
 }

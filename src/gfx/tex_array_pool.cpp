@@ -46,7 +46,10 @@ void TexArrayPool::TrimUnused()
 		if (b.tex) { b.tex->Release(); b.tex = nullptr; }
 	}
 	m_buckets.clear();
-	m_frameNum = 0;
+	// Switch permanently to compact bucket sizing and keep the 1-grow/frame budget active
+	// so VA Guard never triggers an immediate multi-bucket 32-bit VA spike on iGPUs.
+	m_compact  = true;
+	m_frameNum = 5u;
 	++m_epoch;
 	if (mc::IsRenderDebugRecording()) {
 		LARGE_INTEGER q{}; QueryPerformanceCounter(&q);

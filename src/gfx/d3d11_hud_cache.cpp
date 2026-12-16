@@ -34,9 +34,8 @@ bool UpdateCBHud(ID3D11DeviceContext *ctx, ID3D11Buffer *cb, const void *src, si
 	if (!cb) return false;
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		memcpy(ms.pData, src, bytes);
-		ctx->Unmap(cb, 0);
-		return true;
+		const bool ok = (ms.pData != nullptr); if (ok) memcpy(ms.pData, src, bytes);
+		ctx->Unmap(cb, 0); return ok;
 	}
 	return false;
 }
@@ -224,10 +223,8 @@ void D3D11Executor::EndHudCaptureAndComposite(uint32_t idx, ID3D11RenderTargetVi
 		if (nVerts > 0u) {
 			D3D11_MAPPED_SUBRESOURCE ms{};
 			if (SUCCEEDED(m_ctx->Map(slot.tileVb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-				if (m_inReplayExec) ++m_curRepMapCnt;
-				memcpy(ms.pData, verts, nVerts * sizeof(HudTileVert));
+				if (ms.pData) { if (m_inReplayExec) ++m_curRepMapCnt; memcpy(ms.pData, verts, nVerts * sizeof(HudTileVert)); slot.tileVertCount = nVerts; }
 				m_ctx->Unmap(slot.tileVb, 0);
-				slot.tileVertCount = nVerts;
 			}
 		}
 	}

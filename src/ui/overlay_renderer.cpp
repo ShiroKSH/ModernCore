@@ -811,8 +811,10 @@ void NativeUiRenderer::Render(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D1
 		activeVb = useHudVb ? m_hudVb : m_vb;
 		D3D11_MAPPED_SUBRESOURCE mr{};
 		if (SUCCEEDED(ctx->Map(activeVb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mr))) {
-			memcpy(mr.pData, m_verts.data(), m_verts.size() * sizeof(UiVert));
+			const bool ok = (mr.pData != nullptr);
+			if (ok) memcpy(mr.pData, m_verts.data(), m_verts.size() * sizeof(UiVert));
 			ctx->Unmap(activeVb, 0);
+			if (!ok) return;
 		} else {
 			return;
 		}
@@ -820,8 +822,10 @@ void NativeUiRenderer::Render(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D1
 		if (m_vbCacheSw != sw || m_vbCacheSh != sh) {
 			UiCb cb{ { 1.0f / static_cast<float>(sw), 1.0f / static_cast<float>(sh) }, { 0.0f, 0.0f } };
 			if (SUCCEEDED(ctx->Map(m_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mr))) {
-				memcpy(mr.pData, &cb, sizeof(cb));
+				const bool ok = (mr.pData != nullptr);
+				if (ok) memcpy(mr.pData, &cb, sizeof(cb));
 				ctx->Unmap(m_cb, 0);
+				if (!ok) return;
 			} else {
 				return;
 			}

@@ -784,7 +784,7 @@ void RetainedGpuRenderer::DrawDirectSmallPass(const FrameCB &baseCb, const std::
 		if (m_recordingReplayCl) { AbortCl("retSmallCb"); return; }
 		D3D11_MAPPED_SUBRESOURCE ms{};
 		if (m_curFrameCb && SUCCEEDED(m_ctx->Map(m_curFrameCb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-			memcpy(ms.pData, &baseCb, sizeof(baseCb));
+			if (ms.pData) memcpy(ms.pData, &baseCb, sizeof(baseCb));
 			m_ctx->Unmap(m_curFrameCb, 0);
 			++m_frameMapCalls;
 		}

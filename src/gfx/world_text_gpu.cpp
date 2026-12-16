@@ -701,7 +701,7 @@ void WorldTextGpuRenderer::UpdateReplayClCb(ID3D11DeviceContext *immCtx, const D
 	cb.motionParams[0] = subTickBackAlpha;
 	D3D11_MAPPED_SUBRESOURCE mr{};
 	if (SUCCEEDED(immCtx->Map(m_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mr))) {
-		memcpy(mr.pData, &cb, sizeof(cb));
+		if (mr.pData) memcpy(mr.pData, &cb, sizeof(cb));
 		immCtx->Unmap(m_cb, 0);
 		if (outMaps) ++(*outMaps);
 	}
@@ -790,8 +790,10 @@ void WorldTextGpuRenderer::Draw(ID3D11DeviceContext *ctx, const D3DMATRIX &view,
 			} else {
 				D3D11_MAPPED_SUBRESOURCE mr{};
 				if (SUCCEEDED(ctx->Map(m_instBuf[0], 0, D3D11_MAP_WRITE_DISCARD, 0, &mr))) {
-					memcpy(mr.pData, m_insts.data(), m_insts.size() * sizeof(GlyphInstance));
+					const bool ok = (mr.pData != nullptr);
+					if (ok) memcpy(mr.pData, m_insts.data(), m_insts.size() * sizeof(GlyphInstance));
 					ctx->Unmap(m_instBuf[0], 0);
+					if (!ok) return;
 				} else {
 					return;
 				}
@@ -809,8 +811,10 @@ void WorldTextGpuRenderer::Draw(ID3D11DeviceContext *ctx, const D3DMATRIX &view,
 		cb.motionParams[0] = subTickBackAlpha;
 		D3D11_MAPPED_SUBRESOURCE mr{};
 		if (SUCCEEDED(ctx->Map(m_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mr))) {
-			memcpy(mr.pData, &cb, sizeof(cb));
+			const bool ok = (mr.pData != nullptr);
+			if (ok) memcpy(mr.pData, &cb, sizeof(cb));
 			ctx->Unmap(m_cb, 0);
+			if (!ok) return;
 		} else {
 			return;
 		}

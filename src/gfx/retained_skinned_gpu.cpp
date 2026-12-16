@@ -219,8 +219,10 @@ void RetainedGpuRenderer::StageCopyToDefaultBuf(ID3D11Buffer *dst, uint32_t dstO
 	const uint32_t srcOff = doDiscard ? 0u : alignedOff;
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (SUCCEEDED(m_ctx->Map(m_megaStageBuf, 0, doDiscard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &ms))) {
-		memcpy(static_cast<uint8_t *>(ms.pData) + srcOff, src, bytes);
+		const bool ok = (ms.pData != nullptr);
+		if (ok) memcpy(static_cast<uint8_t *>(ms.pData) + srcOff, src, bytes);
 		m_ctx->Unmap(m_megaStageBuf, 0);
+		if (!ok) return;
 		const D3D11_BOX sbox{ srcOff, 0u, 0u, srcOff + bytes, 1u, 1u };
 		m_ctx->CopySubresourceRegion(dst, 0, dstOff, 0, 0, m_megaStageBuf, 0, &sbox);
 		m_megaStageOff = srcOff + bytes;
@@ -295,9 +297,8 @@ void RetainedGpuRenderer::DrawSkinnedRuns(const RetainedFrameEnv &env, const std
 			if (mc::retained::ReadLocalPedLivePose(liveBones, liveCnt, evalQpc) && liveCnt > 0u) {
 				D3D11_MAPPED_SUBRESOURCE lms{};
 				if (SUCCEEDED(m_ctx->Map(m_localPedBoneBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &lms))) {
-					memcpy(lms.pData, liveBones, liveCnt * 12u * sizeof(float));
+					if (lms.pData) { memcpy(lms.pData, liveBones, liveCnt * 12u * sizeof(float)); hasLiveLocalPed = true; }
 					m_ctx->Unmap(m_localPedBoneBuf, 0);
-					hasLiveLocalPed = true;
 				}
 			}
 		}
@@ -372,7 +373,7 @@ void RetainedGpuRenderer::DrawSkinnedRuns(const RetainedFrameEnv &env, const std
 			} else {
 				D3D11_MAPPED_SUBRESOURCE dms{};
 				if (SUCCEEDED(m_ctx->Map(m_localPedDrawBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &dms))) {
-					memcpy(dms.pData, &ld, sizeof(ld));
+					if (dms.pData) memcpy(dms.pData, &ld, sizeof(ld));
 					m_ctx->Unmap(m_localPedDrawBuf, 0);
 					ID3D11ShaderResourceView *locSrvs[2] = { m_localPedDrawSrv, m_localPedBoneSrv };
 					m_ctx->VSSetShaderResources(0, 2, locSrvs);
@@ -463,7 +464,7 @@ void RetainedGpuRenderer::ExecuteSkinnedBatch(const RetainedFrameEnv &env, const
 		D3D11_MAPPED_SUBRESOURCE bms{};
 		if (SUCCEEDED(m_ctx->Map(m_boneBuf[m_ringIdx], 0,
 		                         doDiscard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &bms))) {
-			memcpy(static_cast<uint8_t *>(bms.pData) + boneF4Base * 16u, boneFloat4s, nF4 * 16u);
+			if (bms.pData) memcpy(static_cast<uint8_t *>(bms.pData) + boneF4Base * 16u, boneFloat4s, nF4 * 16u);
 			m_ctx->Unmap(m_boneBuf[m_ringIdx], 0);
 			m_boneBufDiscarded = true;
 			++m_frameMapCalls;
@@ -824,12 +825,12 @@ void RetainedGpuRenderer::ExecuteIm3DBatch(const RetainedFrameEnv &env, const Wo
 	} else {
 		D3D11_MAPPED_SUBRESOURCE msMap{};
 		if (SUCCEEDED(m_ctx->Map(m_im3dVb[ms], 0, discardV ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &msMap))) {
-			memcpy(static_cast<uint8_t *>(msMap.pData) + baseV * sizeof(WorldIm3DVertex), verts, nV * sizeof(WorldIm3DVertex));
+			if (msMap.pData) memcpy(static_cast<uint8_t *>(msMap.pData) + baseV * sizeof(WorldIm3DVertex), verts, nV * sizeof(WorldIm3DVertex));
 			m_ctx->Unmap(m_im3dVb[ms], 0);
 			++m_frameMapCalls;
 		}
 		if (SUCCEEDED(m_ctx->Map(m_im3dIb[ms], 0, discardI ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &msMap))) {
-			memcpy(static_cast<uint8_t *>(msMap.pData) + baseI * sizeof(uint32_t), indices, nI * sizeof(uint32_t));
+			if (msMap.pData) memcpy(static_cast<uint8_t *>(msMap.pData) + baseI * sizeof(uint32_t), indices, nI * sizeof(uint32_t));
 			m_ctx->Unmap(m_im3dIb[ms], 0);
 			++m_frameMapCalls;
 		}
@@ -853,24 +854,24 @@ void RetainedGpuRenderer::FlushPrepSkipUploads()
 	if (!m_ctx || m_useDefaultSrvRing) return;
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (m_drawCpuEnd > 0u && m_drawBuf[m_ringIdx] && SUCCEEDED(m_ctx->Map(m_drawBuf[m_ringIdx], 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		memcpy(ms.pData, m_drawCpu.data(), m_drawCpuEnd * sizeof(GpuDrawItem));
+		if (ms.pData) memcpy(ms.pData, m_drawCpu.data(), m_drawCpuEnd * sizeof(GpuDrawItem));
 		m_ctx->Unmap(m_drawBuf[m_ringIdx], 0); m_drawBufDiscarded = true; ++m_frameMapCalls;
 	}
 	if (m_sbInitCpuEnd > 0u && m_sbInitArgsBuf[m_ringIdx] && SUCCEEDED(m_ctx->Map(m_sbInitArgsBuf[m_ringIdx], 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		memcpy(ms.pData, m_sbInitCpu.data(), m_sbInitCpuEnd * sizeof(SbIndirectArgs));
+		if (ms.pData) memcpy(ms.pData, m_sbInitCpu.data(), m_sbInitCpuEnd * sizeof(SbIndirectArgs));
 		m_ctx->Unmap(m_sbInitArgsBuf[m_ringIdx], 0); m_sbInitArgsDiscarded = true; ++m_frameMapCalls;
 	}
 	if (m_boneCpuEndF4 > 0u && m_boneBuf[m_ringIdx] && SUCCEEDED(m_ctx->Map(m_boneBuf[m_ringIdx], 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		memcpy(ms.pData, m_boneCpu.data(), m_boneCpuEndF4 * 16u);
+		if (ms.pData) memcpy(ms.pData, m_boneCpu.data(), m_boneCpuEndF4 * 16u);
 		m_ctx->Unmap(m_boneBuf[m_ringIdx], 0); m_boneBufDiscarded = true; ++m_frameMapCalls;
 	}
 	const uint32_t ims = Im3dSlot();
 	if (m_im3dVbCpuEnd > 0u && m_im3dVb[ims] && SUCCEEDED(m_ctx->Map(m_im3dVb[ims], 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		memcpy(ms.pData, m_im3dVbCpu.data(), m_im3dVbCpuEnd * sizeof(WorldIm3DVertex));
+		if (ms.pData) memcpy(ms.pData, m_im3dVbCpu.data(), m_im3dVbCpuEnd * sizeof(WorldIm3DVertex));
 		m_ctx->Unmap(m_im3dVb[ims], 0); m_im3dVbNeedDiscard = false; ++m_frameMapCalls;
 	}
 	if (m_im3dIbCpuEnd > 0u && m_im3dIb[ims] && SUCCEEDED(m_ctx->Map(m_im3dIb[ims], 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		memcpy(ms.pData, m_im3dIbCpu.data(), m_im3dIbCpuEnd * sizeof(uint32_t));
+		if (ms.pData) memcpy(ms.pData, m_im3dIbCpu.data(), m_im3dIbCpuEnd * sizeof(uint32_t));
 		m_ctx->Unmap(m_im3dIb[ims], 0); m_im3dIbNeedDiscard = false; ++m_frameMapCalls;
 	}
 	if (!m_pendingPackJobs.empty() && m_shaders.csPackStatic && m_csCb && m_drawSrv[m_ringIdx] && m_megaIbSrv && m_mergedRefUav[MergedSlot()]) {

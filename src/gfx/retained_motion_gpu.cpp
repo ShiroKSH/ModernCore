@@ -45,7 +45,7 @@ bool RetainedGpuRenderer::InitMotionResources()
 			} else {
 				D3D11_MAPPED_SUBRESOURCE ms{};
 				if (SUCCEEDED(m_ctx->Map(m_motionBuf[i], 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-					memcpy(ms.pData, &ident, sizeof(ident));
+					if (ms.pData) memcpy(ms.pData, &ident, sizeof(ident));
 					m_ctx->Unmap(m_motionBuf[i], 0);
 				}
 			}
@@ -79,7 +79,7 @@ void RetainedGpuRenderer::UploadMotionDeltas(const GpuMotionDelta *deltas, uint3
 	} else {
 		D3D11_MAPPED_SUBRESOURCE ms{};
 		if (SUCCEEDED(m_ctx->Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-			memcpy(ms.pData, deltas, static_cast<size_t>(clamped) * sizeof(GpuMotionDelta));
+			if (ms.pData) memcpy(ms.pData, deltas, static_cast<size_t>(clamped) * sizeof(GpuMotionDelta));
 			m_ctx->Unmap(buf, 0);
 			m_motionBufDiscarded = true;
 		}
@@ -162,7 +162,7 @@ void RetainedGpuRenderer::ApplyLiveLocalMotionOverrides(ID3D11DeviceContext *ctx
 	}
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (SUCCEEDED(ctx->Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		memcpy(ms.pData, m_motionCpuCache.data(), static_cast<size_t>(count) * sizeof(GpuMotionDelta));
+		if (ms.pData) memcpy(ms.pData, m_motionCpuCache.data(), static_cast<size_t>(count) * sizeof(GpuMotionDelta));
 		ctx->Unmap(buf, 0);
 	}
 }

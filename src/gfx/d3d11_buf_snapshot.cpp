@@ -191,7 +191,7 @@ void D3D11Executor::FlushSkippedSimVbUpload(DynBufReplayInfo &info, const FrameC
 	}
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (SUCCEEDED(m_ctx->Map(info.buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		if (!info.validSpans.empty() && !info.shadowCpu.empty()) {
+		if (ms.pData && !info.validSpans.empty() && !info.shadowCpu.empty()) {
 			for (const auto &sp : info.validSpans) {
 				if (sp.end > sp.start && sp.end <= info.shadowCpu.size())
 					memcpy(static_cast<uint8_t *>(ms.pData) + sp.start, info.shadowCpu.data() + sp.start, sp.end - sp.start);

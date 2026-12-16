@@ -168,7 +168,7 @@ void RetainedGpuRenderer::UpdateReplayClFrameCbs(ID3D11DeviceContext *immCtx,
 			if (firstUpload && m_clLocalPedDraws.size() >= m_clLocalPedDrawCount) {
 				D3D11_MAPPED_SUBRESOURCE dms{};
 				if (SUCCEEDED(immCtx->Map(m_localPedDrawBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &dms))) {
-					memcpy(dms.pData, m_clLocalPedDraws.data(), m_clLocalPedDrawCount * sizeof(GpuDrawItem));
+					if (dms.pData) memcpy(dms.pData, m_clLocalPedDraws.data(), m_clLocalPedDrawCount * sizeof(GpuDrawItem));
 					immCtx->Unmap(m_localPedDrawBuf, 0);
 					if (outMaps) ++(*outMaps);
 				}
@@ -184,7 +184,7 @@ void RetainedGpuRenderer::UpdateReplayClFrameCbs(ID3D11DeviceContext *immCtx,
 			if (mc::retained::ReadLocalPedLivePose(liveBones, liveCnt, evalQpc) && liveCnt > 0u) {
 				D3D11_MAPPED_SUBRESOURCE lms{};
 				if (SUCCEEDED(immCtx->Map(m_localPedBoneBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &lms))) {
-					memcpy(lms.pData, liveBones, liveCnt * 12u * sizeof(float));
+					if (lms.pData) memcpy(lms.pData, liveBones, liveCnt * 12u * sizeof(float));
 					immCtx->Unmap(m_localPedBoneBuf, 0);
 					if (outMaps) ++(*outMaps);
 				}
@@ -219,7 +219,7 @@ void RetainedGpuRenderer::UpdateReplayClFrameCbs(ID3D11DeviceContext *immCtx,
 		FillFrameCbNoFrustum(e, subTickBackAlpha, slot.cfMul, cb);
 		D3D11_MAPPED_SUBRESOURCE ms{};
 		if (SUCCEEDED(immCtx->Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-			memcpy(ms.pData, &cb, sizeof(cb));
+			if (ms.pData) memcpy(ms.pData, &cb, sizeof(cb));
 			immCtx->Unmap(buf, 0);
 			if (outMaps) ++(*outMaps);
 		}
@@ -381,7 +381,7 @@ void RetainedGpuRenderer::EnsureFrameCbUploaded(const RetainedFrameEnv &env, Fra
 	if (m_ctx && buf) {
 		D3D11_MAPPED_SUBRESOURCE ms{};
 		if (SUCCEEDED(m_ctx->Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-			memcpy(ms.pData, &gpuCb, sizeof(gpuCb));
+			if (ms.pData) memcpy(ms.pData, &gpuCb, sizeof(gpuCb));
 			m_ctx->Unmap(buf, 0);
 			++m_frameMapCalls;
 		}
@@ -402,7 +402,7 @@ void RetainedGpuRenderer::UploadCsCb(const RetainedCsCB &csCb)
 	if (!m_ctx || !m_csCb) return;
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (SUCCEEDED(m_ctx->Map(m_csCb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		memcpy(ms.pData, &csCb, sizeof(csCb));
+		if (ms.pData) memcpy(ms.pData, &csCb, sizeof(csCb));
 		m_ctx->Unmap(m_csCb, 0);
 		++m_frameMapCalls;
 	}

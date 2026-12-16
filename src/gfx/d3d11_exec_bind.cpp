@@ -40,8 +40,7 @@ void UpdateCB(ID3D11DeviceContext *ctx, ID3D11Buffer *cb, const void *src, size_
 	if (!cb) return;
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		if (mapCnt) ++(*mapCnt);
-		memcpy(ms.pData, src, bytes);
+		if (ms.pData) { if (mapCnt) ++(*mapCnt); memcpy(ms.pData, src, bytes); }
 		ctx->Unmap(cb, 0);
 	}
 }

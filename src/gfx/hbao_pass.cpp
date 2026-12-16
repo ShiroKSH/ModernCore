@@ -688,9 +688,11 @@ void HbaoPass::UpdateReplayClCbs(ID3D11DeviceContext *immCtx, float projScale, b
 		if (!buf) return;
 		D3D11_MAPPED_SUBRESOURCE ms{};
 		if (SUCCEEDED(immCtx->Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-			HbaoCb cb{};
-			FillHbaoCb(cb, p11, p22, m_clProj._31, m_clProj._32, revA, revB, m_clRtW, m_clRtH, aoW, aoH, highQ, m_clFogEnd, blurX, blurY, axisX, axisY, m_clIsMsaa);
-			memcpy(ms.pData, &cb, sizeof(cb));
+			if (ms.pData) {
+				HbaoCb cb{};
+				FillHbaoCb(cb, p11, p22, m_clProj._31, m_clProj._32, revA, revB, m_clRtW, m_clRtH, aoW, aoH, highQ, m_clFogEnd, blurX, blurY, axisX, axisY, m_clIsMsaa);
+				memcpy(ms.pData, &cb, sizeof(cb));
+			}
 			immCtx->Unmap(buf, 0);
 			if (outMaps) ++(*outMaps);
 		}
@@ -768,9 +770,11 @@ void HbaoPass::Apply(ID3D11DeviceContext *ctx, ID3D11RenderTargetView *colorRtv,
 		if (!recordingCl) {
 			D3D11_MAPPED_SUBRESOURCE ms{};
 			if (SUCCEEDED(ctx->Map(cbBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-				HbaoCb cb{};
-				FillHbaoCb(cb, p11, p22, proj._31, proj._32, revA, revB, rtW, rtH, aoW, aoH, highQ, fogEnd, blurX, blurY, axisX, axisY, isMsaa);
-				memcpy(ms.pData, &cb, sizeof(cb));
+				if (ms.pData) {
+					HbaoCb cb{};
+					FillHbaoCb(cb, p11, p22, proj._31, proj._32, revA, revB, rtW, rtH, aoW, aoH, highQ, fogEnd, blurX, blurY, axisX, axisY, isMsaa);
+					memcpy(ms.pData, &cb, sizeof(cb));
+				}
 				ctx->Unmap(cbBuf, 0);
 			}
 		}

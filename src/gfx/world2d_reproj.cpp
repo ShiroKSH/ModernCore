@@ -511,6 +511,7 @@ bool World2DReproj::TryUploadTags(ID3D11DeviceContext *ctx, const uint16_t *tags
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (FAILED(ctx->Map(m_tagVb, 0, mapType, 0, &ms)))
 		return false;
+	if (!ms.pData) { ctx->Unmap(m_tagVb, 0); return false; }
 	memcpy(static_cast<uint16_t *>(ms.pData) + m_tagWritePos, tags, static_cast<size_t>(count) * sizeof(uint16_t));
 	ctx->Unmap(m_tagVb, 0);
 	outBase = m_tagWritePos;
@@ -877,10 +878,8 @@ void World2DReproj::UploadDeltaCb(ID3D11DeviceContext *ctx, const D3DMATRIX &liv
 
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (SUCCEEDED(ctx->Map(m_cbDelta, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		if (outMaps) ++(*outMaps);
-		memcpy(ms.pData, deltas, sizeof(deltas));
+		if (ms.pData) { if (outMaps) ++(*outMaps); memcpy(ms.pData, deltas, sizeof(deltas)); m_deltaDirty = false; }
 		ctx->Unmap(m_cbDelta, 0);
-		m_deltaDirty = false;
 	}
 }
 
