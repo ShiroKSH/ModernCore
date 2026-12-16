@@ -94,6 +94,8 @@ void D3D11Presenter::UpdateDynamicMaxFrameLatency(uint32_t cap, float fps)
 	if (SentinelEnv().hasAmazing || SentinelEnv().hasArizona) {
 		if (want > 4u) want = 4u;
 	}
+	const UINT maxSwap = SwapBufferCount();
+	if (want > maxSwap) want = maxSwap;
 	if (want != m_curMaxLatency) {
 		if (SUCCEEDED(m_dxgiDev->SetMaximumFrameLatency(want)))
 			m_curMaxLatency = want;
@@ -175,6 +177,16 @@ bool D3D11Presenter::WaitForGpuPaceSlot(uint32_t maxInFlight, bool yieldOnWork)
 					}
 					if (++staleWakeTries >= 2u) ++parkCount;
 				} else { ++parkCount; }
+			} else if (elapsed >= (m_qpcFreq * 2LL) / 1000LL) {
+				// Never busy-spin 100% CPU for 30+ ms when GPU/CEF is stalled: yield cleanly in 1 ms slices.
+				if (yieldOnWork && m_evWake) {
+					if (WaitForSingleObject(m_evWake, 1) == WAIT_OBJECT_0 &&
+					    (m_stop.load(std::memory_order_acquire) || m_hasPendingWork.load(std::memory_order_acquire))) {
+						recordSpinWait(false); return false;
+					}
+				} else {
+					Sleep(1);
+				}
 			}
 		}
 	}

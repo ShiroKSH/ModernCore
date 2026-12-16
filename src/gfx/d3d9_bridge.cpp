@@ -576,8 +576,10 @@ public:
 		InstallDetourBridge(m_real, adapter, devType);
 		auto *dev = new ProxyD3D11Device9(this, targetWnd, *pPP, adapter, devType, behavior);
 		if (!dev->Initialize()) {
+			const bool unsupported = dev->IsUnsupportedHardware();
 			dev->Release();
-			SentinelStepDown("D3D11 init failed -> native D3D9 fallback");
+			if (unsupported) { LogInfo("D3D9Bridge: GPU lacks D3D11 FL 11.0 -> running vanilla D3D9 cleanly"); SentinelDisableQuiet(); }
+			else             { SentinelStepDown("D3D11 init failed -> native D3D9 fallback"); }
 			return m_real->CreateDevice(adapter, devType, focusWnd, behavior, pPP, ppDev);
 		}
 		dev->SetDetourEntries(

@@ -37,24 +37,28 @@ bool D3D11Presenter::Init(HWND hwnd, UINT width, UINT height)
 		return false;
 	}
 
-	BOOL tearing = FALSE;
-	if (SUCCEEDED(m_factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing))))
-		m_tearingSupported = (tearing != FALSE);
+	IDXGIFactory5 *fac5 = nullptr;
+	if (SUCCEEDED(m_factory->QueryInterface(IID_PPV_ARGS(&fac5))) && fac5) {
+		BOOL tearing = FALSE;
+		if (SUCCEEDED(fac5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing))))
+			m_tearingSupported = (tearing != FALSE);
+		fac5->Release();
+	}
 
-	static constexpr D3D_FEATURE_LEVEL kLevels[] = {
-		D3D_FEATURE_LEVEL_11_1,
-		D3D_FEATURE_LEVEL_11_0,
-	};
+	static constexpr D3D_FEATURE_LEVEL kLevels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
 	D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
 	const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 	HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
 	                               kLevels, 2, D3D11_SDK_VERSION, &m_dev, &fl, &m_ctx);
-	if (FAILED(hr)) {
-		hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-		                       &kLevels[1], 1, D3D11_SDK_VERSION, &m_dev, &fl, &m_ctx);
-	}
+	if (FAILED(hr))
+		hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, &kLevels[1], 1, D3D11_SDK_VERSION, &m_dev, &fl, &m_ctx);
 	if (FAILED(hr) || !m_dev || !m_ctx) {
-		LogError("D3D11Presenter: D3D11CreateDevice failed (hr=0x%08X)", static_cast<unsigned>(hr));
+		if (hr == DXGI_ERROR_UNSUPPORTED || hr == E_INVALIDARG || hr == E_NOINTERFACE) {
+			m_unsupportedHw = true;
+			LogInfo("D3D11Presenter: GPU lacks D3D11 FL 11.0 (hr=0x%08X)", static_cast<unsigned>(hr));
+		} else {
+			LogError("D3D11Presenter: D3D11CreateDevice failed (hr=0x%08X)", static_cast<unsigned>(hr));
+		}
 		return false;
 	}
 
@@ -186,37 +190,41 @@ void D3D11Presenter::Shutdown()
 
 bool D3D11Presenter::CreateSwapChainAndBackbuffer(UINT w, UINT h)
 {
-	DXGI_SWAP_CHAIN_DESC1 scd{};
-	scd.Width       = w;
-	scd.Height      = h;
-	scd.Format      = DXGI_FORMAT_B8G8R8A8_UNORM;
-	scd.SampleDesc  = { 1, 0 };
-	scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-	scd.BufferCount = SwapBufferCount();
-	scd.Scaling     = DXGI_SCALING_STRETCH;
-	scd.SwapEffect  = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-	scd.AlphaMode   = DXGI_ALPHA_MODE_IGNORE;
-	const UINT tearFlag = (m_tearingSupported && g_cfg.allowTearing) ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
-	// Only enable ALLOW_MODE_SWITCH when Exclusive Fullscreen is requested: setting it on borderless Flip-Model
-	// destabilizes NVIDIA Turing MPO Independent Flip transitions and causes 1-frame desktop flashes.
-	scd.Flags = tearFlag | (g_cfg.exclusiveFullscreen ? DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH : 0u);
 	RefreshDisplayHz();
-	HRESULT hr = m_factory->CreateSwapChainForHwnd(m_dev, m_hwnd, &scd, nullptr, nullptr, &m_swapChain);
-	if (FAILED(hr) && (scd.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH)) {
-		scd.Flags = tearFlag;
-		hr = m_factory->CreateSwapChainForHwnd(m_dev, m_hwnd, &scd, nullptr, nullptr, &m_swapChain);
+	m_legacySwapChain = false;
+	UINT scFlags = 0u;
+	HRESULT hr = E_FAIL;
+	IDXGIFactory2 *fac2 = nullptr;
+	if (SUCCEEDED(m_factory->QueryInterface(IID_PPV_ARGS(&fac2))) && fac2) {
+		DXGI_SWAP_CHAIN_DESC1 scd{};
+		scd.Width = w; scd.Height = h; scd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; scd.SampleDesc = { 1, 0 };
+		scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; scd.BufferCount = SwapBufferCount();
+		scd.Scaling = DXGI_SCALING_STRETCH; scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD; scd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+		const UINT tearFlag = (m_tearingSupported && g_cfg.allowTearing) ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
+		scd.Flags = tearFlag | (g_cfg.exclusiveFullscreen ? DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH : 0u);
+		IDXGISwapChain1 *sc1 = nullptr;
+		hr = fac2->CreateSwapChainForHwnd(m_dev, m_hwnd, &scd, nullptr, nullptr, &sc1);
+		if (FAILED(hr) && (scd.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH)) { scd.Flags = tearFlag; hr = fac2->CreateSwapChainForHwnd(m_dev, m_hwnd, &scd, nullptr, nullptr, &sc1); }
+		if (FAILED(hr) && (scd.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)) { scd.Flags = 0u; m_tearingSupported = false; hr = fac2->CreateSwapChainForHwnd(m_dev, m_hwnd, &scd, nullptr, nullptr, &sc1); }
+		if (FAILED(hr)) { scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL; scd.Flags = 0u; m_tearingSupported = false; hr = fac2->CreateSwapChainForHwnd(m_dev, m_hwnd, &scd, nullptr, nullptr, &sc1); }
+		if (SUCCEEDED(hr) && sc1) { m_swapChain = sc1; scFlags = scd.Flags; }
+		fac2->Release();
 	}
-	if (FAILED(hr) && (scd.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)) {
-		scd.Flags = 0;
+	if (!m_swapChain) {
+		DXGI_SWAP_CHAIN_DESC sd0{};
+		sd0.BufferCount = 2u; sd0.BufferDesc.Width = w; sd0.BufferDesc.Height = h; sd0.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		sd0.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd0.OutputWindow = m_hwnd; sd0.SampleDesc = { 1, 0 };
+		sd0.Windowed = TRUE; sd0.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
 		m_tearingSupported = false;
-		hr = m_factory->CreateSwapChainForHwnd(m_dev, m_hwnd, &scd, nullptr, nullptr, &m_swapChain);
+		hr = m_factory->CreateSwapChain(m_dev, &sd0, &m_swapChain);
+		if (SUCCEEDED(hr) && m_swapChain) m_legacySwapChain = true;
 	}
-	m_swapChainFlags = scd.Flags;
+	m_swapChainFlags = scFlags;
 	if (FAILED(hr) || !m_swapChain) {
-		LogError("D3D11Presenter: CreateSwapChainForHwnd failed (hr=0x%08X)", static_cast<unsigned>(hr));
+		LogError("D3D11Presenter: CreateSwapChain failed (hr=0x%08X)", static_cast<unsigned>(hr));
 		return false;
 	}
-	m_swapChainHasTearing = (scd.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
+	m_swapChainHasTearing = (scFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
 	m_hasWaitableLatency  = false;
 	m_latencyEvent        = nullptr;
 
@@ -543,7 +551,7 @@ void D3D11Presenter::SetCursorVisible(bool vis) { m_cursorVis.store(vis, std::me
 
 void D3D11Presenter::PresentBackbuffer(ID3D11ShaderResourceView *colorSrv, bool fromReplay, bool endRepTs)
 {
-	if (!m_swapChain || !m_bbRtv) {
+	if (!m_swapChain || !m_bbRtv || m_deviceRemoved.load(std::memory_order_acquire)) {
 		if (endRepTs && m_ctx && m_repTsEnd[m_repTsWriteIdx] && m_repTsDisjoint[m_repTsWriteIdx]) {
 			m_ctx->End(m_repTsEnd[m_repTsWriteIdx]);
 			m_ctx->End(m_repTsDisjoint[m_repTsWriteIdx]);
@@ -676,13 +684,13 @@ void D3D11Presenter::PresentBackbuffer(ID3D11ShaderResourceView *colorSrv, bool 
 	}
 
 	if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
-		Diag().dxgiErr.fetch_add(1u, std::memory_order_relaxed);
-		m_deviceRemoved.store(true, std::memory_order_release);
-		m_gpuPaceCompletedSeq = m_gpuPaceIssuedSeq;
-		LogError("D3D11Presenter: Present device lost (hr=0x%08X, reason=0x%08X)",
-		         static_cast<unsigned>(hr),
-		         static_cast<unsigned>(m_dev->GetDeviceRemovedReason()));
-		SentinelOnTdr();
+		if (!m_deviceRemoved.exchange(true, std::memory_order_acq_rel)) {
+			Diag().dxgiErr.fetch_add(1u, std::memory_order_relaxed);
+			m_gpuPaceCompletedSeq = m_gpuPaceIssuedSeq;
+			LogError("D3D11Presenter: Present device lost (hr=0x%08X, reason=0x%08X)",
+			         static_cast<unsigned>(hr), static_cast<unsigned>(m_dev->GetDeviceRemovedReason()));
+			SentinelOnTdr();
+		}
 	}
 	UpdateRenderFps(fromReplay ? m_lastRepExecMs : m_lastRenderMs, presMs, endQpc, fromReplay);
 }

@@ -41,7 +41,6 @@ RawInputThread &RawInputThread::Instance()
 bool RawInputThread::Start(HWND gameHwnd)
 {
 	m_gameHwnd = gameHwnd;
-	m_startTid = GetCurrentThreadId();
 	LARGE_INTEGER fq{};
 	QueryPerformanceFrequency(&fq);
 	m_qpcFreq = fq.QuadPart;
@@ -100,10 +99,6 @@ void RawInputThread::ObserveRawInputPacket(const RAWINPUT *ri)
 {
 	if (!ri || ri->header.dwType != RIM_TYPEMOUSE)
 		return;
-	if (!m_boostedInputTid.load(std::memory_order_relaxed) && GetCurrentThreadId() != m_startTid &&
-	    !m_boostedInputTid.exchange(true, std::memory_order_acq_rel)) {
-		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-	}
 	// Throttle Win32 focus/cursor syscalls to ~60 Hz so 1000-8000 Hz gaming mice never spam kernel calls.
 	const uint32_t nowMs  = GetTickCount();
 	const uint32_t prevMs = m_lastGateMs.load(std::memory_order_relaxed);

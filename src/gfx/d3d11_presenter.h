@@ -88,7 +88,17 @@ public:
 	void            GetReplayDiagStats(ReplayDiagStats &out);
 	bool            IsVirtualGpu() const { return m_exec.IsVirtualGpu(); }
 	bool            IsAppleMetal() const { return m_exec.IsAppleMetal(); }
-	UINT            SwapBufferCount() const { return IsAppleMetal() ? 3u : (IsVirtualGpu() ? 6u : ((m_dev && m_dev->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_1) ? 3u : kSwapBufferCount)); }
+	bool            IsUnsupportedHardware() const { return m_unsupportedHw; }
+	UINT            SwapBufferCount() const {
+		if (m_legacySwapChain) return 2u;
+		if (IsAppleMetal()) return 3u;
+		if (IsVirtualGpu()) return 6u;
+		if (m_dev && m_dev->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_1) return 3u;
+		const uint32_t vid = m_exec.AdapterVendorId(), vram = m_exec.AdapterVramMb();
+		if (vid == 0x8086u || (vram > 0u && vram < 1024u)) return 3u;
+		if (vid == 0x1002u) return 4u;
+		return kSwapBufferCount;
+	}
 	bool            IsRetainedReady() const { return m_exec.IsRetainedReady(); }
 
 private:
@@ -133,8 +143,8 @@ private:
 	DWORD                   m_hwndThreadId = 0;
 	ID3D11Device           *m_dev  = nullptr;
 	ID3D11DeviceContext    *m_ctx  = nullptr; // [RenderThread]
-	IDXGIFactory5          *m_factory = nullptr;
-	IDXGISwapChain1        *m_swapChain = nullptr;
+	IDXGIFactory1          *m_factory = nullptr;
+	IDXGISwapChain         *m_swapChain = nullptr;
 	ID3D11Texture2D        *m_bbTex = nullptr;
 	ID3D11RenderTargetView *m_bbRtv = nullptr;
 	D3D11Executor           m_exec;           // [RenderThread]
@@ -143,6 +153,8 @@ private:
 	UINT                    m_swapH = 0;
 	bool                    m_tearingSupported    = false;
 	bool                    m_swapChainHasTearing = false;
+	bool                    m_legacySwapChain     = false;
+	bool                    m_unsupportedHw       = false;
 	bool                    m_hasWaitableLatency  = false;
 	bool                    m_doNotWaitSupported  = true;
 	bool                    m_hasDeferredReplayBb = false;

@@ -74,7 +74,7 @@ bool D3D11Executor::Init(ID3D11Device *dev, ID3D11DeviceContext *ctx)
 	m_dev->CreateBuffer(&fzd, &fzs, &m_cbPsFogOff);
 	uint32_t adVid = 0u, adVramMb = 0u;
 	m_isVirtualGpu  = DetectVirtualWddmGpu(m_dev, adVid, adVramMb);
-	m_isAppleMetal  = (adVid == 0x106Bu);
+	m_adapterVid    = adVid; m_adapterVramMb = adVramMb; m_isAppleMetal = (adVid == 0x106Bu);
 	m_isDiscreteGpu = !m_isVirtualGpu && (adVramMb >= 1024u) && (m_dev->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0);
 	const bool shadowCbRing = m_isVirtualGpu || (adVramMb > 0u && adVramMb <= 64u) || (adVid == 0x8086u && m_dev->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_1);
 	m_upVbCap = shadowCbRing ? (512u * 1024u) : (8u * 1024u * 1024u);

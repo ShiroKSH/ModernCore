@@ -254,6 +254,7 @@ public:
 	void                 GetGpuBreakdownMs(float outMs[5]) const { m_presenter.GetGpuBreakdownMs(outMs); }
 	void                 GetReplayDiagStats(ReplayDiagStats &out) { m_presenter.GetReplayDiagStats(out); }
 	bool                 IsVirtualGpu() const { return m_presenter.IsVirtualGpu(); }
+	bool                 IsUnsupportedHardware() const { return m_presenter.IsUnsupportedHardware(); }
 	bool                 IsRetainedReady() const { return m_presenter.IsRetainedReady(); }
 	FrameDrawStats       LastFrameDrawStats() const { return m_lastStats; }
 	void                 DrainStaticTexUploads() { m_presenter.Drain(); }

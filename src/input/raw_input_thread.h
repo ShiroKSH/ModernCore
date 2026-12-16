@@ -53,8 +53,6 @@ private:
 	HWND          m_gameHwnd     = nullptr;
 	CursorVisFn   m_d3dCursorFn  = nullptr;
 	volatile long m_running      = 0;
-	DWORD         m_startTid     = 0;
-	std::atomic<bool> m_boostedInputTid{ false };
 
 	// Lock-free atomic accumulators written by dinput8's RawInput thread, read/drained by [SimThread]/[RenderThread].
 	volatile long   m_simDx        = 0;

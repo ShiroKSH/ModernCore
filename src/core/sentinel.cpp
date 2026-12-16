@@ -242,6 +242,15 @@ void SentinelStepDown(const char *reason)
 	IssueReportNotifyBootOrDegradeAsync("[AUTO-DEGRADE]", reason ? reason : "stepdown");
 }
 
+void SentinelDisableQuiet()
+{
+	g_level.store(static_cast<uint32_t>(DegradeLevel::kL1PassiveSafe), std::memory_order_release);
+	g_bootArmed   = false;
+	g_bootCleared = true;
+	WritePrivateProfileStringA(nullptr, nullptr, nullptr, StatePath());
+	DeleteFileA(StatePath());
+}
+
 void SentinelOnTdr()
 {
 	const DWORD now = GetTickCount();

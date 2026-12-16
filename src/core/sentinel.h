@@ -32,6 +32,7 @@ void         SentinelSetPhase(const char *phase);
 void         SentinelOnHealthyFrame();
 void         SentinelPromoteToL5();
 void         SentinelStepDown(const char *reason);
+void         SentinelDisableQuiet();
 void         SentinelOnTdr();
 bool         SentinelCheckVaPressure(uint32_t &outFreeVaMB);
 DegradeLevel SentinelLevel();
