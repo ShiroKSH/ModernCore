@@ -316,7 +316,10 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 	}
 
 	const bool borderless = (!extWindowed) || (g_cfg.borderless && !m_userWindowed) || startupBorderlessWin;
-	m_fullscreenEmulated  = (!realWindowed) && !g_cfg.borderless && (!hasBorderlessFlag || g_cfg.exclusiveFullscreen);
+	// Radmir clientside.dll owns its borderless window lifecycle and boots unfocused; do not auto-minimize it.
+	const bool radmirBorderless = extWindowed && (GetModuleHandleA("clientside.dll") != nullptr);
+	m_fullscreenEmulated = (!realWindowed) && !g_cfg.borderless &&
+	                       (!hasBorderlessFlag || g_cfg.exclusiveFullscreen) && !radmirBorderless;
 	if (m_pp.Windowed != FALSE || extWindowed || m_userWindowed)
 		ResetGammaRampToIdentity();
 

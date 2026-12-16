@@ -458,13 +458,8 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 		}
 	}
 
-	if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0u) == SC_KEYMENU) {
-		// Prevent Alt / F10 from entering Win32's modal menu loop on our WS_SYSMENU borderless window
-		// (Alt+Tab is handled by Windows shell, Alt+F4 sends SC_CLOSE, minimize sends SC_MINIMIZE).
-		return 0;
-	}
-	if (msg == WM_MENUCHAR)
-		return MAKELRESULT(0, MNC_CLOSE);
+	if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0u) == SC_KEYMENU) return 0; // Block Alt/F10 modal menu loop.
+	if (msg == WM_MENUCHAR) return MAKELRESULT(0, MNC_CLOSE);
 
 	if (g_wndProcFilter && g_wndProcFilter(hwnd, msg, wParam, lParam))
 		return (msg == WM_SETCURSOR) ? TRUE : 0;
@@ -478,13 +473,18 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 			return TRUE;
 		}
 		if (g_mainDevice && !g_mainDevice->IsD3DCursorVisible() && !mc::IsGtaInputLocked()) {
-			// Match D3D9 exclusive fullscreen: suppress DefWindowProc's IDC_ARROW during gameplay,
-			// but let CEF / aggmain / azmp / ImGui manage their own cursor whenever UI/input lock is active.
-			// Never gate on IsPadMouseBlocked(): DefWindowProc restoring IDC_ARROW flips IsOsCursorVisible()
-			// and prevents OnPadUpdateMouse() from ever clearing m_padMouseBlocked!
+			// Suppress DefWindowProc's IDC_ARROW during gameplay (never gate on IsPadMouseBlocked).
 			SetCursor(nullptr);
 			return TRUE;
 		}
+	}
+
+	if (msg == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE && mc::IsGta10US()) {
+		static const uint8_t kRadmirBadJmp[5] = { 0xE9, 0x1D, 0x00, 0x00, 0x00 };
+		uint8_t curBytes[5] = {};
+		// Radmir clientside.dll patches 0x00747FAA->JMP 0x00747FCC (skips 2 SetTimer args -> ESP+8 -> EIP=6) before subclassing WndProc.
+		if (mc::SafeReadBytes(reinterpret_cast<const void *>(0x00747FAAu), curBytes, 5) && memcmp(curBytes, kRadmirBadJmp, 5) == 0)
+			return g_wndProcUnicode ? DefWindowProcW(hwnd, msg, wParam, lParam) : DefWindowProcA(hwnd, msg, wParam, lParam);
 	}
 
 	if (g_mainDevice && msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST && msg != WM_MOUSEWHEEL && msg != WM_MOUSEHWHEEL)
