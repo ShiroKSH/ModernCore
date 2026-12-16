@@ -11,7 +11,11 @@ Built for **GTA:SA 1.0 US & SA-MP** (`ModernCore 1.0 beta`, by Softik Inquisitor
 
 <br>
 
-[![Watch on YouTube](https://img.youtube.com/vi/_a0-gudJoJQ/maxresdefault.jpg)](https://www.youtube.com/watch?v=_a0-gudJoJQ)
+<a href="https://www.youtube.com/watch?v=_a0-gudJoJQ">
+  <img src="./.github/youtube_preview.jpg" alt="Watch ModernCore showcase on YouTube" width="760">
+</a>
+
+[**▶ Watch on YouTube**](https://www.youtube.com/watch?v=_a0-gudJoJQ)
 
 **English** | [**Русский**](./README_RU.md)
 

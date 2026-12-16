@@ -11,7 +11,11 @@
 
 <br>
 
-[![Смотреть на YouTube](https://img.youtube.com/vi/_a0-gudJoJQ/maxresdefault.jpg)](https://www.youtube.com/watch?v=_a0-gudJoJQ)
+<a href="https://www.youtube.com/watch?v=_a0-gudJoJQ">
+  <img src="./.github/youtube_preview.jpg" alt="Смотреть обзор ModernCore на YouTube" width="760">
+</a>
+
+[**▶ Смотреть на YouTube**](https://www.youtube.com/watch?v=_a0-gudJoJQ)
 
 [**English**](./README.md) | **Русский**
 
