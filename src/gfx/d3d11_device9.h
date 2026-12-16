@@ -509,8 +509,8 @@ private:
 	D11StateBlock9           *m_recordingSb  = nullptr;
 	void                     *m_detourPresent  = nullptr;
 	void                     *m_detourReset    = nullptr;
-	uint32_t                  m_resetInternalSeq = 0;
 	void                     *m_detourEndScene = nullptr;
+	uint32_t                  m_resetInternalSeq = 0, m_endSceneInternalSeq = 0, m_presentInternalSeq = 0;
 	RetainedCallbackFn        m_retainedFlushFn        = nullptr;
 	RetainedCallbackFn        m_retainedFlushIfTransFn = nullptr;
 	RetainedCallbackFn        m_retainedFlushIfLitFn   = nullptr;

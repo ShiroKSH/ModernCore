@@ -572,15 +572,13 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetRasterStatus(UINT, D3DRASTER_STA
 
 void ProxyD3D11Device9::SetDetourEntries(void *presentFn, void *resetFn, void *endSceneFn)
 {
-	m_detourPresent  = presentFn;
-	m_detourReset    = resetFn;
-	m_detourEndScene = endSceneFn;
+	m_detourPresent = presentFn; m_detourReset = resetFn; m_detourEndScene = endSceneFn;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::Reset(D3DPRESENT_PARAMETERS *pPP)
 {
 	static thread_local bool t_inReset = false;
-	if (m_detourReset && !t_inReset && !IsObsD3D9Detour(m_detourReset)) {
+	if (m_detourReset && !t_inReset && !IsExternalCaptureD3D9Detour(m_detourReset)) {
 		t_inReset = true;
 		HRESULT hr = D3D_OK; const uint32_t seq0 = m_resetInternalSeq;
 		const bool ok = InvokeD3D9ResetDetourSafe(m_detourReset, this, pPP, hr);
@@ -656,19 +654,20 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::EndScene()
 {
 	FlushRetainedIfPending();
 	static thread_local bool t_inEndScene = false;
-	if (m_detourEndScene && !t_inEndScene && !IsObsD3D9Detour(m_detourEndScene)) {
+	if (m_detourEndScene && !t_inEndScene && !IsExternalCaptureD3D9Detour(m_detourEndScene)) {
 		t_inEndScene = true;
-		using EndSceneFn = HRESULT(STDMETHODCALLTYPE *)(IDirect3DDevice9 *);
-		const HRESULT hr = reinterpret_cast<EndSceneFn>(m_detourEndScene)(this);
+		HRESULT hr = D3D_OK; const uint32_t seq0 = m_endSceneInternalSeq;
+		const bool ok = InvokeD3D9EndSceneDetourSafe(m_detourEndScene, this, hr);
 		t_inEndScene = false;
-		return hr;
+		if (!ok) m_detourEndScene = nullptr;
+		if (ok || m_endSceneInternalSeq != seq0) return hr;
 	}
 	return EndSceneInternal();
 }
 
 HRESULT ProxyD3D11Device9::EndSceneInternal()
 {
-	FlushRetainedIfPending();
+	++m_endSceneInternalSeq; FlushRetainedIfPending();
 	LARGE_INTEGER li{}; QueryPerformanceCounter(&li); m_dbgEndSceneQpc = li.QuadPart; SetSimCpuPhase(kSimPhaseEndToPres);
 	return D3D_OK;
 }
@@ -676,19 +675,20 @@ HRESULT ProxyD3D11Device9::EndSceneInternal()
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::Present(CONST RECT *pSrc, CONST RECT *pDst, HWND hWnd, CONST RGNDATA *pDirty)
 {
 	static thread_local bool t_inPresent = false;
-	if (m_detourPresent && !t_inPresent && !IsObsD3D9Detour(m_detourPresent)) {
+	if (m_detourPresent && !t_inPresent && !IsExternalCaptureD3D9Detour(m_detourPresent)) {
 		t_inPresent = true;
-		using PresentFn = HRESULT(STDMETHODCALLTYPE *)(IDirect3DDevice9 *, CONST RECT *, CONST RECT *, HWND, CONST RGNDATA *);
-		const HRESULT hr = reinterpret_cast<PresentFn>(m_detourPresent)(this, pSrc, pDst, hWnd, pDirty);
+		HRESULT hr = D3D_OK; const uint32_t seq0 = m_presentInternalSeq;
+		const bool ok = InvokeD3D9PresentDetourSafe(m_detourPresent, this, pSrc, pDst, hWnd, pDirty, hr);
 		t_inPresent = false;
-		return hr;
+		if (!ok) m_detourPresent = nullptr;
+		if (ok || m_presentInternalSeq != seq0) return hr;
 	}
 	return PresentInternal();
 }
 
 HRESULT ProxyD3D11Device9::PresentInternal()
 {
-	LARGE_INTEGER tp0{}, tp1{};
+	++m_presentInternalSeq; LARGE_INTEGER tp0{}, tp1{};
 	QueryPerformanceCounter(&tp0); SetSimCpuPhase(kSimPhasePresent);
 	FlushRetainedIfPending();
 	ApiLockGuard lock(&m_apiLock);
