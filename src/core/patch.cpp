@@ -277,10 +277,6 @@ bool PatchInlineJump5(void *targetFn, void *hook, void **origTrampoline)
 	if (!target || !hook || !IsReadableRange(target, 12))
 		return false;
 
-	// Prefer official Win32 2-byte hotpatch (E9 at p-5 + EB F9 at p) so Detours/MinHook/SubHook chain cleanly.
-	if (HasHotpatchPad(target))
-		return ApplyHotpatch(target, hook, origTrampoline);
-
 	// Already hotpatched (EB F9 + E9 rel32 at p-5): chain cleanly onto existing detour.
 	if (target[0] == 0xEB && target[1] == 0xF9 && IsReadableRange(target - 5, 5) && target[-5] == 0xE9) {
 		int32_t oldRel = 0;
@@ -330,10 +326,14 @@ bool PatchInlineJump5(void *targetFn, void *hook, void **origTrampoline)
 		return true;
 	}
 
+	// Prefer a 5-byte E9 prologue trampoline jumping to target+5 instead of 2-byte Win32 hotpatch (EB F9 -> target+2):
+	// if SAMPFUNCS/MinHook/another ASI later overwrites target[0..4] with E9 rel32, target+2 lands mid-displacement and crashes.
 	const size_t copyLen = MatchInlinePrologueLen(target);
-	if (copyLen < 5)
-		return false;
-	return InstallPrologueTrampoline(target, copyLen, hook, origTrampoline);
+	if (copyLen >= 5)
+		return InstallPrologueTrampoline(target, copyLen, hook, origTrampoline);
+	if (HasHotpatchPad(target))
+		return ApplyHotpatch(target, hook, origTrampoline);
+	return false;
 }
 
 bool PatchBottomInlineJump(void *targetFn, void *hook, void **origTrampoline)
