@@ -597,18 +597,18 @@ void InstallColSse2()
 	static constexpr uintptr_t kTestSphereAlt = 0x00401487u;
 
 	int triDone = 0, triChained = 0;
-	bool ch = false;
+	bool ch = false, lineTriChained = false, sphTriChained = false;
 	if (TryHookColFn(kTestLineTri, kExTestLine, sizeof(kExTestLine), 0, reinterpret_cast<const void *>(&HkTestLineTriangle), ch)) {
 		++triDone; if (ch) ++triChained;
 	}
 	if (TryHookColFn(kProcessLineTri, kExLine, sizeof(kExLine), 0, reinterpret_cast<const void *>(&HkProcessLineTriangle), ch)) {
-		++triDone; if (ch) ++triChained;
+		++triDone; if (ch) { ++triChained; lineTriChained = true; }
 	}
 	if (TryHookColFn(kTestSphereTri, kExSphere, sizeof(kExSphere), kTestSphereAlt, reinterpret_cast<const void *>(&HkTestSphereTriangle), ch)) {
 		++triDone; if (ch) ++triChained;
 	}
 	if (TryHookColFn(kProcessSphereTri, kExProcSph, sizeof(kExProcSph), 0, reinterpret_cast<const void *>(&HkProcessSphereTriangle), ch)) {
-		++triDone; if (ch) ++triChained;
+		++triDone; if (ch) { ++triChained; sphTriChained = true; }
 	}
 
 	static constexpr uint8_t kExBox[] = { 0x8B, 0x4C, 0x24, 0x04, 0xD9, 0x01, 0x8B, 0x54, 0x24, 0x08, 0xD8, 0x41, 0x0C };
@@ -652,7 +652,8 @@ void InstallColSse2()
 		0x33, 0xDB, 0x8A, 0x44, 0x24, 0x54, 0x84, 0xC0, 0x74, 0x17, 0x8B, 0x56, 0x18, 0x0F
 	};
 	static constexpr uint8_t kExLosCall[5] = { 0xE8, 0x01, 0xC3, 0xFF, 0xFF };
-	if (SafeMatch(kLosTriLoopStart, kExLosLoop, sizeof(kExLosLoop)) &&
+	if (!lineTriChained &&
+	    SafeMatch(kLosTriLoopStart, kExLosLoop, sizeof(kExLosLoop)) &&
 	    SafeMatch(0x00417DEAu, kExLosCall, sizeof(kExLosCall))) {
 		auto *stub = static_cast<uint8_t *>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
 		if (stub) {
@@ -688,7 +689,8 @@ void InstallColSse2()
 	static constexpr uintptr_t kLosFullEnd   = 0x00417B7Au;
 	static constexpr uint8_t kExLosFull[12]  = { 0x8A, 0x44, 0x24, 0x60, 0x84, 0xC0, 0x74, 0x17, 0x8B, 0x56, 0x18, 0x0F };
 	static constexpr uint8_t kExLosFCall[5]  = { 0xE8, 0x8F, 0xC5, 0xFF, 0xFF };
-	if (SafeMatch(kLosFullStart, kExLosFull, sizeof(kExLosFull)) &&
+	if (!lineTriChained &&
+	    SafeMatch(kLosFullStart, kExLosFull, sizeof(kExLosFull)) &&
 	    SafeMatch(0x00417B5Cu, kExLosFCall, sizeof(kExLosFCall))) {
 		auto *stub = static_cast<uint8_t *>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
 		if (stub) {
@@ -724,7 +726,8 @@ void InstallColSse2()
 	static constexpr uintptr_t kFgLoopEnd   = 0x00418C80u;
 	static constexpr uint8_t kExFgStart[10] = { 0xF6, 0x43, 0x07, 0x02, 0x0F, 0x84, 0x1C, 0x01, 0x00, 0x00 };
 	static constexpr uint8_t kExFgEnd[8]    = { 0x8B, 0x7C, 0x24, 0x4C, 0x89, 0x6C, 0x24, 0x44 };
-	if (SafeMatch(kFgLoopStart, kExFgStart, sizeof(kExFgStart)) && SafeMatch(kFgLoopEnd, kExFgEnd, sizeof(kExFgEnd))) {
+	if (!sphTriChained &&
+	    SafeMatch(kFgLoopStart, kExFgStart, sizeof(kExFgStart)) && SafeMatch(kFgLoopEnd, kExFgEnd, sizeof(kExFgEnd))) {
 		auto *stub = static_cast<uint8_t *>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
 		if (stub) {
 			uint8_t code[22] = {

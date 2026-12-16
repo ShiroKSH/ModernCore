@@ -155,8 +155,9 @@ int             g_bypassedIdleFrames  = 0;
 volatile LONG g_subtickActive = 0, g_subtickExiting = 0, g_subtickDownsample = 0, g_subtickClampDuck = 0, g_inSimOnlyTick = 0;
 uint32_t g_lastActiveMode = 0, g_lastTargetSimHz = 0, g_lastRenderSubmitHz = 0;
 int64_t g_nextSimQpc = 0, g_nextRenderQpc = 0, g_lastTickQpc = 0, g_lastTimerUpdateQpc = 0;
-int64_t g_lastVehSyncQpc = 0, g_lastFullIdleDurQpc = 0, g_emaSubDurQpc = 0;
-bool g_cpuBoundPed = false, g_slowIdleLatch = false;
+int64_t g_lastVehSyncQpc = 0, g_lastFullIdleDurQpc = 0, g_emaSubDurQpc = 0, g_streamGraceUntilQpc = 0;
+bool g_cpuBoundPed = false, g_slowIdleLatch = false, g_hasLastPedPos = false;
+float g_lastPedPos[3] = {}; int32_t g_lastCurrArea = -1;
 uint8_t g_slowIdleStreak = 0u, g_fastIdleStreak = 0u;
 int g_simTicksSinceRender = 0;
 float g_fxAccumDt = 0.0f;
@@ -554,39 +555,26 @@ bool NeedsLocalSync(const PlayerSyncSnapshot &last, const PlayerSyncSnapshot &cu
 bool CanRunSubtickNow(bool allowVehicle = false)
 {
 	__try {
-		if (*reinterpret_cast<const uint8_t *>(kMenuActiveAddr) != 0) return false;
-		if (*reinterpret_cast<const int *>(kGameStateAddr) != 9) return false;
-		if (*reinterpret_cast<const uint8_t *>(kUserPauseAddr) != 0 ||
-		    *reinterpret_cast<const uint8_t *>(kCodePauseAddr) != 0) return false;
-		if (*reinterpret_cast<const uint8_t *>(kCutsceneProcAddr) != 0) return false;
-		HWND hwnd = *reinterpret_cast<const HWND *>(kHwndAddr);
-		if (hwnd) {
+		if (*reinterpret_cast<const uint8_t *>(kMenuActiveAddr) != 0 || *reinterpret_cast<const int *>(kGameStateAddr) != 9 ||
+		    *reinterpret_cast<const uint8_t *>(kUserPauseAddr) != 0 || *reinterpret_cast<const uint8_t *>(kCodePauseAddr) != 0 ||
+		    *reinterpret_cast<const uint8_t *>(kCutsceneProcAddr) != 0) return false;
+		if (HWND hwnd = *reinterpret_cast<const HWND *>(kHwndAddr)) {
 			if (IsIconic(hwnd)) return false;
-			HWND fg = GetForegroundWindow();
-			if (fg && fg != hwnd) {
-				DWORD fgPid = 0;
-				GetWindowThreadProcessId(fg, &fgPid);
+			if (HWND fg = GetForegroundWindow(); fg && fg != hwnd) {
+				DWORD fgPid = 0; GetWindowThreadProcessId(fg, &fgPid);
 				if (fgPid != GetCurrentProcessId()) return false;
 			}
 		}
-		if (reinterpret_cast<CamGetFadeStatusFn>(kCamGetFadeStatusFn)(reinterpret_cast<void *>(kTheCameraObj)) == 2)
-			return false;
+		if (reinterpret_cast<CamGetFadeStatusFn>(kCamGetFadeStatusFn)(reinterpret_cast<void *>(kTheCameraObj)) == 2) return false;
 		if (*reinterpret_cast<const uint16_t *>(kPad0Addr + 0x10Eu) != 0) return false;
-		if (mc::IsGtaInputLocked() ||
-		    mc::input::RawInputThread::Instance().IsAnyCursorVisible() ||
-		    mc::input::Camera1000Hz::Instance().IsPadMouseBlocked())
-			return false;
+		if (mc::IsGtaInputLocked() || mc::input::RawInputThread::Instance().IsAnyCursorVisible() ||
+		    mc::input::Camera1000Hz::Instance().IsPadMouseBlocked()) return false;
 		const uint8_t *ped = GetLocalPlayerPed();
 		if (!ped || !(*reinterpret_cast<const float *>(ped + 0x540) > 0.0f)) return false;
-		if (!allowVehicle) {
-			const uint32_t flags = *reinterpret_cast<const uint32_t *>(ped + 0x46C);
-			const void *veh = *reinterpret_cast<void *const *>(ped + 0x58C);
-			if (((flags & 0x100u) != 0u) && (veh != nullptr)) return false;
-		}
+		if (!allowVehicle && ((*reinterpret_cast<const uint32_t *>(ped + 0x46C) & 0x100u) != 0u) &&
+		    (*reinterpret_cast<void *const *>(ped + 0x58C) != nullptr)) return false;
 		return true;
-	} __except (EXCEPTION_EXECUTE_HANDLER) {
-		return false;
-	}
+	} __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool IsLocalPedSwimmingOnFoot()
@@ -635,6 +623,28 @@ void SyncLocalRootsPreRender(bool hasVeh)
 		SyncEntityRootLtm(p);
 		if (hasVeh) SyncEntityRootLtm(GetLocalOrContactVeh(p));
 	} __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+bool CheckTeleportOrAreaStreamGrace(int64_t nowQpc)
+{
+	__try {
+		const int32_t area = *reinterpret_cast<const int32_t *>(0x00B72914u);
+		if (const uint8_t *ped = GetLocalPlayerPed()) {
+			const float *mat = *reinterpret_cast<const float *const *>(ped + 0x14);
+			const float *p   = (mat && reinterpret_cast<uintptr_t>(mat) >= 0x10000u) ? (mat + 12) : reinterpret_cast<const float *>(ped + 0x04);
+			if (g_hasLastPedPos) {
+				const float dx = p[0] - g_lastPedPos[0], dy = p[1] - g_lastPedPos[1], dz = p[2] - g_lastPedPos[2];
+				if ((dx * dx + dy * dy + dz * dz) > 225.0f || area != g_lastCurrArea) {
+					g_streamGraceUntilQpc = nowQpc + (g_qpcFreq * 1500LL) / 1000LL;
+					g_slowIdleLatch = false; g_slowIdleStreak = 0u; g_cpuBoundPed = false;
+				}
+			}
+			g_lastPedPos[0] = p[0]; g_lastPedPos[1] = p[1]; g_lastPedPos[2] = p[2];
+			g_lastCurrArea = area; g_hasLastPedPos = true;
+		}
+		if (nowQpc >= g_streamGraceUntilQpc) return false;
+		return (*reinterpret_cast<const int32_t *>(0x008E4CB8u) > 0) || ((g_streamGraceUntilQpc - nowQpc) > (g_qpcFreq * 1200LL) / 1000LL);
+	} __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 void RunSimOnlyIdle()
@@ -738,10 +748,14 @@ void __cdecl HookedIdle(void *param)
 	} else if (g_lastFullIdleDurQpc > 0 && g_lastFullIdleDurQpc < (g_qpcFreq * 9500LL) / 1000000LL) {
 		g_slowIdleStreak = 0u; if (g_fastIdleStreak < 255u && ++g_fastIdleStreak >= 15u) g_slowIdleLatch = false;
 	}
+	const bool streamGrace = CheckTeleportOrAreaStreamGrace(now0);
+	const bool canSubDown  = !streamGrace && CanRunSubtickNow(false);
+	const bool canSubPed   = !streamGrace && CanRunSubtickNow(true);
+	if (!canSubPed) { g_slowIdleLatch = false; g_slowIdleStreak = 0u; g_cpuBoundPed = false; }
 	const bool forcedLowTick = (effPedHz > 0u) && (simHz > 0u) && (simHz < effPedHz);
 	const bool worldSlow = forcedLowTick || (effPedHz > effBaseHz) || g_cpuBoundPed || WasWorldBudgetClampedRecently() || g_slowIdleLatch;
-	const bool modeDown    = wantDown && CanRunSubtickNow(false);
-	const bool modePedTick = !modeDown && (param != nullptr) && (effPedHz > 0u) && worldSlow && CanRunSubtickNow(true);
+	const bool modeDown    = wantDown && canSubDown;
+	const bool modePedTick = !modeDown && (param != nullptr) && (effPedHz > 0u) && worldSlow && canSubPed;
 	if (!modeDown && !modePedTick) {
 		const bool wasActive = (g_subtickActive != 0);
 		if (wasActive) InterlockedExchange(&g_subtickExiting, 1);
@@ -768,35 +782,20 @@ void __cdecl HookedIdle(void *param)
 	InterlockedExchange(&g_subtickClampDuck, (modeDown || (modePedTick && targetSimHz > 100u)) ? 1 : 0);
 	if (g_gpEventRechainCount < 8) {
 		const uintptr_t curGp = ReadRel32Target(kCallGameProcessEvent, 0xE8u);
-		if (curGp != 0 && curGp != reinterpret_cast<uintptr_t>(&GuardGameProcessEvent)) {
-			++g_gpEventRechainCount;
-			InstallGpEventGuard();
-		}
+		if (curGp != 0 && curGp != reinterpret_cast<uintptr_t>(&GuardGameProcessEvent)) { ++g_gpEventRechainCount; InstallGpEventGuard(); }
 	}
-
 	const int64_t renderInterval = g_qpcFreq / static_cast<int64_t>(renderSubmitHz);
-	const int64_t minSafeTicks   = (g_qpcFreq * kMinSafeSimUs) / 1000000LL;
-	const int64_t renderHeadroom = (g_qpcFreq * kRenderHeadroomUs) / 1000000LL;
-	const int64_t simInterval    = (std::max)(minSafeTicks, g_qpcFreq / static_cast<int64_t>(targetSimHz));
-	const int64_t gridInterval   = (std::min)(simInterval, renderInterval);
+	const int64_t minSafeTicks = (g_qpcFreq * kMinSafeSimUs) / 1000000LL, renderHeadroom = (g_qpcFreq * kRenderHeadroomUs) / 1000000LL;
+	const int64_t simInterval = (std::max)(minSafeTicks, g_qpcFreq / static_cast<int64_t>(targetSimHz));
+	const int64_t gridInterval = (std::min)(simInterval, renderInterval);
 
-	if (g_nextSimQpc == 0 || g_nextRenderQpc == 0) {
-		g_nextSimQpc = now0;
-		g_nextRenderQpc = now0;
-		g_simTicksSinceRender = 0;
-	}
-
+	if (g_nextSimQpc == 0 || g_nextRenderQpc == 0) { g_nextSimQpc = now0; g_nextRenderQpc = now0; g_simTicksSinceRender = 0; }
 	const int64_t lastTimerQpc = (g_lastTimerUpdateQpc > g_lastTickQpc) ? g_lastTimerUpdateQpc : g_lastTickQpc;
 	const int maxSubticks = (std::min)(64, (std::max)(2, static_cast<int>(targetSimHz / renderSubmitHz) + 2));
 	int64_t nextSimAt = g_nextSimQpc;
-	if (lastTimerQpc > 0 && nextSimAt < lastTimerQpc + minSafeTicks)
-		nextSimAt = lastTimerQpc + minSafeTicks;
+	if (lastTimerQpc > 0 && nextSimAt < lastTimerQpc + minSafeTicks) nextSimAt = lastTimerQpc + minSafeTicks;
 	if (nextSimAt < now0) nextSimAt = now0;
-
-	// Unified uniform-cadence tick grid: EVERY tick (origIdle + subtick) fires on gridInterval (zero sawtooth / 0.69x FV skew).
-	const bool dueForRender =
-		(nextSimAt + gridInterval / 2LL >= g_nextRenderQpc) ||
-		(g_simTicksSinceRender >= maxSubticks);
+	const bool dueForRender = (nextSimAt + gridInterval / 2LL >= g_nextRenderQpc) || (g_simTicksSinceRender >= maxSubticks);
 
 	if (nextSimAt > now0) PacerWaitUntil(nextSimAt);
 	if (dueForRender) {

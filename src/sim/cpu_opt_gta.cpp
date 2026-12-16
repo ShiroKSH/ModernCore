@@ -417,13 +417,11 @@ struct ModelInfoHashIndex {
 	static constexpr uint32_t kHashMask = kHashSize - 1u;
 	static constexpr int32_t  kEmpty    = -1;
 
-	void *const *ptrs       = nullptr;
-	int32_t      limit      = 20000;
-	int32_t      indexedMax = -1;
-	DWORD        lastBuild  = 0;
-	bool         built      = false;
+	void *const *ptrs  = nullptr;
+	int32_t      limit = 20000;
+	bool         built = false;
 	std::vector<int32_t> head;       // [kHashSize] -> first model index in bucket
-	std::vector<int32_t> nextInBkt;  // [indexedMax+1] -> next model index in bucket
+	std::vector<int32_t> nextInBkt;  // [limit] -> next model index in bucket
 
 	static inline uint32_t ReadKey(const void *mi)
 	{
@@ -438,14 +436,29 @@ struct ModelInfoHashIndex {
 		return k & kHashMask;
 	}
 
-	void Rebuild(int32_t maxNeeded)
+	void SyncLiveTableMeta()
 	{
-		const int32_t cap = (std::max)(limit, maxNeeded + 1);
-		if (cap <= 0 || cap > 524288)
-			return;
+		const auto *pMov = reinterpret_cast<const uint8_t *>(0x004C5A40u);
+		if (pMov[0] == 0x8Bu && pMov[1] == 0x04u && pMov[2] == 0x8Du) {
+			uintptr_t arrAddr = 0; memcpy(&arrAddr, pMov + 3, 4);
+			if (arrAddr >= 0x10000u && reinterpret_cast<void *const *>(arrAddr) != ptrs) {
+				ptrs = reinterpret_cast<void *const *>(arrAddr); built = false;
+			}
+		}
+		const auto *pCmp = reinterpret_cast<const uint8_t *>(0x004C59D1u);
+		if (pCmp[0] == 0x81u && pCmp[1] == 0xF9u) {
+			int32_t lim = 0; memcpy(&lim, pCmp + 2, 4);
+			if (lim >= 20000 && lim <= 524288 && lim != limit) { limit = lim; built = false; }
+		}
+	}
+
+	void Rebuild()
+	{
+		SyncLiveTableMeta();
+		const int32_t cap = limit;
+		if (!ptrs || cap <= 0 || cap > 524288) return;
 		head.assign(kHashSize, kEmpty);
 		nextInBkt.assign(static_cast<size_t>(cap), kEmpty);
-		// Insert in reverse index order so bucket chains iterate in ascending model index order (matches vanilla!).
 		for (int32_t i = cap - 1; i >= 0; --i) {
 			const void *mi = ptrs[i];
 			if (!mi) continue;
@@ -453,46 +466,31 @@ struct ModelInfoHashIndex {
 			nextInBkt[static_cast<size_t>(i)] = head[b];
 			head[b] = i;
 		}
-		indexedMax = cap - 1;
-		lastBuild  = GetTickCount();
-		built      = true;
+		built = true;
 	}
 
 	void *LookupRange(uint32_t key, int32_t minIdx, int32_t maxIdx, int32_t *outIdx)
 	{
-		if (minIdx > maxIdx || maxIdx < 0)
-			return nullptr;
+		if (!built) Rebuild();
+		if (!ptrs || limit <= 0) return nullptr;
 		if (minIdx < 0) minIdx = 0;
-
-		if (!built || maxIdx > indexedMax)
-			Rebuild(maxIdx);
-
-		auto probe = [&]() -> void * {
-			if (!built) return nullptr;
-			int32_t idx = head[HashKey(key)];
-			while (idx != kEmpty) {
-				if (idx >= minIdx && idx <= maxIdx) {
+		const int32_t hi = (std::min)(maxIdx, limit - 1);
+		if (minIdx > hi) return nullptr;
+		if (built && static_cast<int32_t>(nextInBkt.size()) >= limit) {
+			for (int32_t idx = head[HashKey(key)]; idx != kEmpty; idx = nextInBkt[static_cast<size_t>(idx)]) {
+				if (idx >= minIdx && idx <= hi) {
 					void *mi = ptrs[idx];
-					if (mi && ReadKey(mi) == key) {
-						if (outIdx) *outIdx = idx;
-						return mi;
-					}
+					if (mi && ReadKey(mi) == key) { if (outIdx) *outIdx = idx; return mi; }
 				}
-				if (idx > maxIdx)
-					break; // Ascending chain order: no further entry can satisfy idx <= maxIdx.
-				idx = nextInBkt[static_cast<size_t>(idx)];
+				if (idx > hi) break;
 			}
-			return nullptr;
-		};
-
-		if (void *hit = probe())
-			return hit;
-
-		// Coherency guard: if models were added dynamically since last build (>2s ago), rebuild once & re-probe.
-		const DWORD now = GetTickCount();
-		if (!built || (now - lastBuild) >= 2000u) {
-			Rebuild((std::max)(limit - 1, maxIdx));
-			return probe();
+		}
+		// Exact coherent fallback on hash miss (zero blind window for dynamically added/replaced models).
+		SyncLiveTableMeta();
+		const int32_t liveHi = (std::min)(maxIdx, limit - 1);
+		for (int32_t i = minIdx; i <= liveHi; ++i) {
+			void *mi = ptrs[i];
+			if (mi && ReadKey(mi) == key) { Rebuild(); if (outIdx) *outIdx = i; return mi; }
 		}
 		return nullptr;
 	}
