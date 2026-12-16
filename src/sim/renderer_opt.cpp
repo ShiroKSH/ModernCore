@@ -81,7 +81,6 @@ constexpr uintptr_t kNoOfInvisEnts        = 0xB7683Cu;
 constexpr uintptr_t kNoOfVisEnts          = 0xB76844u;
 constexpr uintptr_t kInSectorPoly         = 0xB76850u;
 constexpr uintptr_t kLoadingPriority      = 0xB76851u;
-constexpr uintptr_t kLodRenderListPtr     = 0xB745D0u;
 constexpr uintptr_t kScanLists            = 0xC8E0C8u;
 constexpr uintptr_t kDisableStreaming     = 0x9654B0u;
 constexpr uintptr_t kNumModelsRequested   = 0x8E4CB8u;
@@ -409,11 +408,7 @@ int __cdecl HkSetupBigBuildingVisibility(uint8_t *ent, float *outDist)
 		if (lod)
 			++(*reinterpret_cast<uint8_t *>(lod + 0x35));
 		if (*(ent + 0x34) > 1u) {
-			auto **lodList = reinterpret_cast<uint8_t **>(kLodRenderListPtr);
-			uint8_t *slot = *lodList;
-			*reinterpret_cast<uint8_t **>(slot) = ent;
-			*reinterpret_cast<float *>(slot + 4) = dist;
-			*lodList = slot + 8;
+			reinterpret_cast<AddToLodRenderFn>(kFnAddToLodRenderList)(ent, dist);
 		} else {
 			*(ent + 0x35) = 0;
 		}
@@ -914,8 +909,16 @@ void InstallRendererOpt(bool retainedReady)
 		0x85, 0xC0, 0x0F, 0x8C
 	};
 	static constexpr uint8_t kSigLodOp[3] = { 0x8D, 0x14, 0x95 };
+	static constexpr uint8_t kSigLodCmpX[3] = { 0x83, 0xF9, 0x1E }; // cmp ecx, 30
+	static constexpr uint8_t kSigLodCmpY[3] = { 0x83, 0xF8, 0x1E }; // cmp eax, 30
+	static constexpr uint8_t kSigLodMul[3]  = { 0x6B, 0xD2, 0x1E }; // imul edx, edx, 30
+	static constexpr uint8_t kSigLodOffX[3] = { 0x83, 0xC1, 0xF1 }; // add ecx, -15
+	static constexpr uint8_t kSigLodOffY[3] = { 0x83, 0xC0, 0xF1 }; // add eax, -15
 	bool okScanBig = false;
 	if (okBigVis && SafeMatch(kScanBigBuildingList, kSigScanBig, sizeof(kSigScanBig)) &&
+	    SafeMatch(0x554B28u, kSigLodCmpX, 3) && SafeMatch(0x554B31u, kSigLodCmpY, 3) &&
+	    SafeMatch(0x554B3Bu, kSigLodMul, 3)  && SafeMatch(0x554B41u, kSigLodOffX, 3) &&
+	    SafeMatch(0x554B48u, kSigLodOffY, 3) &&
 	    SafeMatch(0x554B54u, kSigLodOp, 3) && IsReadableRange(reinterpret_cast<const void *>(0x554C16u), 1)) {
 		const uint8_t opL = *reinterpret_cast<const uint8_t *>(0x554C16u);
 		if (opL == 0xBFu || opL == 0xB7u) {
