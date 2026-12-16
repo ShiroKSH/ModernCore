@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Softik Inquisitor (@softik_inquisitor) - All Rights Reserved. Proprietary. No copy/mod/redistribution/bundling/AI training (see LICENSE).
 #include "d3d11_device9.h"
 #include "../core/config.h"
+#include "../core/debug_diag.h"
 #include "../core/log.h"
 #include "../core/sentinel.h"
 
@@ -508,13 +509,18 @@ bool D3D11Presenter::ReadbackFrontBufferToCpu(ID3D11Texture2D *mainColorTex, uin
 	return ctx.ok;
 }
 
-bool ProxyD3D11Device9::ReadbackBufferToCpu(ID3D11Buffer *buf, uint32_t size, uint64_t mainCmdWriteFrame,
+bool ProxyD3D11Device9::ReadbackBufferToCpu(ID3D11Buffer *buf, uint32_t size, const uint64_t *pMainCmdWriteFrame,
                                             std::vector<uint8_t> &outCpu)
 {
 	outCpu.resize(size, 0u);
 	if (!buf || size == 0u) return false;
+	ApiLockGuard lock(&m_apiLock);
 	const bool isSim = (__readfsdword(0x24u) == m_simThreadId);
-	if (isSim) DrainAsyncUploads();
+	if (isSim) {
+		DrainAsyncUploads();
+		if (m_savedMainCmd || m_offscreenDirty) AbortOffscreenIsoToMain();
+	}
+	Diag().readbackCnt.fetch_add(1u, std::memory_order_relaxed);
 
 	struct BufRbCtx {
 		ID3D11Buffer *src;
@@ -526,16 +532,23 @@ bool ProxyD3D11Device9::ReadbackBufferToCpu(ID3D11Buffer *buf, uint32_t size, ui
 	auto doCopy = [](void *u, ID3D11Device *dev, ID3D11DeviceContext *dctx) {
 		auto *c = static_cast<BufRbCtx *>(u);
 		if (!dev || !dctx || !c->src || !c->dst || c->size == 0u) return;
+		D3D11_BUFFER_DESC srcDesc{};
+		c->src->GetDesc(&srcDesc);
+		const uint32_t copyBytes = (std::min)(c->size, srcDesc.ByteWidth);
+		if (copyBytes == 0u) return;
+		// Match srcDesc.ByteWidth (16-byte rounded) and copy explicit [0..copyBytes) via CopySubresourceRegion:
+		// D3D11 CopyResource silently NO-OPs when staging ByteWidth != src ByteWidth, returning VRAM garbage!
 		D3D11_BUFFER_DESC bd{};
-		bd.ByteWidth      = c->size;
+		bd.ByteWidth      = (copyBytes + 15u) & ~15u;
 		bd.Usage          = D3D11_USAGE_STAGING;
 		bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 		ID3D11Buffer *stg = nullptr;
 		if (FAILED(dev->CreateBuffer(&bd, nullptr, &stg)) || !stg) return;
-		dctx->CopyResource(stg, c->src);
+		D3D11_BOX srcBox{ 0u, 0u, 0u, copyBytes, 1u, 1u };
+		dctx->CopySubresourceRegion(stg, 0u, 0u, 0u, 0u, c->src, 0u, &srcBox);
 		D3D11_MAPPED_SUBRESOURCE ms{};
 		if (SUCCEEDED(dctx->Map(stg, 0, D3D11_MAP_READ, 0, &ms)) && ms.pData) {
-			memcpy(c->dst, ms.pData, c->size);
+			memcpy(c->dst, ms.pData, copyBytes);
 			dctx->Unmap(stg, 0);
 			c->ok = true;
 		}
@@ -543,7 +556,8 @@ bool ProxyD3D11Device9::ReadbackBufferToCpu(ID3D11Buffer *buf, uint32_t size, ui
 	};
 
 	const uint64_t curFrame = m_frameId.load(std::memory_order_relaxed);
-	const bool needFlush = isSim && !m_savedMainCmd && (mainCmdWriteFrame == curFrame) &&
+	const uint64_t writeFrm = pMainCmdWriteFrame ? *pMainCmdWriteFrame : curFrame;
+	const bool needFlush = isSim && !m_savedMainCmd && (writeFrm == curFrame) &&
 	                       m_curCmd && m_curCmd->CmdBytes() > 0u && m_curSlot >= 0;
 	if (needFlush) {
 		const bool canPreserve = !m_mainColorDirtyThisFrame && !m_emittedRetainedThisFrame;

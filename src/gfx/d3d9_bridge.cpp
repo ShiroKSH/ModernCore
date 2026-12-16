@@ -826,8 +826,8 @@ bool UnicodeStartsWithNoCase(const LdrUnicodeString *u, const wchar_t *prefix)
 }
 
 static constexpr const wchar_t *kCaptureDllsW[] = {
-	L"graphics-hook32.dll", L"DiscordHook.dll", L"RTSSHooks.dll",
-	L"GameOverlayRenderer.dll", L"OWClient.dll", L"medal-hook32.dll", L"bdcam.dll"
+	L"graphics-hook32.dll", L"DiscordHook.dll", L"RTSSHooks.dll", L"GameOverlayRenderer.dll",
+	L"OWClient.dll", L"medal-hook32.dll", L"bdcam.dll", L"bdcam32.dll", L"action_x86.dll", L"fraps32.dll", L"dxtorycore.dll"
 };
 std::atomic<bool> g_hasCaptureDll{ false };
 

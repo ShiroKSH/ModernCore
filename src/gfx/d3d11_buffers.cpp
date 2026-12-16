@@ -78,8 +78,8 @@ HRESULT STDMETHODCALLTYPE D11VertexBuffer9::Lock(UINT Offset, UINT SizeToLock, v
 		                          (((Flags & D3DLOCK_READONLY) != 0 && m_everUploaded) ||
 		                           (overlaps && (Flags & D3DLOCK_DISCARD) == 0));
 		if (needPreserve) {
-			m_dev->ReadbackBufferToCpu(m_buf, m_desc.Size, m_mainCmdWriteFrame, m_cpuBuf);
-			m_keepCpuShadow = true;
+			if (m_dev->ReadbackBufferToCpu(m_buf, m_desc.Size, &m_mainCmdWriteFrame, m_cpuBuf))
+				m_keepCpuShadow = true;
 		} else {
 			m_cpuBuf.resize(m_desc.Size, 0);
 		}
@@ -299,8 +299,8 @@ HRESULT STDMETHODCALLTYPE D11IndexBuffer9::Lock(UINT Offset, UINT SizeToLock, vo
 		                          (((Flags & D3DLOCK_READONLY) != 0 && m_everUploaded) ||
 		                           (overlaps && (Flags & D3DLOCK_DISCARD) == 0));
 		if (needPreserve) {
-			m_dev->ReadbackBufferToCpu(m_buf, m_desc.Size, m_mainCmdWriteFrame, m_cpuBuf);
-			m_keepCpuShadow = true;
+			if (m_dev->ReadbackBufferToCpu(m_buf, m_desc.Size, &m_mainCmdWriteFrame, m_cpuBuf))
+				m_keepCpuShadow = true;
 		} else {
 			m_cpuBuf.resize(m_desc.Size, 0);
 		}
