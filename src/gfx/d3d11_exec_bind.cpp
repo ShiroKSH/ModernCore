@@ -121,7 +121,7 @@ void D3D11Executor::BindIaDrawState(ID3D11Buffer *const *vbs, const UINT *stride
 	}
 }
 
-void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff)
+void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMITIVETYPE primType, uint32_t primCount)
 {
 	D3DVERTEXELEMENT9 fvfElems[16];
 	const D3DVERTEXELEMENT9 *elems = nullptr;
@@ -312,7 +312,7 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff)
 			}
 			m_dirtyFlags &= ~0x0020u;
 		}
-		if (!prepSkip) BindCustomVsReproj(isReplay);
+		if (!prepSkip) BindCustomVsReproj(isReplay, false, primCount);
 		if (m_recordingReplayCl && m_clAbort) return;
 		if (!isReplay && !m_preserveReplayActive && m_curCustVsRingCount > 0u) {
 			recCb.vsFirst = m_curCustVsRingFirst;
@@ -340,9 +340,11 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff)
 			m_dirtyFlags   |= 0x0002u;
 		}
 		// Only override view with live 1000 Hz camera when rendering 3D perspective directly to main backbuffer
-		// (never hijack offscreen 3D RTs like SA-MP TextDrawSetPreviewModel or mirrors).
+		// (never hijack offscreen 3D RTs, and keep flat simView-aligned sky gradient curtains fullscreen!).
 		const bool onMainRt = (!m_execMainRtv || m_curRtv == m_execMainRtv);
-		const bool useLiveView = (!isRhw && (onMainRt || m_world2d.MatchesMain3DCam(m_curRtW, m_curRtH, m_view, m_proj)) &&
+		const bool isFlatSkyGrad = (!m_rs[D3DRS_ZENABLE] && !m_rs[D3DRS_ZWRITEENABLE] && !m_rs[D3DRS_LIGHTING] &&
+		                            !m_texRes[0] && primType == D3DPT_TRIANGLELIST && primCount > 0u && primCount <= 16u);
+		const bool useLiveView = (!isRhw && !isFlatSkyGrad && (onMainRt || m_world2d.MatchesMain3DCam(m_curRtW, m_curRtH, m_view, m_proj)) &&
 		                          m_replayLiveView && IsPerspective3DProj(m_proj) && !IsIdentityMat(m_view));
 		m_boundFfpUsedLiveView = useLiveView;
 

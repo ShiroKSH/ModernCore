@@ -568,11 +568,11 @@ void Camera1000Hz::PublishSimView(const D3DMATRIX &simView, const D3DMATRIX &sim
 			const float dlz = next.localOffCurr[2] - m_prevSnap.localOffCurr[2];
 			dLoc2 = dlx * dlx + dly * dly + dlz * dlz;
 		}
-		// Snap only on genuine teleports (> 12m/tick), > 150deg cuts, flipRight, or real mode/target switches (filter GTA |BetaDiff|>0.3 rad justSwitched).
-		const bool hardJustSwitched = probe.justSwitched && !smoothAimBlend &&
-			(!sameMode || (dYawAbs > 1.35f && abs(m_tickConsumedDx) < 4) || dLoc2 > 6.25f);
+		// Snap only on genuine teleports (> 12m/tick), unexplained >150deg cuts, flipRight, or real mode/target switches.
+		const bool hardJustSwitched = probe.justSwitched && !smoothAimBlend && (!sameMode || (dYawAbs > 1.35f && abs(m_tickConsumedDx) < 4) || dLoc2 > 6.25f);
+		const float expYaw = (!m_prevSnap.mouseIgnored && abs(m_tickConsumedDx) >= 8) ? (static_cast<float>(m_tickConsumedDx) * m_prevSnap.scaleYaw * ((m_prevSnap.fovScale > 0.05f) ? m_prevSnap.fovScale : next.fovScale) * m_prevSnap.liveMouseGain) : 0.0f;
 		if ((dx * dx + dy * dy + dz * dz) > 144.0f) snapMask |= 0x01u;
-		if (dYawAbs > 2.62f || (dYawAbs > 1.30f && abs(m_tickConsumedDx) < 8)) snapMask |= 0x02u;
+		if (fabsf(WrapPi((next.currYaw - m_prevSnap.currYaw) - expYaw)) > 2.62f || (dYawAbs > 1.30f && abs(m_tickConsumedDx) < 8)) snapMask |= 0x02u;
 		if (dPitAbs > 1.8f) snapMask |= 0x04u; if (next.flipRight != m_prevSnap.flipRight) snapMask |= 0x08u;
 		if (hardJustSwitched)                       snapMask |= 0x10u;
 		if (!smoothAimBlend && !sameMode)           snapMask |= sameTarget ? 0x20u : 0x40u;
@@ -696,7 +696,7 @@ void Camera1000Hz::PublishSimView(const D3DMATRIX &simView, const D3DMATRIX &sim
 	const bool camMovedAng = (fabsf(actualDYaw) > 1e-4f || fabsf(actualDPitch) > 1e-4f);
 	const bool allowCamStillIgnore = !probe.inTransition && !m_prevInTransition && (prevMouseGain >= 0.05f);
 	const bool explLock = m_uiCursorActive.load(std::memory_order_relaxed) || m_padMouseBlocked.load(std::memory_order_relaxed) || mc::IsGtaInputLocked();
-	if (explLock || camMovedAng || !allowCamStillIgnore) m_camStillIgnored = false;
+	if (explLock || camMovedAng || next.snapped || !allowCamStillIgnore) m_camStillIgnored = false;
 	else if (rawMoved) m_camStillIgnored = true;
 	next.mouseIgnored = explLock || m_camStillIgnored;
 	int32_t curRawX = next.baseRawX, curRawY = next.baseRawY;
@@ -711,7 +711,7 @@ void Camera1000Hz::PublishSimView(const D3DMATRIX &simView, const D3DMATRIX &sim
 	if (!next.snapped && !m_prevSnap.mouseIgnored && RawInputThread::Instance().IsRunning()) {
 		float minPit = -1.45f, maxPit = 1.45f;
 		GetModePitchLimits(m_prevSnap.mode, m_prevSnap.currPitch, minPit, maxPit);
-		predDYaw = (std::clamp)(static_cast<float>(consumedDx) * prevScaleYaw * prevFovScale * prevMouseGain, -3.0f, 3.0f);
+		predDYaw = (std::clamp)(static_cast<float>(consumedDx) * prevScaleYaw * prevFovScale * prevMouseGain, -12.56f, 12.56f);
 		float rawPredPit = (std::clamp)(static_cast<float>(consumedDy) * prevScalePitch * prevFovScale * prevMouseGainPitch, -0.9f, 0.9f);
 		if ((m_prevSnap.pitchClampDir > 0 && rawPredPit > 0.0f) || (m_prevSnap.pitchClampDir < 0 && rawPredPit < 0.0f))
 			rawPredPit = 0.0f;
@@ -888,7 +888,7 @@ bool Camera1000Hz::BuildLiveView(D3DMATRIX &outView, float &outSubTickAlpha, flo
 			liveDYaw = WrapPi(ey - sub.tr.baseEvalYaw) + eDec * sub.tr.entryYawOff; liveDPitch = (ep - sub.tr.baseEvalPitch) + eDec * sub.tr.entryPitchOff;
 		}
 	} else if (rawLiveOk && (cMGain > 1e-4f || cMGainP > 1e-4f)) {
-		liveDYaw   = (std::clamp)(liveDxF * cScYaw * (cFovSc * cMGain),  -3.0f, 3.0f);
+		liveDYaw   = (std::clamp)(liveDxF * cScYaw * (cFovSc * cMGain),  -12.56f, 12.56f);
 		liveDPitch = (std::clamp)(liveDyF * cScPit * (cFovSc * cMGainP), -0.9f, 0.9f);
 	}
 

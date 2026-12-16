@@ -417,7 +417,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			const bool targetsMain = c.rtv ? (c.rtv == mainRtv) : (m_curRtv == effectiveMainRtv);
 			if (!mtInfo.reusesOffscreenRt && isReplay && mainRtv && !targetsMain) break;
 			if (m_prepSkipDraw && targetsMain) {
-				if ((c.flags & D3DCLEAR_TARGET) || (directToBb && !mtInfo.clearsColorFirst)) didDirectColorClear = true;
+				if ((c.flags & D3DCLEAR_TARGET) || ((directToBb || isReplay) && !mtInfo.clearsColorFirst)) didDirectColorClear = true;
 				if ((c.flags & D3DCLEAR_ZBUFFER) && m_retainedReady) m_retained.InvalidateHiZ();
 				break;
 			}
@@ -443,7 +443,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 				}
 				m_ctx->ClearRenderTargetView(clearRtv, col);
 				if (targetsMain) didDirectColorClear = true;
-			} else if (directToBb && targetsMain && !mtInfo.clearsColorFirst && !didDirectColorClear && effectiveMainRtv) {
+			} else if ((directToBb || isReplay) && targetsMain && !mtInfo.clearsColorFirst && !didDirectColorClear && effectiveMainRtv) {
 				static constexpr float kBlack[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 				m_ctx->ClearRenderTargetView(effectiveMainRtv, kBlack);
 				didDirectColorClear = true;
@@ -654,7 +654,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 					if (dp->vertCount == 0u) break;
 					if (m_hudCapturing) m_hudLayers[m_hudCaptureIdx].tileMask |= dp->tileMask;
 					++passDrawCnt;
-					BindPipelineForDraw(true, cmdOff);
+					BindPipelineForDraw(true, cmdOff, static_cast<D3DPRIMITIVETYPE>(dp->primType), dp->primCount);
 					if (m_recordingReplayCl && m_clAbort) break;
 					const bool w2d = (dp->tagBaseIdx != UINT32_MAX);
 					UINT str = dp->stride, off = w2d ? (dp->baseVert * dp->stride) : 0u;
@@ -683,7 +683,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			if (m_hudCapturing) m_hudLayers[m_hudCaptureIdx].tileMask = 0xFFFFFFFFu;
 			++passDrawCnt;
 			profPassthrough();
-			BindPipelineForDraw(isReplay, cmdOff);
+			BindPipelineForDraw(isReplay, cmdOff, c.primType, c.primCount);
 			if (m_recordingReplayCl && m_clAbort) break;
 			if (dumping) DumpDrawState("DrawPrim", c.primType, c.primCount, static_cast<int32_t>(c.startVertex), 0u, liveViewOverride != nullptr);
 			if (m_prepSkipDraw && m_curRtv == effectiveMainRtv) break;
@@ -728,7 +728,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 					}
 				}
 				profPassthrough();
-				BindPipelineForDraw(isReplay, cmdOff);
+				BindPipelineForDraw(isReplay, cmdOff, c.primType, c.primCount);
 				if (m_recordingReplayCl && m_clAbort) break;
 				const INT drawBv = fanUseUpVb ? static_cast<INT>(fanBaseV) : c.baseVertex;
 				if (dumping) DumpDrawState("DrawIdxFan", c.primType, c.primCount, drawBv, startI, liveViewOverride != nullptr);
@@ -748,7 +748,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 					if (m_hudCapturing) m_hudLayers[m_hudCaptureIdx].tileMask |= di->tileMask;
 					++passDrawCnt;
 					profPassthrough();
-					BindPipelineForDraw(true, cmdOff);
+					BindPipelineForDraw(true, cmdOff, c.primType, c.primCount);
 					if (m_recordingReplayCl && m_clAbort) break;
 					if (dumping) DumpDrawState("DrawIdxProm", c.primType, c.primCount, di->drawBaseV, di->startIdx, liveViewOverride != nullptr);
 					if (di->tagBaseIdx != UINT32_MAX && di->useUpVb) {
@@ -763,7 +763,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 				if (TryPromoteDynIndexedDraw(buf, cmdOff, c, repExecIdx, span)) {
 					++passDrawCnt;
 					profPassthrough();
-					BindPipelineForDraw(false, cmdOff);
+					BindPipelineForDraw(false, cmdOff, c.primType, c.primCount);
 					if (dumping) DumpDrawState("DrawIdxProm", c.primType, c.primCount, span.drawBaseV, span.startIdx, liveViewOverride != nullptr);
 					if (m_prepSkipDraw && m_curRtv == effectiveMainRtv) break;
 					if (span.tagBaseIdx != UINT32_MAX && span.useUpVb && liveViewOverride) {
@@ -777,7 +777,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			if (m_hudCapturing) m_hudLayers[m_hudCaptureIdx].tileMask = 0xFFFFFFFFu;
 			++passDrawCnt;
 			profPassthrough(c.primType == D3DPT_TRIANGLESTRIP);
-			BindPipelineForDraw(isReplay, cmdOff);
+			BindPipelineForDraw(isReplay, cmdOff, c.primType, c.primCount);
 			if (m_recordingReplayCl && m_clAbort) break;
 			if (dumping) DumpDrawState("DrawIndexed", c.primType, c.primCount, c.baseVertex, c.startIndex, liveViewOverride != nullptr);
 			if (m_prepSkipDraw && m_curRtv == effectiveMainRtv) break;
@@ -805,7 +805,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 				}
 			}
 			if (m_hudCapturing) m_hudLayers[m_hudCaptureIdx].tileMask |= tileMask;
-			profPassthrough(); BindPipelineForDraw(isReplay, cmdOff);
+			profPassthrough(); BindPipelineForDraw(isReplay, cmdOff, c.primType, c.primCount);
 			if (m_recordingReplayCl && m_clAbort) break;
 			if (dumping) DumpDrawState("DrawUP", c.primType, c.primCount, static_cast<int32_t>(baseV), 0u, liveViewOverride != nullptr);
 			if (m_prepSkipDraw && m_curRtv == effectiveMainRtv) break;
@@ -851,7 +851,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			if (c.primType == D3DPT_TRIANGLEFAN && iSrc && c.primCount > 0) {
 				++fanExpCnt; const uint32_t tris = (std::min)(c.primCount, kMaxFanTris);
 				if (!cachedUp) { UploadIndexedFanIndices(iSrc, tris, c.idxFmt, startI, rebaseSub); if (!isReplay && !keepReplay && m_upCacheValid) m_upCache.push_back({ cmdOff, baseV, startI, tileMask, tagBase }); }
-				profPassthrough(); BindPipelineForDraw(isReplay, cmdOff);
+				profPassthrough(); BindPipelineForDraw(isReplay, cmdOff, c.primType, c.primCount);
 				if (m_recordingReplayCl && m_clAbort) break;
 				if (dumping) DumpDrawState("DrawIdxUPFan", c.primType, c.primCount, drawBaseV, startI, liveViewOverride != nullptr);
 				if (m_prepSkipDraw && m_curRtv == effectiveMainRtv) break;
@@ -859,7 +859,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 				if (w2d) BindW2dTagVb(tagBase); m_ctx->DrawIndexed(tris * 3u, startI, drawBaseV); if (w2d) UnbindW2dTagVb();
 			} else {
 				if (!cachedUp) { UploadUpIndices(iSrc, c.idxBytes, c.idxFmt, startI, rebaseSub); if (!isReplay && !keepReplay && m_upCacheValid) m_upCache.push_back({ cmdOff, baseV, startI, tileMask, tagBase }); }
-				profPassthrough(); BindPipelineForDraw(isReplay, cmdOff);
+				profPassthrough(); BindPipelineForDraw(isReplay, cmdOff, c.primType, c.primCount);
 				if (m_recordingReplayCl && m_clAbort) break;
 				if (dumping) DumpDrawState("DrawIndexedUP", c.primType, c.primCount, drawBaseV, startI, liveViewOverride != nullptr);
 				if (m_prepSkipDraw && m_curRtv == effectiveMainRtv) break;

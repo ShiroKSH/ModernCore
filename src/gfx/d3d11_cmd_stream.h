@@ -496,7 +496,7 @@ private:
 	void SwitchGpuProfBucket(GpuProfBucket next);
 	void EndGpuProfFrame();
 	void ResetDefaultState();
-	void BindPipelineForDraw(bool isReplay, uint32_t cmdOff);
+	void BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMITIVETYPE primType = D3DPT_TRIANGLELIST, uint32_t primCount = 0u);
 	void BindIaDrawState(ID3D11Buffer *const *vbs, const UINT *strides, const UINT *offsets, UINT vbCount,
 	                     ID3D11Buffer *ib, DXGI_FORMAT ibFmt, D3D11_PRIMITIVE_TOPOLOGY topo);
 	void DumpDrawState(const char *opName, D3DPRIMITIVETYPE pt, uint32_t primCnt,
@@ -514,7 +514,7 @@ private:
 	ID3D11RasterizerState   *GetRasterizerState();
 	ID3D11SamplerState      *GetSamplerState(uint32_t stage);
 	ID3D11Buffer            *GetImmutableMetaCb(uint32_t a, uint32_t b, uint32_t c);
-	void                     BindCustomVsReproj(bool isReplay, bool forRhw = false);
+	void                     BindCustomVsReproj(bool isReplay, bool forRhw = false, uint32_t primCount = 0u);
 	void                     UploadVsReprojCb(ID3D11DeviceContext *ctx, ID3D11Buffer *dstCb, const D3DMATRIX &simView, const D3DMATRIX &simProj,
 	                                          const D3DMATRIX &liveView, float projScale, const D3DMATRIX *motionMat, uint32_t *outMaps);
 	ID3D11InputLayout       *GetInputLayout(const D3DVERTEXELEMENT9 *elems, uint64_t hash,

@@ -483,9 +483,9 @@ bool IsSupportedIm3DState(const mc::gfx::ProxyD3D11Device9::RetainedRenderStates
 		return false;
 	if (rs.zEnable && rs.zFunc != D3DCMP_LESSEQUAL && rs.zFunc != D3DCMP_LESS && rs.zFunc != D3DCMP_ALWAYS)
 		return false;
-	// Multi-stage or custom TSS (e.g. SkyGrad sky-dither mod using custom ColorOp/TexTransform/Stage1)
-	// falls back cleanly to ModernCore's full FFP / shader pipeline instead of multiplying raw grain.
-	if (hasTex && !rs.zEnable && !rs.zWrite)
+	// Flat no-depth sky curtains (SkyGrad textured or vanilla CClouds::RenderSkyPolys opaque untextured)
+	// stay on FFP 3D with simView so fast 1000Hz camera spins never rotate the sky off-screen into black bars.
+	if (!rs.zEnable && !rs.zWrite && (hasTex || !rs.alphaBlend))
 		return false;
 	if (rs.stage1ColorOp > D3DTOP_DISABLE)
 		return false;

@@ -328,7 +328,7 @@ void D3D11Executor::UploadVsReprojCb(ID3D11DeviceContext *ctx, ID3D11Buffer *dst
 	MapWriteDiscardCl(ctx, dstCb, cb, sizeof(cb), outMaps);
 }
 
-void D3D11Executor::BindCustomVsReproj(bool /*isReplay*/, bool forRhw)
+void D3D11Executor::BindCustomVsReproj(bool /*isReplay*/, bool forRhw, uint32_t primCount)
 {
 	if (!m_replayLiveView) {
 		if (m_cbVsReprojIdent && m_boundVsReprojCb != m_cbVsReprojIdent) { m_ctx->VSSetConstantBuffers(3, 1, &m_cbVsReprojIdent); m_boundVsReprojCb = m_cbVsReprojIdent; }
@@ -338,8 +338,9 @@ void D3D11Executor::BindCustomVsReproj(bool /*isReplay*/, bool forRhw)
 	const bool isIdV   = fabsf(m_view._11 - 1.0f) < 1e-4f && fabsf(m_view._22 - 1.0f) < 1e-4f &&
 	                     fabsf(m_view._33 - 1.0f) < 1e-4f && fabsf(m_view._41) < 1e-4f && fabsf(m_view._42) < 1e-4f && fabsf(m_view._43) < 1e-4f;
 	const bool isRealZTest = (m_rs[D3DRS_ZENABLE] != 0u) && (m_rs[D3DRS_ZWRITEENABLE] != 0u || m_rs[D3DRS_ZFUNC] != D3DCMP_ALWAYS);
-	const bool isSky3d = (!m_rs[D3DRS_ZENABLE] && !m_rs[D3DRS_ZWRITEENABLE] && (m_fvf == 0x142u || m_fvf == 0x102u) &&
-	                      (!m_curRtRes || m_texRes[0] != m_curRtRes));
+	// Only reproject genuine 3D skybox domes (>32 tris); never rotate flat simView-aligned sky gradient billboards (e.g. skygrad 6-tri quad)!
+	const bool isSky3d = (!m_rs[D3DRS_ZENABLE] && !m_rs[D3DRS_ZWRITEENABLE] && primCount > 32u &&
+	                      (m_fvf == 0x142u || m_fvf == 0x102u) && (!m_curRtRes || m_texRes[0] != m_curRtRes));
 	const bool onMainRt = (!m_execMainRtv || m_curRtv == m_execMainRtv);
 	const bool onMainCamOff = !onMainRt && m_world2d.MatchesMain3DCam(m_curRtW, m_curRtH, m_view, m_proj);
 	const bool want = (m_replayLiveView != nullptr) && (onMainRt || onMainCamOff) && isPersp && !isIdV &&
