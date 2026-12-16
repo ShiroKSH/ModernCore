@@ -788,17 +788,21 @@ void ProxyD3D11Device9::DeferTrimCpuBuf(D11Surface9 *surf, uint32_t bytes)
 	// Arizona LockRect(RO) checks never stall via ReadbackSurfaceToCpu), while capping total queued
 	// transient RAM at 96 MB (evicting only the oldest FIFO entries needed to fit).
 	constexpr uint64_t kMaxTransientBytes = 96ull * 1024ull * 1024ull;
-	size_t drop = 0;
-	while (m_pendingCpuTrimBytes + bytes > kMaxTransientBytes && drop < m_pendingCpuTrims.size()) {
-		auto &e = m_pendingCpuTrims[drop++];
-		if (e.surf) {
-			e.surf->TrimCpuBufIfTransient();
-			e.surf->ReleasePrivate();
+	if (m_pendingCpuTrimBytes + bytes > kMaxTransientBytes && !m_pendingCpuTrims.empty()) {
+		size_t write = 0;
+		for (size_t i = 0; i < m_pendingCpuTrims.size(); ++i) {
+			const PendingCpuTrim e = m_pendingCpuTrims[i];
+			const bool wantDrop = (m_pendingCpuTrimBytes + bytes > kMaxTransientBytes);
+			if (wantDrop && (!e.surf || e.surf->TryTrimCpuBufIfTransient(false))) {
+				if (e.surf) e.surf->ReleasePrivate();
+				m_pendingCpuTrimBytes = (m_pendingCpuTrimBytes >= e.bytes) ? (m_pendingCpuTrimBytes - e.bytes) : 0;
+			} else {
+				if (write != i) m_pendingCpuTrims[write] = e;
+				++write;
+			}
 		}
-		m_pendingCpuTrimBytes = (m_pendingCpuTrimBytes >= e.bytes) ? (m_pendingCpuTrimBytes - e.bytes) : 0;
+		m_pendingCpuTrims.resize(write);
 	}
-	if (drop > 0)
-		m_pendingCpuTrims.erase(m_pendingCpuTrims.begin(), m_pendingCpuTrims.begin() + drop);
 	surf->AddRefPrivate();
 	m_pendingCpuTrims.push_back({ surf, m_frameId.load(std::memory_order_relaxed), bytes });
 	m_pendingCpuTrimBytes += bytes;
@@ -816,15 +820,12 @@ void ProxyD3D11Device9::FlushPendingCpuTrims(uint64_t minAgeFrames)
 	uint64_t freedBytes = 0u;
 	size_t write = 0;
 	for (size_t i = 0; i < m_pendingCpuTrims.size(); ++i) {
-		auto &e = m_pendingCpuTrims[i];
+		const PendingCpuTrim e = m_pendingCpuTrims[i];
 		const bool canFree = !budgeted || (now >= e.frame + minAgeFrames &&
 		                                   freedCount < kMaxFreesPerFrame &&
 		                                   freedBytes < kMaxFreeBytesPerFrame);
-		if (canFree) {
-			if (e.surf) {
-				e.surf->TrimCpuBufIfTransient();
-				e.surf->ReleasePrivate();
-			}
+		if (canFree && (!e.surf || e.surf->TryTrimCpuBufIfTransient(!budgeted))) {
+			if (e.surf) e.surf->ReleasePrivate();
 			m_pendingCpuTrimBytes = (m_pendingCpuTrimBytes >= e.bytes) ? (m_pendingCpuTrimBytes - e.bytes) : 0;
 			++freedCount;
 			freedBytes += e.bytes;
@@ -834,6 +835,7 @@ void ProxyD3D11Device9::FlushPendingCpuTrims(uint64_t minAgeFrames)
 		}
 	}
 	m_pendingCpuTrims.resize(write);
+	if (m_pendingCpuTrims.empty()) m_pendingCpuTrimBytes = 0;
 }
 
 namespace {

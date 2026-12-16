@@ -208,7 +208,7 @@ public:
 	void AttachGpuShadowTex(ID3D11Texture2D *tex, ID3D11ShaderResourceView *srv,
 	                        bool pooled = false, DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN);
 	void EnsureCpuBuf(bool zeroInit = false);
-	void TrimCpuBufIfTransient();
+	bool TryTrimCpuBufIfTransient(bool forceDrop = false);
 	ID3D11RenderTargetView *EnsureRtv();
 
 	ID3D11Texture2D          *D3DTex() const { return m_tex; }

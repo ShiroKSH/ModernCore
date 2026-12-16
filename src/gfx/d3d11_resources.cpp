@@ -493,15 +493,16 @@ void D11Surface9::EnsureCpuBuf(bool zeroInit)
 	m_cpuPitch = static_cast<int>(pitch);
 }
 
-void D11Surface9::TrimCpuBufIfTransient()
+bool D11Surface9::TryTrimCpuBufIfTransient(bool forceDrop)
 {
-	m_trimQueued = false;
-	if (HasInflightUploads()) {
-		if (m_dev) { m_trimQueued = true; m_dev->DeferTrimCpuBuf(this, static_cast<uint32_t>(m_cpuBuf.size())); }
-		return;
+	if (!forceDrop && HasInflightUploads()) {
+		m_trimQueued = true;
+		return false;
 	}
+	m_trimQueued = false;
 	if ((m_desc.Usage & D3DUSAGE_DYNAMIC) == 0 && !m_isMainBB && !m_keepCpuBuf)
 		m_cpuBuf.clear();
+	return true;
 }
 
 HRESULT STDMETHODCALLTYPE D11Surface9::LockRect(D3DLOCKED_RECT *pLockedRect, CONST RECT *pRect, DWORD Flags)
