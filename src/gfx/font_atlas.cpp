@@ -922,15 +922,16 @@ D3DXProjVec3 *WINAPI hkVec3Project(D3DXProjVec3 *pOut, const D3DXProjVec3 *pV, c
 	D3DXProjVec3 *ret = g_origVec3Project[Slot](pOut, pV, pVp, pProj, pView, pWorld);
 	if (ret && pV && pProj && pView && fabsf(pProj->_34) > 0.5f && fabsf(pProj->_44) < 0.5f &&
 	    (!pVp || (pVp->Width >= 320u && pVp->Height >= 240u)) &&
-	    isfinite(ret->x) && isfinite(ret->y) && isfinite(ret->z) && ret->z >= 0.0f && ret->z <= 1.0f) {
+	    isfinite(ret->x) && isfinite(ret->y) && isfinite(ret->z) && ret->z > 1e-4f && ret->z < 1.0f) {
 		float wx = pV->x, wy = pV->y, wz = pV->z;
 		if (pWorld) {
 			wx = pV->x * pWorld->_11 + pV->y * pWorld->_21 + pV->z * pWorld->_31 + pWorld->_41;
 			wy = pV->x * pWorld->_12 + pV->y * pWorld->_22 + pV->z * pWorld->_32 + pWorld->_42;
 			wz = pV->x * pWorld->_13 + pV->y * pWorld->_23 + pV->z * pWorld->_33 + pWorld->_43;
 		}
-		if (isfinite(wx) && isfinite(wy) && isfinite(wz))
-			mc::retained::World2DAnchorCollector::Instance().RecordCalcScreenAnchor(wx, wy, wz, ret->x, ret->y, 1.0f);
+		const float clipW = (wx * pView->_13 + wy * pView->_23 + wz * pView->_33 + pView->_43) * pProj->_34;
+		if (isfinite(wx) && isfinite(wy) && isfinite(wz) && isfinite(clipW) && clipW > 0.35f)
+			mc::retained::World2DAnchorCollector::Instance().RecordCalcScreenAnchor(wx, wy, wz, ret->x, ret->y, clipW);
 	}
 	return ret;
 }

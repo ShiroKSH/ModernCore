@@ -238,6 +238,8 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 	const float fw = static_cast<float>(m_vpW), fh = static_cast<float>(m_vpH);
 	const float w = c.maxX - c.minX, h = c.maxY - c.minY;
 	if (w > 0.35f * fw || h > 0.25f * fh) return 0u;
+	if (isRhw && (w > 280.0f || h > 110.0f)) return 0u;
+	if (isVertsOnly && c.primCount <= 2u && (w > 96.0f || h > 96.0f)) return 0u;
 	const float cx = 0.5f * (c.minX + c.maxX), cy = 0.5f * (c.minY + c.maxY);
 	const bool inRadarCorner = (cx < 0.24f * fw && cy > 0.64f * fh);
 	const bool inTopRightHud = (c.minX > 0.72f * fw && c.maxY < 0.36f * fh);
@@ -284,12 +286,13 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 			}
 		}
 	}
+	const bool inVOnlyStrip = isVertsOnly && (inRadarCorner || inTopRightHud || (c.minX < 0.08f * fw && c.maxY < 0.36f * fh) || (c.minX > 0.72f * fw && c.minY > 0.14f * fh && c.maxY < 0.68f * fh));
 	if (bestId == 0u && isRhw && blockSpatialHud && (inRadarCorner || inTopRightHud || inCrosshair)) {
 		if (inCrosshair && mc::IsDebugSessionActive())
 			mc::DebugSessionRecordW2dEvent(1u, true, isVertsOnly, c.minX, c.minY, c.maxX, c.maxY, c.primCount, 0u, 0u);
 		return 0u;
 	}
-	if (isVertsOnly && blockSpatialHud && ((c.minX > 0.72f * fw && c.minY > 0.14f * fh && c.maxY < 0.68f * fh) || (c.minX < 0.08f * fw && c.maxY < 0.36f * fh)))
+	if (inVOnlyStrip && blockSpatialHud)
 		return 0u;
 
 	// Small ImGui badge/pill/icon (e.g. "Новичок") directly touching an already-matched nametag/text rect
@@ -335,16 +338,16 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 			}
 		} else {
 			// Arizona projects TOP of nametag: text sits +6..8px below ay, HP/armor bars sit +28..56px below ay.
-			const float maxBx = (kind == kW2DKindCalcScreen) ? (isRhw ? (ancMoving ? 56.0f : 28.0f) : 150.0f) : 64.0f;
+			const float maxBx = (kind == kW2DKindCalcScreen) ? (isRhw ? (ancMoving ? 56.0f : 28.0f) : (isVertsOnly ? 96.0f : 150.0f)) : 64.0f;
 			const float maxBy = (kind == kW2DKindCalcScreen)
-				? (isRhw ? ((c.maxY < ay) ? 72.0f : 64.0f) : ((c.maxY < ay) ? 180.0f : 140.0f))
+				? (isRhw ? ((c.maxY < ay) ? 72.0f : 64.0f) : (isVertsOnly ? 110.0f : ((c.maxY < ay) ? 180.0f : 140.0f)))
 				: 56.0f;
 			if (dxBox > maxBx || dyBox > maxBy)
 				continue;
 		}
 		const float dxC = ax - cx;
 		const float dyC = ay - cy;
-		const float maxC = (kind == kW2DKindCalcScreen) ? (isRhw ? (ancMoving ? 180.0f : 140.0f) : 360.0f) : 320.0f;
+		const float maxC = (kind == kW2DKindCalcScreen) ? (isRhw ? (ancMoving ? 180.0f : 140.0f) : (isVertsOnly ? 240.0f : 360.0f)) : 320.0f;
 		if (dxC * dxC + dyC * dyC > maxC * maxC)
 			continue;
 		// Strongly prefer exact CSprite::CalcScreenCoors anchors over generic Ped/Vehicle fallback anchors;
@@ -374,28 +377,42 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 	}
 
 	if (bestId != 0u) {
+		const World2DAnchor &a = m_anchors[bestId];
+		float adx = 0.0f, ady = 0.0f;
+		bool hasAncDelta = false, ancOffPrev = false;
+		if ((a.flags & (1u << 4u)) != 0u) {
+			adx = a.screenPos[0] - a.prevScreenPos[0]; ady = a.screenPos[1] - a.prevScreenPos[1]; hasAncDelta = true;
+		} else if (camMoved && m_hasPrevFrame) {
+			float psx = 0.0f, psy = 0.0f;
+			if (ProjectWorldToScreen(a.worldPos, m_prevSimView, m_prevSimProj, fw, fh, psx, psy)) {
+				adx = a.screenPos[0] - psx; ady = a.screenPos[1] - psy; hasAncDelta = true;
+			} else { ancOffPrev = true; }
+		}
+		const float ad2 = adx * adx + ady * ady;
+		const bool anchorMoved = ancOffPrev || (hasAncDelta && ad2 >= 0.64f);
 		if (isStaticHud) {
-			const World2DAnchor &a = m_anchors[bestId];
-			bool anchorMoved = false;
-			if ((a.flags & (1u << 4u)) != 0u) {
-				const float adx = a.screenPos[0] - a.prevScreenPos[0];
-				const float ady = a.screenPos[1] - a.prevScreenPos[1];
-				anchorMoved = (adx * adx + ady * ady >= 6.25f);
-			} else if (camMoved && m_hasPrevFrame) {
-				float psx = 0.0f, psy = 0.0f;
-				if (ProjectWorldToScreen(a.worldPos, m_prevSimView, m_prevSimProj, fw, fh, psx, psy)) {
-					const float adx = a.screenPos[0] - psx;
-					const float ady = a.screenPos[1] - psy;
-					anchorMoved = (adx * adx + ady * ady >= 6.25f);
-				} else {
-					anchorMoved = true;
+			const bool edgeHud = (c.minX > 0.72f * fw || c.maxX < 0.28f * fw || c.minY < 0.14f * fh || c.maxY > 0.78f * fh);
+			if (anchorMoved || (!fromRhwParent && strictStaticHud && camMoved && edgeHud)) {
+				if (outProvenHud && camMoved && strictStaticHud && anchorMoved) *outProvenHud = 1u;
+				return 0u;
+			}
+		}
+		const bool inSpatialHud = !fromRhwParent && ((isRhw && (inRadarCorner || inTopRightHud || inCrosshair)) || inVOnlyStrip);
+		if (inSpatialHud) {
+			bool motionMatched = false;
+			if (hasAncDelta && m_hasPrevFrame && ad2 >= 0.64f) {
+				const float tol = 0.5f * sqrtf(ad2) + 3.0f, tol2 = tol * tol;
+				for (const auto &pc : m_prevClusters) {
+					if (fabsf(w - pc.w) > 8.0f || fabsf(h - pc.h) > 8.0f) continue;
+					const float cdx = cx - pc.cx, cdy = cy - pc.cy;
+					if (cdx * cdx + cdy * cdy < 0.64f) continue;
+					const float ex = cdx - adx, ey = cdy - ady;
+					if (ex * ex + ey * ey <= tol2) { motionMatched = true; break; }
 				}
 			}
-			// Reject as static 2D HUD ONLY when the matched 3D anchor genuinely moved (>=2.5px) while this box stayed frozen,
-			// or when an unparented RHW/verts-only box stayed strictly frozen in screen edge HUD zones while the camera moved.
-			const bool edgeHud = (c.minX > 0.72f * fw || c.maxX < 0.28f * fw || c.minY < 0.14f * fh || c.maxY > 0.78f * fh);
-			if (anchorMoved || (!fromRhwParent && strictStaticHud && camMoved && (isRhw || isVertsOnly) && edgeHud)) {
-				if (outProvenHud && camMoved && strictStaticHud && anchorMoved) *outProvenHud = 1u;
+			if (!motionMatched) {
+				if (inCrosshair && isRhw && mc::IsDebugSessionActive())
+					mc::DebugSessionRecordW2dEvent(1u, true, isVertsOnly, c.minX, c.minY, c.maxX, c.maxY, c.primCount, 0u, 0u);
 				return 0u;
 			}
 		}
@@ -861,8 +878,8 @@ void World2DReproj::UploadDeltaCb(ID3D11DeviceContext *ctx, const D3DMATRIX &liv
 		const double lcy = lwx * liveVP[0][1] + lwy * liveVP[1][1] + lwz * liveVP[2][1] + liveVP[3][1];
 		const double lcw = lwx * liveVP[0][3] + lwy * liveVP[1][3] + lwz * liveVP[2][3] + liveVP[3][3];
 
-		if (lcw <= 0.25) {
-			deltas[i * 4u + 2u] = -1.0f;
+		if (lcw <= 0.15) {
+			if (scw > 0.5) deltas[i * 4u + 2u] = -1.0f;
 		} else if (scw > 0.25) {
 			const float dx = static_cast<float>(lcx / lcw - scx / scw);
 			const float dy = static_cast<float>(lcy / lcw - scy / scw);
