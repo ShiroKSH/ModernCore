@@ -517,7 +517,8 @@ void D3D11Executor::FlushShadowCbRing()
 	}
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (SUCCEEDED(m_ctx->Map(m_cbRing, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		memcpy(ms.pData, m_cbRingCpu.data(), static_cast<size_t>(m_cbRingOff) * 16u);
+		if (ms.pData) memcpy(ms.pData, m_cbRingCpu.data(), static_cast<size_t>(m_cbRingOff) * 16u);
+		else m_cbReplayValid = false;
 		m_ctx->Unmap(m_cbRing, 0);
 	} else {
 		m_cbReplayValid = false;

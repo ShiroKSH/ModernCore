@@ -176,11 +176,20 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 			return true;
 		}
 		D3D11_MAP mapType = D3D11_MAP_WRITE_NO_OVERWRITE;
-		if (m_cbRingNeedDiscard) { m_cbRingOff = 0; m_cbRingNeedDiscard = false; mapType = D3D11_MAP_WRITE_DISCARD; }
-		else if (m_cbRingOff + numConsts > m_cbRingGpuConsts) { m_cbRingOff = 0; mapType = D3D11_MAP_WRITE_DISCARD; m_cbReplayValid = false; }
+		if (m_cbRingNeedDiscard) {
+			m_cbRingOff = 0; m_cbRingNeedDiscard = false; mapType = D3D11_MAP_WRITE_DISCARD;
+		}
+		// Never mid-frame WRITE_DISCARD m_cbRing (would wipe already-bound slices like D3D9PsFog b3 / FfpVsTexCB b2).
+		// Fall back cleanly to standalone CBs for the remainder of this frame and grow m_cbRing on the next Sim frame.
+		if (m_cbRingOverflowConsts > 0u || m_cbRingOff + numConsts > m_cbRingGpuConsts) {
+			m_cbReplayValid = false;
+			if (m_cbRingOverflowConsts < m_cbRingMaxConsts) m_cbRingOverflowConsts += numConsts;
+			return false;
+		}
 		D3D11_MAPPED_SUBRESOURCE ms{};
 		if (FAILED(m_ctx->Map(m_cbRing, 0, mapType, 0, &ms))) { m_cbReplayValid = false; return false; }
-		outFirst = m_cbRingOff; outPtr = static_cast<uint8_t *>(ms.pData) + m_cbRingOff * 16u; m_cbRingOff += numConsts;
+		if (!ms.pData) { m_ctx->Unmap(m_cbRing, 0); m_cbReplayValid = false; return false; }
+		outFirst = m_cbRingOff; outPtr = static_cast<uint8_t *>(ms.pData) + static_cast<size_t>(m_cbRingOff) * 16u; m_cbRingOff += numConsts;
 		return true;
 	};
 
@@ -495,24 +504,37 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 		} else if (cbHit && cbHit->texFirst != 0xFFFFFFFFu) {
 			static constexpr UINT kTexCnt = 16u; if (m_boundVsTexRingFirst != cbHit->texFirst) { m_ctx1->VSSetConstantBuffers1(2, 1, &m_cbRing, &cbHit->texFirst, &kTexCnt); m_boundVsTexRingFirst = cbHit->texFirst; m_boundVsTexCb = nullptr; }
 		} else {
-			if (m_vsTexContentDirty || (!isReplay && !m_preserveReplayActive && m_curFfpTexRingFirst == 0xFFFFFFFFu)) {
-				uint32_t firstT = 0, cntT = 0;
-				if (!isReplay && !m_preserveReplayActive && uploadRingStruct(m_texMat, static_cast<uint32_t>(sizeof(m_texMat)), firstT, cntT)) {
-					if (cpuSh) { if (!prepSkip) { UpdateCB(m_ctx, m_cbVsTex, m_texMat, sizeof(m_texMat), nullptr); if (m_boundVsTexCb != m_cbVsTex) { m_ctx->VSSetConstantBuffers(2, 1, &m_cbVsTex); m_boundVsTexCb = m_cbVsTex; } } m_boundVsTexRingFirst = 0xFFFFFFFFu; }
-					else { m_ctx1->VSSetConstantBuffers1(2, 1, &m_cbRing, &firstT, &cntT); m_boundVsTexRingFirst = firstT; m_boundVsTexCb = nullptr; }
-					m_curFfpTexRingFirst = firstT; memcpy(m_uploadedTexMat, m_texMat, sizeof(m_texMat)); m_uploadedTexMatValid = true; didAllocNewCb = true;
-				} else if (!prepSkip && (!m_uploadedTexMatValid || memcmp(m_uploadedTexMat, m_texMat, sizeof(m_texMat)) != 0)) {
-					if (m_recordingReplayCl) { AbortReplayCl("cbVsTex"); return; }
+			auto bindFallbackTex = [&]() -> bool {
+				if (prepSkip) return true;
+				if (!m_uploadedTexMatValid || memcmp(m_uploadedTexMat, m_texMat, sizeof(m_texMat)) != 0) {
+					if (m_recordingReplayCl) { AbortReplayCl("cbVsTex"); return false; }
 					if (m_preserveReplayActive) InvalidateReplayCl();
 					UpdateCB(m_ctx, m_cbVsTex, m_texMat, sizeof(m_texMat), isReplay ? &m_curRepMapCnt : nullptr);
 					memcpy(m_uploadedTexMat, m_texMat, sizeof(m_texMat)); m_uploadedTexMatValid = true;
-					if (m_boundVsTexCb != m_cbVsTex) { m_ctx->VSSetConstantBuffers(2, 1, &m_cbVsTex); m_boundVsTexCb = m_cbVsTex; m_boundVsTexRingFirst = 0xFFFFFFFFu; }
 				}
+				if (m_boundVsTexCb != m_cbVsTex) { m_ctx->VSSetConstantBuffers(2, 1, &m_cbVsTex); m_boundVsTexCb = m_cbVsTex; m_boundVsTexRingFirst = 0xFFFFFFFFu; }
+				return true;
+			};
+			if (!isReplay && !m_preserveReplayActive) {
+				if (m_vsTexContentDirty || m_curFfpTexRingFirst == 0xFFFFFFFFu) {
+					uint32_t firstT = 0, cntT = 0;
+					if (uploadRingStruct(m_texMat, static_cast<uint32_t>(sizeof(m_texMat)), firstT, cntT)) {
+						if (cpuSh) { if (!bindFallbackTex()) return; }
+						else { m_ctx1->VSSetConstantBuffers1(2, 1, &m_cbRing, &firstT, &cntT); m_boundVsTexRingFirst = firstT; m_boundVsTexCb = nullptr; }
+						m_curFfpTexRingFirst = firstT; didAllocNewCb = true;
+					} else {
+						m_curFfpTexRingFirst = 0xFFFFFFFFu;
+						if (!bindFallbackTex()) return;
+					}
+					m_vsTexContentDirty = false;
+				} else if (!cpuSh) {
+					static constexpr UINT kTexCnt = 16u; if (m_boundVsTexRingFirst != m_curFfpTexRingFirst) { m_ctx1->VSSetConstantBuffers1(2, 1, &m_cbRing, &m_curFfpTexRingFirst, &kTexCnt); m_boundVsTexRingFirst = m_curFfpTexRingFirst; m_boundVsTexCb = nullptr; }
+				} else if (!bindFallbackTex()) { return; }
+				if (m_curFfpTexRingFirst != 0xFFFFFFFFu) { recCb.texFirst = m_curFfpTexRingFirst; didRecordCb = true; }
+			} else {
+				if (!bindFallbackTex()) return;
 				m_vsTexContentDirty = false;
-			} else if (m_curFfpTexRingFirst != 0xFFFFFFFFu && !cpuSh) {
-				static constexpr UINT kTexCnt = 16u; if (m_boundVsTexRingFirst != m_curFfpTexRingFirst) { m_ctx1->VSSetConstantBuffers1(2, 1, &m_cbRing, &m_curFfpTexRingFirst, &kTexCnt); m_boundVsTexRingFirst = m_curFfpTexRingFirst; m_boundVsTexCb = nullptr; }
-			} else if (!prepSkip && m_boundVsTexCb != m_cbVsTex) { m_ctx->VSSetConstantBuffers(2, 1, &m_cbVsTex); m_boundVsTexCb = m_cbVsTex; m_boundVsTexRingFirst = 0xFFFFFFFFu; }
-			if (!isReplay && !m_preserveReplayActive && m_curFfpTexRingFirst != 0xFFFFFFFFu) { recCb.texFirst = m_curFfpTexRingFirst; didRecordCb = true; }
+			}
 		}
 		m_dirtyFlags &= ~0x0004u;
 	}
@@ -660,26 +682,37 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 				static constexpr UINT kFogCnt = 16u; if (m_boundPsFogRingFirst != cbHit->psFogFirst) { m_ctx1->PSSetConstantBuffers1(3, 1, &m_cbRing, &cbHit->psFogFirst, &kFogCnt); m_boundPsFogRingFirst = cbHit->psFogFirst; m_boundPsFogObj = nullptr; }
 			} else if (m_cbPsFog) {
 				const uint32_t fk[4] = { m_rs[D3DRS_FOGCOLOR], m_rs[D3DRS_FOGSTART], m_rs[D3DRS_FOGEND], (m_rs[D3DRS_FOGDENSITY] & ~7u) | mCode };
-				if (memcmp(fk, m_boundPsFogKey, sizeof(fk)) != 0 || (!isReplay && !m_preserveReplayActive && m_curPsFogRingFirst == 0xFFFFFFFFu)) {
-					float fg[8]{}; ColorToFloat4(m_rs[D3DRS_FOGCOLOR], fg);
-					fg[4] = fEnd; fg[5] = (fabsf(span) > 1e-4f) ? (1.0f / span) : 0.0f; fg[6] = fDens; fg[7] = static_cast<float>(mCode);
-					uint32_t f0 = 0, fc = 0;
-					if (!isReplay && !m_preserveReplayActive && uploadRingStruct(fg, sizeof(fg), f0, fc)) {
-						if (cpuSh) { if (!prepSkip) { UpdateCB(m_ctx, m_cbPsFog, fg, sizeof(fg), nullptr); if (m_boundPsFogObj != m_cbPsFog) { m_ctx->PSSetConstantBuffers(3, 1, &m_cbPsFog); m_boundPsFogObj = m_cbPsFog; } } m_boundPsFogRingFirst = 0xFFFFFFFFu; }
-						else { m_ctx1->PSSetConstantBuffers1(3, 1, &m_cbRing, &f0, &fc); m_boundPsFogRingFirst = f0; m_boundPsFogObj = nullptr; }
-						m_curPsFogRingFirst = f0; memcpy(m_boundPsFogKey, fk, sizeof(fk)); didAllocNewCb = true;
-					} else if (!prepSkip) {
-						if (memcmp(fk, m_boundPsFogKey, sizeof(fk)) != 0) {
-							if (m_recordingReplayCl) { AbortReplayCl("cbPsFog"); return; }
-							if (m_preserveReplayActive) InvalidateReplayCl();
-							UpdateCB(m_ctx, m_cbPsFog, fg, sizeof(fg), isReplay ? &m_curRepMapCnt : nullptr); memcpy(m_boundPsFogKey, fk, sizeof(fk));
-						}
-						if (m_boundPsFogObj != m_cbPsFog) { m_ctx->PSSetConstantBuffers(3, 1, &m_cbPsFog); m_boundPsFogObj = m_cbPsFog; m_boundPsFogRingFirst = 0xFFFFFFFFu; }
+				auto bindFallbackFog = [&]() -> bool {
+					if (prepSkip) return true;
+					if (!m_cbPsFogKeyValid || memcmp(fk, m_boundPsFogKey, sizeof(fk)) != 0) {
+						if (m_recordingReplayCl) { AbortReplayCl("cbPsFog"); return false; }
+						if (m_preserveReplayActive) InvalidateReplayCl();
+						float fg[8]{}; ColorToFloat4(m_rs[D3DRS_FOGCOLOR], fg);
+						fg[4] = fEnd; fg[5] = (fabsf(span) > 1e-4f) ? (1.0f / span) : 0.0f; fg[6] = fDens; fg[7] = static_cast<float>(mCode);
+						UpdateCB(m_ctx, m_cbPsFog, fg, sizeof(fg), isReplay ? &m_curRepMapCnt : nullptr);
+						memcpy(m_boundPsFogKey, fk, sizeof(fk)); m_cbPsFogKeyValid = true;
 					}
-				} else if (m_curPsFogRingFirst != 0xFFFFFFFFu && !cpuSh) {
-					static constexpr UINT kFogCnt = 16u; if (m_boundPsFogRingFirst != m_curPsFogRingFirst) { m_ctx1->PSSetConstantBuffers1(3, 1, &m_cbRing, &m_curPsFogRingFirst, &kFogCnt); m_boundPsFogRingFirst = m_curPsFogRingFirst; m_boundPsFogObj = nullptr; }
-				} else if (!prepSkip && m_boundPsFogObj != m_cbPsFog) { m_ctx->PSSetConstantBuffers(3, 1, &m_cbPsFog); m_boundPsFogObj = m_cbPsFog; m_boundPsFogRingFirst = 0xFFFFFFFFu; }
-				if (!isReplay && !m_preserveReplayActive && m_curPsFogRingFirst != 0xFFFFFFFFu) { recCb.psFogFirst = m_curPsFogRingFirst; didRecordCb = true; }
+					if (m_boundPsFogObj != m_cbPsFog) { m_ctx->PSSetConstantBuffers(3, 1, &m_cbPsFog); m_boundPsFogObj = m_cbPsFog; m_boundPsFogRingFirst = 0xFFFFFFFFu; }
+					return true;
+				};
+				if (!isReplay && !m_preserveReplayActive) {
+					if (m_curPsFogRingFirst == 0xFFFFFFFFu || memcmp(fk, m_ringPsFogKey, sizeof(fk)) != 0) {
+						float fg[8]{}; ColorToFloat4(m_rs[D3DRS_FOGCOLOR], fg);
+						fg[4] = fEnd; fg[5] = (fabsf(span) > 1e-4f) ? (1.0f / span) : 0.0f; fg[6] = fDens; fg[7] = static_cast<float>(mCode);
+						uint32_t f0 = 0, fc = 0;
+						if (uploadRingStruct(fg, sizeof(fg), f0, fc)) {
+							if (cpuSh) { if (!bindFallbackFog()) return; }
+							else { m_ctx1->PSSetConstantBuffers1(3, 1, &m_cbRing, &f0, &fc); m_boundPsFogRingFirst = f0; m_boundPsFogObj = nullptr; }
+							m_curPsFogRingFirst = f0; memcpy(m_ringPsFogKey, fk, sizeof(fk)); didAllocNewCb = true;
+						} else {
+							m_curPsFogRingFirst = 0xFFFFFFFFu;
+							if (!bindFallbackFog()) return;
+						}
+					} else if (!cpuSh) {
+						static constexpr UINT kFogCnt = 16u; if (m_boundPsFogRingFirst != m_curPsFogRingFirst) { m_ctx1->PSSetConstantBuffers1(3, 1, &m_cbRing, &m_curPsFogRingFirst, &kFogCnt); m_boundPsFogRingFirst = m_curPsFogRingFirst; m_boundPsFogObj = nullptr; }
+					} else if (!bindFallbackFog()) { return; }
+					if (m_curPsFogRingFirst != 0xFFFFFFFFu) { recCb.psFogFirst = m_curPsFogRingFirst; didRecordCb = true; }
+				} else if (!bindFallbackFog()) { return; }
 			}
 		}
 	} else {

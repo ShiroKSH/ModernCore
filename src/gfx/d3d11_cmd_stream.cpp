@@ -73,6 +73,18 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 		m_dynBufStats.clear(); m_upCache.clear(); m_dynPrimCache.clear(); m_dynIdxCache.clear(); m_simBatchCpu.clear();
 		m_upCacheValid = true; m_upVbOff = 0; m_upIbOff = 0; m_upVbNeedDiscard = true; m_upIbNeedDiscard = true;
 		m_lastCoalesceIdx = SIZE_MAX; m_canCoalesceDynPrim = false; m_simBatchActive = false; m_simBatchStride = 0; m_simBatchVerts = 0;
+		if (m_cbRingOverflowConsts > 0u && !m_cbRingCpuShadow && m_cbRing && m_dev && m_cbRingGpuConsts < m_cbRingMaxConsts) {
+			const uint64_t need64 = static_cast<uint64_t>(m_cbRingOff) + static_cast<uint64_t>(m_cbRingOverflowConsts);
+			const uint32_t needConsts = (need64 < m_cbRingMaxConsts) ? static_cast<uint32_t>(need64) : m_cbRingMaxConsts;
+			uint32_t newConsts = m_cbRingGpuConsts;
+			while (newConsts < needConsts && newConsts < m_cbRingMaxConsts) newConsts <<= 1u;
+			if (newConsts == m_cbRingGpuConsts && newConsts < m_cbRingMaxConsts) newConsts <<= 1u;
+			if (newConsts > m_cbRingMaxConsts) newConsts = m_cbRingMaxConsts;
+			D3D11_BUFFER_DESC cbd{ newConsts * 16u, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+			ID3D11Buffer *nb = nullptr;
+			if (SUCCEEDED(m_dev->CreateBuffer(&cbd, nullptr, &nb)) && nb) { m_cbRing->Release(); m_cbRing = nb; m_cbRingGpuConsts = newConsts; InvalidateReplayCl(); }
+		}
+		m_cbRingOverflowConsts = 0u;
 		m_cbReplayCache.clear(); m_cbReplayValid = (m_ctx1 != nullptr && m_cbRing != nullptr); m_cbRingOff = 0; m_cbRingNeedDiscard = true; ++m_repFrameGen;
 		m_curFfpVsRingFirst = m_curFfpPsRingFirst = m_curCustVsRingFirst = m_curCustPsRingFirst = m_curFfpTexRingFirst = m_curPsFogRingFirst = 0xFFFFFFFFu;
 		m_curFfpVsRingCount = m_curFfpPsRingCount = m_curCustVsRingCount = m_curCustPsRingCount = m_curCustVsUb4Mask = 0u;

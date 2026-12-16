@@ -733,7 +733,7 @@ private:
 	bool                      m_boundVsMetaCb   = false;
 	bool                      m_boundPsMetaCb   = false;
 	ID3D11Buffer             *m_boundVsMetaObj  = nullptr;
-	ID3D11Buffer             *m_boundPsMetaObj = nullptr, *m_boundPsFogObj = nullptr; uint32_t m_boundPsFogKey[4] = {}, m_boundPsFogRingFirst = 0xFFFFFFFFu, m_curPsFogRingFirst = 0xFFFFFFFFu;
+	ID3D11Buffer             *m_boundPsMetaObj = nullptr, *m_boundPsFogObj = nullptr; uint32_t m_boundPsFogKey[4] = {}, m_ringPsFogKey[4] = {}, m_boundPsFogRingFirst = 0xFFFFFFFFu, m_curPsFogRingFirst = 0xFFFFFFFFu; bool m_cbPsFogKeyValid = false;
 	bool                      m_boundVpValid    = false;
 	D3DVIEWPORT9              m_boundVp{};
 	bool                      m_boundScissorValid = false;
@@ -765,7 +765,7 @@ private:
 	std::vector<uint8_t>       m_cbRingCpu, m_upVbCpu, m_upIbCpu;
 	std::vector<std::vector<uint8_t>> m_shadowCpuPool;
 	size_t                     m_cbReplayCursor  = 0;
-	uint32_t                   m_cbRingOff = 0, m_cbRingMaxConsts = 0, m_cbRingGpuConsts = 0;
+	uint32_t                   m_cbRingOff = 0, m_cbRingMaxConsts = 0, m_cbRingGpuConsts = 0, m_cbRingOverflowConsts = 0;
 	bool                       m_cbRingNeedDiscard = true, m_cbReplayValid = false, m_cbRingCpuShadow = false, m_prepSkipDraw = false, m_lastPrepSkippedDraw = false, m_lastSimDirectBb = true, m_hasHudSpans = false, m_hasCopyDiscard = false;
 	static constexpr uint32_t  kTexUpStgSlots = 6u; ID3D11Texture2D *m_texUpStg[kTexUpStgSlots] = {};
 	uint32_t                   m_texUpStgW = 0u, m_texUpStgH = 0u, m_texUpStgCursor = 0u;
