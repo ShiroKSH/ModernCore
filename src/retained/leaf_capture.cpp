@@ -762,7 +762,10 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 			const uintptr_t rcb  = *reinterpret_cast<const uintptr_t *>(privData + 0x0C);
 			const bool isCarPid = atomic && atomic->pipeline && atomic->pipeline->pluginId == rw::kCustomCarEnvMapPipeId;
 			bool matched = false, isDn = false, isBld = false, isCar = false, isMfx = false;
-			if (!g_dev->HasCustomShadersBound() && isGtaCb(icb) && isGtaCb(ricb) && isGtaCb(lcb)) {
+			// Once repEntry is instanced, RxD3D9AllInOneNode never invokes icb again - so an external icb
+			// (e.g. Arizona core.asi+0x72DB0) with vanilla ricb/lcb/rcb is 100% safe for RetainedGpu after 1st draw.
+			const bool icbSafe = isGtaCb(icb) || (atomic && (atomic->repEntry != nullptr || (atomic->geometry && atomic->geometry->repEntry != nullptr)));
+			if (!g_dev->HasCustomShadersBound() && icbSafe && isGtaCb(ricb) && isGtaCb(lcb)) {
 				if (rcb == gta::kBuildingDnRenderCB && g_origBuildingDnCb) { matched = true; isDn = true; isBld = true; }
 				else if (rcb == gta::kBuildingRenderCB && g_origBuildingCb) { matched = true; isBld = true; }
 				else if (rcb == gta::kCarEnvMapRenderCB && g_cfg.retainedDynamic && g_origCarEnvMapCb &&
@@ -785,17 +788,8 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(4u);
 				pm.TrackAtomicIf(atomic, !isCarPid);
 			} else {
-				const auto act = QueryExtAllInOneGeomProbe(g_dev, atomic, icb, ricb, lcb, rcb,
-				                                           reinterpret_cast<uintptr_t>(&hkCarEnvMapRenderCB), isDn, isBld, isCar);
-				if (act == ExtGeomProbeAction::kCapture && TryCaptureSeh(atomic, atomic->geometry->flags, isDn, isBld, isCar, false))
-					return 1;
-				if (act == ExtGeomProbeAction::kProbe) {
-					FlushLeafCaptureIfTransparent(); pm.TrackAtomicIf(atomic, !isCarPid);
-					const uint32_t seq0 = g_dev->CustomShaderBindSeq();
-					g_inAllInOneFallback = true; const int32_t r = g_origAllInOneNode(self, params);
-					g_inAllInOneFallback = prevFb; FinishExtAllInOneGeomProbe(g_dev, atomic->geometry, seq0); return r;
-				}
-				if (act != ExtGeomProbeAction::kCapture && IsDebugSessionActive()) DebugDeepRecordLeafReject(3u);
+				LogExtAllInOneCallbacksOnce(icb, ricb, lcb, rcb);
+				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(3u);
 				FlushLeafCaptureIfTransparent(); pm.TrackAtomicIf(atomic, !isCarPid);
 			}
 			g_inAllInOneFallback = true;
@@ -819,7 +813,6 @@ int32_t __cdecl hkRpGeometryDestroy(rw::RpGeometry *geom)
 {
 	if (geom && geom->refCount <= 1) {
 		FlushLeafCaptureRigidAndSkinned();
-		EvictExtAllInOneGeomProbe(geom);
 		if (g_geomCache) g_geomCache->Evict(geom);
 		if (g_skinBatch) g_skinBatch->EvictGeometry(geom);
 	}
@@ -925,7 +918,6 @@ void OnRetainedDeviceReset()
 	g_pendingHasLit = false; g_pendingLights.valid = false;
 	if (g_geomCache) g_geomCache->Clear();
 	if (g_skinBatch) g_skinBatch->ClearCache();
-	ResetExtAllInOneGeomProbe();
 	MotionTracker::Instance().ResetAll(); PedAttachLock::Instance().ResetAll();
 	World2DAnchorCollector::Instance().ResetFrame(); ResetIm3DCapture();
 }

@@ -61,21 +61,8 @@ struct ScopedExternalCarPipeProbe {
 	~ScopedExternalCarPipeProbe();
 };
 
-// Per-geometry custom-shader probe for external RxD3D9AllInOne pipes (e.g. NormalMapFix.asi / Arizona / Rodina):
-// captures ordinary FFP buildings/roads/props into RetainedGpu while keeping custom-shader draws in passthrough.
-enum class ExtGeomProbeAction : uint8_t {
-	kSkip = 0,
-	kCapture,
-	kPassthrough,
-	kProbe,
-};
-ExtGeomProbeAction QueryExtAllInOneGeomProbe(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpAtomic *atomic,
-                                             uintptr_t icb, uintptr_t ricb, uintptr_t lcb, uintptr_t rcb,
-                                             uintptr_t expectedCarCbTarget,
-                                             bool &outIsDn, bool &outIsBld, bool &outIsCar);
-void FinishExtAllInOneGeomProbe(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpGeometry *geom, uint32_t startCustSeq);
-void EvictExtAllInOneGeomProbe(const rw::RpGeometry *geom);
-void ResetExtAllInOneGeomProbe();
+// Logs unique non-GTA RxD3D9AllInOne render callbacks once for telemetry diagnostics.
+void LogExtAllInOneCallbacksOnce(uintptr_t icb, uintptr_t ricb, uintptr_t lcb, uintptr_t rcb);
 
 // Tracks active CVehicle::Render root & welded motionId so foreign-root custom plates rendered inside CVehicle::Render inherit it.
 struct ScopedActiveVehMotion {
