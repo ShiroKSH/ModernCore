@@ -476,10 +476,11 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 			SetCursor(LoadCursorA(nullptr, IDC_ARROW));
 			return TRUE;
 		}
-		if (g_mainDevice && !g_mainDevice->IsD3DCursorVisible() &&
-		    !mc::IsGtaInputLocked() && !mc::input::Camera1000Hz::Instance().IsPadMouseBlocked()) {
+		if (g_mainDevice && !g_mainDevice->IsD3DCursorVisible() && !mc::IsGtaInputLocked()) {
 			// Match D3D9 exclusive fullscreen: suppress DefWindowProc's IDC_ARROW during gameplay,
 			// but let CEF / aggmain / azmp / ImGui manage their own cursor whenever UI/input lock is active.
+			// Never gate on IsPadMouseBlocked(): DefWindowProc restoring IDC_ARROW flips IsOsCursorVisible()
+			// and prevents OnPadUpdateMouse() from ever clearing m_padMouseBlocked!
 			SetCursor(nullptr);
 			return TRUE;
 		}

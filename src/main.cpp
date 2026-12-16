@@ -50,22 +50,13 @@ bool ProvideLiveView1000Hz(D3DMATRIX &outView, float &outSubTickAlpha, float &ou
 	return mc::input::Camera1000Hz::Instance().BuildLiveView(outView, outSubTickAlpha, outProjScale, outRadarDYaw, nowQpc, frameId);
 }
 
-bool IsExternalD3DCursorVisibleBridge();
-
 bool IsMenuActiveBridge()
 {
 	uint8_t m = 0;
 	mc::SafeReadBytes(reinterpret_cast<const void *>(mc::gta::kFrontEndMenuActive), &m, 1);
-	if (m != 0) return true;
-	if (mc::UiIsMenuOpen()) {
-		// Keep decoupled Replay running at full uncapped/MaxFps smoothness while our F12 drawer is open
-		// unless an external UI (SA-MP chat/dialog, CEF, GTA menu) is also active; Camera1000Hz freezes mouse rotation.
-		return mc::SampIsUiActive() || IsExternalD3DCursorVisibleBridge();
-	}
-	if (mc::input::RawInputThread::Instance().IsAnyCursorVisible()) return true;
-	if (mc::IsGtaInputLocked()) return true;
-	if (mc::input::Camera1000Hz::Instance().IsPadMouseBlocked()) return true;
-	return false;
+	// Only suppress decoupled Replay in GTA's real 2D ESC pause menu; chat/dialogs/TAB/CEF/mimgui keep
+	// full RenderFPS while Camera1000Hz freezes mouse-look and World2D skips UI anchors.
+	return m != 0;
 }
 
 void PublishSimViewToCamera(const D3DMATRIX &simView, const D3DMATRIX &simProj, uint64_t frameId, bool has3DView)

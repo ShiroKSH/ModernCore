@@ -550,8 +550,9 @@ void DecoupledLoop::PaceBeforeTimerUpdate()
 	if (IsInSimOnlyTick()) return;
 
 	const uint32_t capFps = GetMaxFps();
+	const uint32_t effCfgSimHz = (g_cfg.cameraInterp || (capFps > 0u && g_cfg.simHz > capFps)) ? g_cfg.simHz : 0u;
 	uint32_t hz = 0u, presentStride = 0u;
-	ComputeSimPacing(g_cfg.simHz, capFps, hz, presentStride);
+	ComputeSimPacing(effCfgSimHz, capFps, hz, presentStride);
 	// Never throttle ESC Pause Menu, login/fixed-camera screens, or open UI/cursor (chat/inventory/CEF/ImGui)
 	// down to low SimHz (e.g. 20 Hz) — keep menus & custom cursors buttery smooth while focused!
 	if (hz > 0u && presentStride == 0u && (capFps == 0u || capFps > hz) &&

@@ -398,7 +398,7 @@ void Camera1000Hz::OnPadUpdateMouse()
 		m_baseRawX = m_tickBaseRawX = m_prevRawX = curRawX; m_baseRawY = m_tickBaseRawY = m_prevRawY = curRawY;
 		m_tickConsumedDx = m_tickConsumedDy = m_tickRawDx = m_tickRawDy = m_tickBaseLagX = m_tickBaseLagY = 0;
 		m_tickLmbHeld = m_tickRmbHeld = m_tickClickValid = m_tickBaseFb = false;
-		m_tickGtaDx = m_tickGtaDy = 0.0f; m_hasBaseRaw = true; m_padZeroRawAccum = 0;
+		m_tickGtaDx = m_tickGtaDy = 0.0f; m_hasBaseRaw = true; m_padZeroRawAccum = 0; m_padMouseBlocked.store(false, std::memory_order_relaxed);
 		return;
 	}
 	if (gotClick && !m_tickClickValid) {
@@ -693,7 +693,7 @@ void Camera1000Hz::PublishSimView(const D3DMATRIX &simView, const D3DMATRIX &sim
 	// C0-continuous mouse-predicted decomposition: only non-mouse residual interpolates across alpha.
 	float predDYaw = 0.0f, predDPitch = 0.0f;
 	const bool rawMoved = (abs(rawDxTick) + ((m_prevSnap.pitchClampDir != 0 && abs(rawDxTick) < 2) ? 0 : abs(rawDyTick))) >= 2;
-	const bool camMovedAng = (fabsf(actualDYaw) > 1e-4f || fabsf(actualDPitch) > 1e-4f);
+	const bool camMovedAng = (fabsf(actualDYaw) > 1e-4f || fabsf(actualDPitch) > 1e-4f); if (camMovedAng) m_padMouseBlocked.store(false, std::memory_order_relaxed);
 	const bool allowCamStillIgnore = !probe.inTransition && !m_prevInTransition && (prevMouseGain >= 0.05f);
 	const bool explLock = m_uiCursorActive.load(std::memory_order_relaxed) || m_padMouseBlocked.load(std::memory_order_relaxed) || mc::IsGtaInputLocked();
 	if (explLock || camMovedAng || next.snapped || !allowCamStillIgnore) m_camStillIgnored = false;

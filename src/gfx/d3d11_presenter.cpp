@@ -745,9 +745,10 @@ void D3D11Presenter::ExecutePresent(const WorkItem &wi)
 
 	const uint32_t cap = GetMaxFps();
 	const bool subtickDownsample = mc::sim::IsSubtickDownsampleActive();
+	const uint32_t effCfgSimHz = (g_cfg.cameraInterp || (cap > 0u && g_cfg.simHz > cap)) ? g_cfg.simHz : 0u;
 	uint32_t effSimHz = 0u, presentStride = 0u;
-	ComputeSimPacing(g_cfg.simHz, cap, effSimHz, presentStride);
-	const bool lockStepDownsample = !subtickDownsample && (presentStride > 0u);
+	ComputeSimPacing(effCfgSimHz, cap, effSimHz, presentStride);
+	const bool lockStepDownsample = !subtickDownsample && (presentStride > 1u);
 
 	if (cap != m_lastCapFps) {
 		m_lastCapFps        = cap;
@@ -755,11 +756,11 @@ void D3D11Presenter::ExecutePresent(const WorkItem &wi)
 		m_downsampleCounter = 0;
 	}
 
-	// Enable sub-tick interpolation only when True-3D Replay is active (cap == 0 || cap > SimHz).
-	const bool wantInterp = !subtickDownsample && !lockStepDownsample &&
-	                        (g_cfg.simHz > 0u) && (cap == 0u || cap > g_cfg.simHz);
+	// Enable sub-tick interpolation only when True-3D Replay is active (CamInterp=1 && (cap == 0 || cap > SimHz)).
+	const bool wantInterp = g_cfg.cameraInterp && !subtickDownsample && !lockStepDownsample &&
+	                        (effCfgSimHz > 0u) && (cap == 0u || cap > effCfgSimHz);
 	const bool paceWithCap = !wi.isMinimized && (wi.colorSrv != nullptr) &&
-	                         wantInterp && wi.allowReplay && (cap > 0u) && (g_cfg.simHz == 0u || cap != g_cfg.simHz);
+	                         wantInterp && wi.allowReplay && (cap > 0u) && (effCfgSimHz == 0u || cap != effCfgSimHz);
 	const float curFps = m_measuredRenderFps.load(std::memory_order_relaxed);
 	if (!wi.isMinimized && wantInterp && (wi.allowReplay || m_gpuPaceIssuedSeq > m_gpuPaceCompletedSeq) && g_cfg.decoupledTick && !ShouldBypassGpuPaceQuery(cap, curFps))
 		WaitForGpuPaceSlot(wi.allowReplay ? ComputeGpuPaceDepth(cap, curFps) : 1u, false);
@@ -853,9 +854,9 @@ void D3D11Presenter::ExecutePresent(const WorkItem &wi)
 	bool gpuQEnded = !(doGpuQ && prepSkipped);
 	if (!wi.isMinimized && wi.colorSrv) {
 		bool allowPresent = true;
-		if (subtickDownsample) allowPresent = true;
+		if (subtickDownsample || presentStride == 1u) allowPresent = true;
 		else if (lockStepDownsample) { allowPresent = (++m_downsampleCounter >= presentStride); if (allowPresent) m_downsampleCounter = 0; }
-		else if (cap > 0 && (g_cfg.simHz == 0u || cap != g_cfg.simHz)) allowPresent = WaitForPresentSlot(cap, false);
+		else if (cap > 0 && (effCfgSimHz == 0u || cap != effCfgSimHz)) allowPresent = WaitForPresentSlot(cap, false);
 		if (allowPresent) {
 			const bool wantRef = prepSkipped || (willRefreshSim && simDirectBb) || (canPinReplay && hasLive && simDirectBb && !m_exec.IsVirtualGpu() && m_lastRenderMs >= 1.2f);
 			if (wantRef && RefreshStaleSimPresent(wi, simCanDirectBb, !gpuQEnded)) {

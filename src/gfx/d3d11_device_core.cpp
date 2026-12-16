@@ -613,7 +613,7 @@ HRESULT ProxyD3D11Device9::PresentInternal()
 		m_simViewPublishFn(m_last3DView, m_last3DProj, curFrameId, m_hasLast3DView);
 	FlushPendingCpuTrims(2u);
 	const bool menuActive = (m_menuActiveFn && m_menuActiveFn());
-	const bool allowReplay = !m_suppressReplayThisFrame && !menuActive;
+	const bool allowReplay = !m_suppressReplayThisFrame && !menuActive && m_hasLast3DView;
 	m_suppressReplayThisFrame = false; m_mainColorDirtyThisFrame = false; m_mainColorCopied = false;
 	m_emittedRetainedThisFrame = false; m_last3DViewFromThisFrame = false; m_viewProjDirty = true; m_curPassthroughMotionId = 0u;
 	FlushOffscreenCmdIfDirty();

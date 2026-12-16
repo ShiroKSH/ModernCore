@@ -770,7 +770,7 @@ void __cdecl HookedIdle(void *param)
 	const bool forcedLowTick = (effPedHz > 0u) && (simHz > 0u) && (simHz < effPedHz);
 	const bool worldSlow = forcedLowTick || (effPedHz > effBaseHz) || g_cpuBoundPed || WasWorldBudgetClampedRecently() || g_slowIdleLatch;
 	const bool modeDown    = wantDown && canSubDown;
-	const bool modePedTick = !modeDown && (param != nullptr) && (effPedHz > 0u) && worldSlow && canSubPed;
+	const bool modePedTick = !modeDown && g_cfg.cameraInterp && (param != nullptr) && (effPedHz > 0u) && worldSlow && canSubPed;
 	if (!modeDown && !modePedTick) {
 		const bool wasActive = (g_subtickActive != 0);
 		if (wasActive) InterlockedExchange(&g_subtickExiting, 1);
