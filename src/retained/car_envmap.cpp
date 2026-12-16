@@ -640,11 +640,41 @@ bool IsNormalMapFixPipeCallbacks(uintptr_t icb, uintptr_t ricb, uintptr_t lcb, u
 		s_checked = 1;
 		GetModuleImageBounds("NormalMapFix.asi", s_nmBase, s_nmEnd);
 	}
-	if (s_nmBase == 0u) return false;
+	auto isGta = [](uintptr_t p) -> bool { return p == 0u || (p >= 0x00401000u && p < 0x00857000u); };
 	auto okCb = [&](uintptr_t p) -> bool {
-		return p == 0u || (p >= 0x00401000u && p < 0x00857000u) || (p >= s_nmBase && p < s_nmEnd);
+		return isGta(p) || (s_nmBase != 0u && p >= s_nmBase && p < s_nmEnd);
 	};
-	return okCb(icb) && okCb(ricb) && okCb(lcb) && okCb(rcb);
+	const bool allow = (s_nmBase != 0u) && okCb(icb) && okCb(ricb) && okCb(lcb) && okCb(rcb);
+	static uint32_t s_loggedMask = 0u;
+	if (!allow && s_loggedMask < 4u && (!isGta(icb) || !isGta(ricb) || !isGta(lcb) || !isGta(rcb))) {
+		auto fmtMod = [](uintptr_t addr, char (&buf)[64]) {
+			buf[0] = '\0';
+			if (addr == 0u) { strcpy_s(buf, "null"); return; }
+			if (addr >= 0x00401000u && addr < 0x00857000u) { snprintf(buf, sizeof(buf), "gta+0x%X", static_cast<unsigned>(addr)); return; }
+			HMODULE hm = nullptr;
+			if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			                       reinterpret_cast<LPCSTR>(addr), &hm) && hm) {
+				char path[MAX_PATH]{};
+				if (GetModuleFileNameA(hm, path, MAX_PATH) > 0u) {
+					const char *b = path;
+					for (const char *c = path; *c; ++c) if (*c == '\\' || *c == '/') b = c + 1;
+					snprintf(buf, sizeof(buf), "%s+0x%X", b, static_cast<unsigned>(addr - reinterpret_cast<uintptr_t>(hm)));
+					return;
+				}
+			}
+			snprintf(buf, sizeof(buf), "0x%08X", static_cast<unsigned>(addr));
+		};
+		static uintptr_t s_seenRcb[4]{};
+		bool seen = false;
+		for (uint32_t i = 0; i < s_loggedMask; ++i) if (s_seenRcb[i] == rcb) seen = true;
+		if (!seen) {
+			s_seenRcb[s_loggedMask++] = rcb;
+			char bI[64], bRi[64], bL[64], bR[64];
+			fmtMod(icb, bI); fmtMod(ricb, bRi); fmtMod(lcb, bL); fmtMod(rcb, bR);
+			LogInfo("LeafCapture: external AllInOne pipe cbs icb=%s ricb=%s lcb=%s rcb=%s", bI, bRi, bL, bR);
+		}
+	}
+	return allow;
 }
 
 ScopedActiveVehMotion::ScopedActiveVehMotion(const void *veh, uint32_t mid)

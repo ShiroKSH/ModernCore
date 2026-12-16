@@ -38,4 +38,8 @@ bool ApplyUnindexedQuadParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t 
 // Applies moving-vehicle / particle motion tracking to non-indexed / strip / fan FX (e.g. nitro ribbons & exhaust plumes).
 void ApplyIm3DStripParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t numVerts, uint64_t frameId);
 
+// Detects square radar mods (radarrect.asi / Arizona / Rodina / Radmir HUD) by checking vanilla circular
+// CRadar::LimitRadarPoint (0x5832F0) and CRadar::DrawRadarMask (0x585700) prologues.
+bool IsSquareRadarActive();
+
 } // namespace mc::retained

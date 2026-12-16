@@ -3,6 +3,7 @@
 
 #include "core/config.h"
 #include "core/gta_addrs.h"
+#include "core/patch.h"
 #include "core/rw_types.h"
 #include "retained/particle_motion.h"
 
@@ -330,6 +331,25 @@ void ApplyIm3DStripParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t numV
 	if (mid != 0u) {
 		for (uint32_t i = 0u; i < numVerts; ++i) verts[i].motionId = mid;
 	}
+}
+
+bool IsSquareRadarActive()
+{
+	static uint64_t s_lastCheckMs = 0ull;
+	static bool     s_isSquare    = false;
+	const uint64_t nowMs = GetTickCount64();
+	if (s_lastCheckMs == 0ull || nowMs - s_lastCheckMs >= 1000ull) {
+		s_lastCheckMs = nowMs;
+		static constexpr uint8_t kExpLimit[5] = { 0xA0u, 0xA1u, 0x67u, 0xBAu, 0x00u };
+		static constexpr uint8_t kExpMask[6]  = { 0x55u, 0x8Bu, 0xECu, 0x83u, 0xE4u, 0xF8u };
+		uint8_t curLimit[5]{}, curMask[6]{};
+		const bool okLimit = SafeReadBytes(reinterpret_cast<const void *>(0x005832F0u), curLimit, 5) &&
+		                     memcmp(curLimit, kExpLimit, 5) == 0;
+		const bool okMask  = SafeReadBytes(reinterpret_cast<const void *>(0x00585700u), curMask, 6) &&
+		                     memcmp(curMask, kExpMask, 6) == 0;
+		s_isSquare = !(okLimit && okMask);
+	}
+	return s_isSquare;
 }
 
 } // namespace mc::retained

@@ -85,7 +85,7 @@ RadarDrawFn       g_origHudDraw         = nullptr;
 bool QueryHudRadarGeomSeh(float &cx, float &cy, float &rx, float &ry)
 {
 	__try {
-		if (*reinterpret_cast<const uint8_t *>(gta::kMenuDrawRadarOrMap) != 0u)
+		if (IsSquareRadarActive() || *reinterpret_cast<const uint8_t *>(gta::kMenuDrawRadarOrMap) != 0u)
 			return false;
 		auto fnXform = reinterpret_cast<RadarToScreenFn>(gta::kRadarTransformToScreen);
 		const rw::RwV2d p0{ 0.0f, 0.0f }, px{ 1.0f, 0.0f }, py{ 0.0f, 1.0f };
