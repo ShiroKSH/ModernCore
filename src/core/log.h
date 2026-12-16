@@ -30,6 +30,12 @@ void LogError(const char *fmt, ...);
 // Lock-free 64-entry lifecycle ring flushed on unhandled exceptions without blocking CrashInfo.
 void RecordLifecycle(LifecycleEvent ev, uint32_t data0 = 0, uint32_t data1 = 0);
 void InstallPassiveCrashObserver();
+void SehProbeEnter() noexcept;
+void SehProbeLeave() noexcept;
+struct ScopedSehProbe {
+	ScopedSehProbe() noexcept { SehProbeEnter(); }
+	~ScopedSehProbe() noexcept { SehProbeLeave(); }
+};
 
 // Lightweight background hang watchdog: if SimThread stops ticking for >= 8s while not minimized,
 // captures SimThread + RenderThread stacks and auto-uploads [AUTO-HANG] report.

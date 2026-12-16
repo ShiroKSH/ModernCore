@@ -144,16 +144,26 @@ bool IsReadableRange(const void *addr, size_t size)
 	return true;
 }
 
-bool SafeReadBytes(const void *src, void *dst, size_t size)
+namespace {
+
+bool SafeReadBytesSeh(const void *src, void *dst, size_t size)
 {
-	if (!src || !dst || !size)
-		return false;
 	__try {
 		memcpy(dst, src, size);
 		return true;
 	} __except (EXCEPTION_EXECUTE_HANDLER) {
 		return false;
 	}
+}
+
+} // namespace
+
+bool SafeReadBytes(const void *src, void *dst, size_t size)
+{
+	if (!src || !dst || !size || !IsReadableRange(src, size))
+		return false;
+	ScopedSehProbe probe;
+	return SafeReadBytesSeh(src, dst, size);
 }
 
 bool PatchBytes(uintptr_t addr, const void *expect, const void *data, size_t n)

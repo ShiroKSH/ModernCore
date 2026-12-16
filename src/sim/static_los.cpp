@@ -2,6 +2,7 @@
 #include "static_los.h"
 #include "../core/gta_addrs.h"
 #include "../core/job_system.h"
+#include "../core/log.h"
 #include "../core/patch.h"
 #include "../core/sentinel.h"
 
@@ -344,6 +345,7 @@ struct BatchCtx {
 
 void LosWorkerChunk(uint32_t begin, uint32_t end, void *user)
 {
+	ScopedSehProbe probe;
 	auto *c = static_cast<BatchCtx *>(user);
 	for (uint32_t i = begin; i < end; ++i) {
 		if (!c->rays[i].testLos) {
@@ -418,8 +420,12 @@ void PureStaticLosQueryBatch(const float eyePos[3], const LosRayInput *rays, uin
 {
 	if (!rays || !outVisible || count == 0) return;
 
-	if (SentinelEnv().hasFLA) {
+	const ModelInfoTable miTable = ProbeModelInfoTable();
+	const bool hasLimitAdj = SentinelEnv().hasFLA ||
+	                         (miTable.ptrs && reinterpret_cast<uintptr_t>(miTable.ptrs) != gta::kModelInfoPtrsDefault);
+	if (hasLimitAdj) {
 		if (IsGta10US()) {
+			ScopedSehProbe probe;
 			FlaCachedLosQueryBatch(eyePos, rays, count, outVisible);
 		} else {
 			for (uint32_t i = 0; i < count; ++i) outVisible[i] = 1u;
@@ -433,7 +439,7 @@ void PureStaticLosQueryBatch(const float eyePos[3], const LosRayInput *rays, uin
 	ctx.eye[2]  = eyePos[2];
 	ctx.rays    = rays;
 	ctx.outVis  = outVisible;
-	ctx.miTable = ProbeModelInfoTable();
+	ctx.miTable = miTable;
 	if (!ctx.miTable.ptrs || ctx.miTable.count <= 0) {
 		for (uint32_t i = 0; i < count; ++i) outVisible[i] = 1u;
 		return;

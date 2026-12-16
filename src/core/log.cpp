@@ -258,12 +258,16 @@ void WriteLifecycleRing(HANDLE hf)
 	}
 }
 
+thread_local uint32_t g_sehProbeDepth = 0u;
+
 LONG WINAPI PassiveCrashVeh(EXCEPTION_POINTERS *ep)
 {
 	if (!ep || !ep->ExceptionRecord || !ep->ContextRecord)
 		return EXCEPTION_CONTINUE_SEARCH;
 
 	const DWORD code = ep->ExceptionRecord->ExceptionCode;
+	if (g_sehProbeDepth > 0u && code == EXCEPTION_ACCESS_VIOLATION)
+		return EXCEPTION_CONTINUE_SEARCH;
 	if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION &&
 	    code != EXCEPTION_PRIV_INSTRUCTION && code != EXCEPTION_INT_DIVIDE_BY_ZERO &&
 	    code != EXCEPTION_STACK_OVERFLOW) {
@@ -486,6 +490,9 @@ void InstallPassiveCrashObserver()
 	// Registered at tail (First=0) so ModLoader VEH guard runs first and CrashInfo still sees faults.
 	AddVectoredExceptionHandler(0, PassiveCrashVeh);
 }
+
+void SehProbeEnter() noexcept { ++g_sehProbeDepth; }
+void SehProbeLeave() noexcept { if (g_sehProbeDepth > 0u) --g_sehProbeDepth; }
 
 void HangWatchdogStart(void *hwnd, void *renderThread)
 {
