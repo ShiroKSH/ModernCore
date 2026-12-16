@@ -431,7 +431,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			if (!effReusesOff && isReplay && mainRtv && !targetsMain) break;
 			if (targetsMain) mainCopiedToSrc = false;
 			if (m_prepSkipDraw && targetsMain) {
-				if ((c.flags & D3DCLEAR_TARGET) || ((directToBb || isReplay) && !mtInfo.clearsColorFirst)) didDirectColorClear = true;
+				if ((c.flags & D3DCLEAR_TARGET) || ((directToBb || (isReplay && mtInfo.overwritesMainFirst)) && !mtInfo.clearsColorFirst)) didDirectColorClear = true;
 				if ((c.flags & D3DCLEAR_ZBUFFER) && m_retainedReady) m_retained.InvalidateHiZ();
 				break;
 			}
@@ -457,7 +457,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 				}
 				m_ctx->ClearRenderTargetView(clearRtv, col);
 				if (targetsMain) didDirectColorClear = true;
-			} else if ((directToBb || isReplay) && targetsMain && !mtInfo.clearsColorFirst && !didDirectColorClear && activeMainRtv) {
+			} else if ((directToBb || (isReplay && mtInfo.overwritesMainFirst)) && targetsMain && !mtInfo.clearsColorFirst && !didDirectColorClear && activeMainRtv) {
 				static constexpr float kBlack[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 				m_ctx->ClearRenderTargetView(activeMainRtv, kBlack);
 				didDirectColorClear = true;

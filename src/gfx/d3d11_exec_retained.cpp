@@ -479,6 +479,8 @@ void D3D11Executor::FlushShadowCbRing()
 			D3D11_BUFFER_DESC bd{ nc, D3D11_USAGE_DYNAMIC, bindFlag, D3D11_CPU_ACCESS_WRITE, 0, 0 };
 			ID3D11Buffer *nb = nullptr;
 			if (FAILED(m_dev->CreateBuffer(&bd, nullptr, &nb)) || !nb) return false;
+			if (bindFlag == D3D11_BIND_VERTEX_BUFFER) { for (int i = 0; i < 4; ++i) if (m_boundVbs[i] == buf) m_boundVbs[i] = nullptr; }
+			else if (bindFlag == D3D11_BIND_INDEX_BUFFER && m_boundIb == buf) m_boundIb = nullptr;
 			if (buf) buf->Release();
 			buf = nb; gpuCap = nc; InvalidateReplayCl();
 			return true;
@@ -487,7 +489,7 @@ void D3D11Executor::FlushShadowCbRing()
 		    growUp(m_upVb, m_upVbGpuCap, m_upVbCap, m_upVbOff, D3D11_BIND_VERTEX_BUFFER)) {
 			D3D11_MAPPED_SUBRESOURCE ms{};
 			if (SUCCEEDED(m_ctx->Map(m_upVb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-				memcpy(ms.pData, m_upVbCpu.data(), m_upVbOff);
+				if (ms.pData) memcpy(ms.pData, m_upVbCpu.data(), m_upVbOff);
 				m_ctx->Unmap(m_upVb, 0);
 			}
 		}
@@ -495,7 +497,7 @@ void D3D11Executor::FlushShadowCbRing()
 		    growUp(m_upIb, m_upIbGpuCap, m_upIbCap, m_upIbOff, D3D11_BIND_INDEX_BUFFER)) {
 			D3D11_MAPPED_SUBRESOURCE ms{};
 			if (SUCCEEDED(m_ctx->Map(m_upIb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-				memcpy(ms.pData, m_upIbCpu.data(), m_upIbOff);
+				if (ms.pData) memcpy(ms.pData, m_upIbCpu.data(), m_upIbOff);
 				m_ctx->Unmap(m_upIb, 0);
 			}
 		}
@@ -542,7 +544,10 @@ void D3D11Executor::UploadUpVerts(const uint8_t *data, uint32_t bytes, uint32_t 
 			if (nc > m_upVbCap) nc = m_upVbCap;
 			D3D11_BUFFER_DESC vbd{ nc, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
 			ID3D11Buffer *nb = nullptr;
-			if (SUCCEEDED(m_dev->CreateBuffer(&vbd, nullptr, &nb)) && nb) { m_upVb->Release(); m_upVb = nb; m_upVbGpuCap = nc; }
+			if (SUCCEEDED(m_dev->CreateBuffer(&vbd, nullptr, &nb)) && nb) {
+				for (int i = 0; i < 4; ++i) if (m_boundVbs[i] == m_upVb) m_boundVbs[i] = nullptr;
+				m_upVb->Release(); m_upVb = nb; m_upVbGpuCap = nc;
+			}
 		}
 	}
 	if (m_prepSkipDraw) {
@@ -581,7 +586,10 @@ void D3D11Executor::UploadUpIndices(const uint8_t *data, uint32_t bytes, DXGI_FO
 			if (nc > m_upIbCap) nc = m_upIbCap;
 			D3D11_BUFFER_DESC ibd{ nc, D3D11_USAGE_DYNAMIC, D3D11_BIND_INDEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
 			ID3D11Buffer *nb = nullptr;
-			if (SUCCEEDED(m_dev->CreateBuffer(&ibd, nullptr, &nb)) && nb) { m_upIb->Release(); m_upIb = nb; m_upIbGpuCap = nc; }
+			if (SUCCEEDED(m_dev->CreateBuffer(&ibd, nullptr, &nb)) && nb) {
+				if (m_boundIb == m_upIb) m_boundIb = nullptr;
+				m_upIb->Release(); m_upIb = nb; m_upIbGpuCap = nc;
+			}
 		}
 	}
 	auto copyIdx = [&](uint8_t *dst) {
