@@ -10,7 +10,6 @@
 #include "../core/patch.h"
 #include "../core/rw_types.h"
 #include "../core/samp_detect.h"
-#include "../core/sentinel.h"
 #include "../input/camera_1000hz.h"
 #include "../input/raw_input_thread.h"
 #include "../retained/local_live_pose.h"
@@ -27,7 +26,6 @@ namespace {
 
 // GTA:SA 1.0 US addresses
 constexpr uintptr_t kIdleCallSite             = 0x0053ECBDu;
-constexpr uintptr_t kIdleCallGameProcess      = 0x0053E981u;
 constexpr uintptr_t kGameProcessFn            = 0x0053BEE0u;
 constexpr uintptr_t kTimerUpdateFn            = 0x00561B10u;
 constexpr uintptr_t kSampMouseLockSite        = 0x0053F417u;
@@ -671,9 +669,9 @@ void RunSimOnlyIdle()
 	InterlockedExchange(&g_inSimOnlyTick, 1);
 	__try {
 		CallForeignSafe(kTimerUpdateFn, nullptr);
-		// On Amazing RP, 0x53E981 hooks render/UI callbacks; call stock CGame::Process during renderless subticks.
-		const uintptr_t gpTarget = mc::SentinelEnv().hasAmazing ? kGameProcessFn : ReadRel32Target(kIdleCallGameProcess, 0xE8u);
-		if (gpTarget) CallForeignSafe(gpTarget, nullptr);
+		// Call stock CGame::Process during renderless subticks so 0x53E981 detours (MoonLoader, SAMPFUNCS,
+		// Amazing/Arizona UI & plugin-sdk gameProcessEvent) run once per Present() in origIdle() with zero duplicate draw queues.
+		CallForeignSafe(kGameProcessFn, nullptr);
 		CallForeignSafe(kAudioEngineServiceFn, reinterpret_cast<void *>(kAudioEngineObj));
 	} __finally {
 		InterlockedExchange(&g_inSimOnlyTick, 0); SubtickScrollEndSubtick(changedCycleDis);
