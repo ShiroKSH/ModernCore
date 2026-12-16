@@ -620,7 +620,7 @@ void *__cdecl hkRwIm3DTransform(rw::RwIm3DVertex *verts, uint32_t numVerts, rw::
 	g_curBlockHasDraws = false;
 
 	const float zBias = (rs.depthBias < 0.0f) ? (-rs.depthBias * 0.0002f) : 0.0f;
-	const uint32_t activeMid = g_activeIm3DMotionId;
+	const uint32_t activeMid = g_activeIm3DMotionId ? g_activeIm3DMotionId : g_dev->CurPassthroughMotionId();
 	g_curAllowNearFx = (!g_inRenderStoredShadows && activeMid == 0u && numVerts <= 2048u &&
 	                    rs.alphaBlend && !rs.zWrite &&
 	                    (rs.dstBlend == D3DBLEND_ONE || rs.dstBlend == D3DBLEND_INVSRCALPHA) &&
@@ -712,7 +712,7 @@ int32_t __cdecl hkRwIm3DRenderIndexedPrimitive(uint32_t primType, uint16_t *indi
 		} else if (g_curAllowNearFx) {
 			if (g_curNumVerts >= 4u && (g_curNumVerts & 3u) == 0u && n == (g_curNumVerts >> 2u) * 6u)
 				ApplyVerifiedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, indices, n, g_dev->CurrentFrameId());
-			else
+			else if (n != g_curNumVerts || !ApplyUnindexedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId()))
 				ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
 		}
 		for (uint32_t i = 0; i + 2u < n; i += 3u) {
@@ -721,7 +721,8 @@ int32_t __cdecl hkRwIm3DRenderIndexedPrimitive(uint32_t primType, uint16_t *indi
 			g_indices.push_back(g_curBaseVert + indices[i + 2u]);
 		}
 	} else if (primType == kRwPrimTriStrip) {
-		if (g_curAllowNearFx) ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
+		if (g_curAllowNearFx && (primType != kRwPrimTriList || !ApplyUnindexedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId())))
+		ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
 		for (uint32_t i = 0; i + 2u < n; ++i) {
 			const uint32_t i0 = indices[i], i1 = indices[i + 1], i2 = indices[i + 2];
 			if (i0 == i1 || i1 == i2 || i0 == i2) continue;
@@ -736,7 +737,8 @@ int32_t __cdecl hkRwIm3DRenderIndexedPrimitive(uint32_t primType, uint16_t *indi
 			}
 		}
 	} else { // kRwPrimTriFan
-		if (g_curAllowNearFx) ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
+		if (g_curAllowNearFx && (primType != kRwPrimTriList || !ApplyUnindexedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId())))
+		ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
 		const uint32_t r = g_curBaseVert + indices[0];
 		for (uint32_t i = 1u; i + 1u < n; ++i) {
 			g_indices.push_back(r);
@@ -781,7 +783,8 @@ int32_t __cdecl hkRwIm3DRenderPrimitive(uint32_t primType)
 	}
 
 	const uint32_t idxStart = static_cast<uint32_t>(g_indices.size());
-	if (g_curAllowNearFx) ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
+	if (g_curAllowNearFx && (primType != kRwPrimTriList || !ApplyUnindexedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId())))
+		ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
 	if (primType == kRwPrimTriList) {
 		for (uint32_t i = 0; i + 2u < g_curNumVerts; i += 3u) {
 			g_indices.push_back(g_curBaseVert + i + 0u);

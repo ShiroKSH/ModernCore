@@ -249,14 +249,15 @@ uint32_t ParticleMotionTracker::TrackQuad(uint64_t frameId, float cx, float cy, 
 
 	uint32_t mid = 0u;
 	float vx = 0.0f, vy = 0.0f, vz = 0.0f;
-	// Vehicle-emitted FX (nitro flames, tight exhaust glow): only lock tracked moving quads close to the
-	// car body (<= 1.5m), never newly-emitted world-space tire smoke/dust/mud/debris spraying off wheels!
+	// Vehicle-emitted FX (nitro flames, tight exhaust glow): lock moving quads near a moving car (and seed
+	// velocity so next frame's predPos stays locked at 200-300 km/h instead of dropping to 0 every other frame!).
 	if (!wasStatic && bestIdx >= 0 && sizeSq <= 2.25f) {
 		const ParticleRec &mp = prevArr[bestIdx];
 		const float mdx = cx - mp.pos[0], mdy = cy - mp.pos[1], mdz = cz - mp.pos[2];
 		if (mdx * mdx + mdy * mdy + mdz * mdz > 1e-3f) {
-			if (const uint32_t vehMid = MotionTracker::Instance().FindNearestVehicleMotionId(cx, cy, cz, 2.25f)) {
+			if (const uint32_t vehMid = MotionTracker::Instance().FindNearestVehicleMotionId(cx, cy, cz, 16.0f)) {
 				prevArr[bestIdx].used = true;
+				vx = mdx; vy = mdy; vz = mdz;
 				mid = vehMid;
 			}
 		}
@@ -272,8 +273,21 @@ uint32_t ParticleMotionTracker::TrackQuad(uint64_t frameId, float cx, float cy, 
 			const float negDelta[3] = { -dx, -dy, -dz };
 			mid = MotionTracker::Instance().AddTranslationMotion(frameId, currPos, negDelta);
 		}
-	} else if (mid == 0u && !wasStatic && MotionTracker::Instance().HasMovingEntities()) {
-		mid = MotionTracker::Instance().FindNearestMovingMotionId(cx, cy, cz, 6.25f);
+	} else if (mid == 0u && !wasStatic) {
+		// Newly spawned tight exhaust/nitro flame quads (<= 1.0m diag) near a moving vehicle (> ~23 km/h):
+		// lock directly to vehicle root and seed velocity from -negDelta so frame t+1 hits bestIdx >= 0.
+		if (sizeSq <= 1.0f) {
+			if (const uint32_t vehMid = MotionTracker::Instance().FindNearestVehicleMotionId(cx, cy, cz, 20.25f)) {
+				float nd[3]{};
+				if (MotionTracker::Instance().GetDeltaNegPos(vehMid, nd) &&
+				    (nd[0] * nd[0] + nd[1] * nd[1] + nd[2] * nd[2]) > 4e-3f) {
+					mid = vehMid;
+					vx = -nd[0]; vy = -nd[1]; vz = -nd[2];
+				}
+			}
+		}
+		if (mid == 0u && MotionTracker::Instance().HasMovingEntities())
+			mid = MotionTracker::Instance().FindNearestMovingMotionId(cx, cy, cz, 6.25f);
 	}
 
 	if (m_cnt[m_curIdx] < kMaxParticles) {

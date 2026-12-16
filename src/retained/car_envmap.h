@@ -61,4 +61,17 @@ struct ScopedExternalCarPipeProbe {
 	~ScopedExternalCarPipeProbe();
 };
 
+// Returns true when all non-GTA RxD3D9AllInOne callbacks belong to NormalMapFix.asi (so its fallback to vanilla hk*RenderCB
+// can still capture the ~85% non-normal-mapped FFP atomics into RetainedGpu while custom-shader normal-mapped ones passthrough).
+bool IsNormalMapFixPipeCallbacks(uintptr_t icb, uintptr_t ricb, uintptr_t lcb, uintptr_t rcb);
+
+// Tracks active CVehicle::Render root & welded motionId so foreign-root custom plates rendered inside CVehicle::Render inherit it.
+struct ScopedActiveVehMotion {
+	const void *prevRoot;
+	uint32_t    prevMid;
+	ScopedActiveVehMotion(const void *veh, uint32_t mid);
+	~ScopedActiveVehMotion();
+};
+uint32_t ResolveForeignVehChildMid(const void *rwObjPtr);
+
 } // namespace mc::retained

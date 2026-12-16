@@ -402,11 +402,7 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 	const uintptr_t key = reinterpret_cast<uintptr_t>(targetFr);
 	Entry *e = FindOrAlloc(key);
 	if (!e) return 0u;
-	if (e->lastFrame == frameId) {
-		if (!precomputedLtm) {
-			outDispPad = e->dispPad;
-			return e->motionId;
-		}
+	if (e->lastFrame == frameId && precomputedLtm) {
 		const float sdx = precomputedLtm->pos.x - e->pos[0];
 		const float sdy = precomputedLtm->pos.y - e->pos[1];
 		const float sdz = precomputedLtm->pos.z - e->pos[2];
@@ -472,7 +468,7 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 		if (e->lastFrame == frameId) {
 			const float s2x = currPos[0] - e->pos[0], s2y = currPos[1] - e->pos[1], s2z = currPos[2] - e->pos[2];
 			if (s2x * s2x + s2y * s2y + s2z * s2z <= 1e-4f) { outDispPad = e->dispPad; return e->motionId; }
-			return 0u;
+			return (isAnyVeh || PedAttachLock::IsInCObjectRender()) ? FindNearestVehicleMotionId(currPos[0], currPos[1], currPos[2], 30.25f) : 0u;
 		}
 	}
 

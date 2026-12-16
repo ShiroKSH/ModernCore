@@ -327,16 +327,13 @@ private:
 		}
 
 		HDC realDc = m_real->GetDC();
-		if (!realDc || !EnsureAtlas())
-			return nullptr;
+		if (!realDc) return nullptr;
 		HFONT hfont = static_cast<HFONT>(GetCurrentObject(realDc, OBJ_FONT));
-		if (!hfont)
-			return nullptr;
+		if (!hfont) return nullptr;
 
 		const int needW = (std::max)(64, static_cast<int>(m_tm.tmMaxCharWidth) + 24);
 		const int needH = (std::max)(64, static_cast<int>(m_tm.tmHeight) + 16);
-		if (needW > 192 || needH > 192 || !EnsureDib(needW, needH))
-			return nullptr;
+		if (needW > 384 || needH > 256 || !EnsureDib(needW, needH)) return nullptr;
 
 		HGDIOBJ prevF = SelectObject(m_memDc, hfont);
 		if (!m_oldFont) m_oldFont = prevF;
@@ -397,8 +394,7 @@ private:
 			m_penY += m_rowH + 2u;
 			m_rowH = 0;
 		}
-		if (m_penY + gh + 2u >= kAtlasH)
-			return nullptr; // atlas full -> fallback to real ID3DXFont
+		if (m_penY + gh + 2u >= kAtlasH || !EnsureAtlas()) return nullptr; // atlas full or alloc failed -> fallback to real ID3DXFont
 
 		RECT ur{ static_cast<LONG>(m_penX), static_cast<LONG>(m_penY),
 		         static_cast<LONG>(m_penX + gw), static_cast<LONG>(m_penY + gh) };

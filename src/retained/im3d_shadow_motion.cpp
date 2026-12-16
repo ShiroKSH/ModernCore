@@ -273,6 +273,43 @@ void ApplyVerifiedQuadParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t n
 	}
 }
 
+bool ApplyUnindexedQuadParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t numVerts, uint64_t frameId)
+{
+	if (!verts || numVerts < 6u || (numVerts % 6u) != 0u) return false;
+	auto samePos = [](const mc::gfx::WorldIm3DVertex &a, const mc::gfx::WorldIm3DVertex &b) -> bool {
+		const float dx = a.posW[0] - b.posW[0], dy = a.posW[1] - b.posW[1], dz = a.posW[2] - b.posW[2];
+		return (dx * dx + dy * dy + dz * dz) <= 1e-4f;
+	};
+	// Verify first group is a 2-triangle quad (2 shared vertices between tri0 [0..2] and tri1 [3..5]).
+	int shared0 = 0;
+	for (uint32_t a = 0; a < 3u; ++a)
+		for (uint32_t b = 3u; b < 6u; ++b)
+			if (samePos(verts[a], verts[b])) { ++shared0; break; }
+	if (shared0 < 2) return false;
+
+	auto &pmt = ParticleMotionTracker::Instance();
+	for (uint32_t q = 0; q < numVerts; q += 6u) {
+		float minX = verts[q].posW[0], maxX = minX;
+		float minY = verts[q].posW[1], maxY = minY;
+		float minZ = verts[q].posW[2], maxZ = minZ;
+		for (uint32_t k = 1u; k < 6u; ++k) {
+			const float x = verts[q + k].posW[0], y = verts[q + k].posW[1], z = verts[q + k].posW[2];
+			if (x < minX) minX = x; if (x > maxX) maxX = x;
+			if (y < minY) minY = y; if (y > maxY) maxY = y;
+			if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+		}
+		const float dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
+		const float diagSq = dx * dx + dy * dy + dz * dz;
+		if (!(diagSq > 1e-6f) || diagSq > 16.0f) continue;
+		const float cx = 0.5f * (minX + maxX), cy = 0.5f * (minY + maxY), cz = 0.5f * (minZ + maxZ);
+		const uint32_t qMid = pmt.TrackQuad(frameId, cx, cy, cz, diagSq);
+		if (qMid != 0u) {
+			for (uint32_t k = 0u; k < 6u; ++k) verts[q + k].motionId = qMid;
+		}
+	}
+	return true;
+}
+
 void ApplyIm3DStripParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t numVerts, uint64_t frameId)
 {
 	if (!verts || numVerts < 3u || numVerts > 256u) return;

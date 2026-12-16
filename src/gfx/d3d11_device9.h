@@ -301,6 +301,7 @@ public:
 	void                 SetPassthroughMotionId(uint32_t motionId);
 	uint32_t             PushPassthroughMotionId(uint32_t motionId);
 	void                 PopPassthroughMotionId(uint32_t prevMotionId) { SetPassthroughMotionId(prevMotionId); }
+	uint32_t             CurPassthroughMotionId() const { return m_curPassthroughMotionId; }
 	void                 SetPassthroughBounds(const float sphere[4], uint32_t boundFlags);
 	void                 SetRadarTransform(float cx, float cy, float rx, float ry, uint32_t mode);
 	void                 RecordRetainedEvictTex(uint64_t texKey);

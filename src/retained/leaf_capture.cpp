@@ -615,6 +615,7 @@ struct ScopedPassthroughMotion {
 	}
 	void TrackAtomicIf(const rw::RpAtomic *a, bool skipSky) {
 		if (!a || !g_dev || !g_dev->IsRenderingToMainTarget() || !IsSubTickInterpActive()) return;
+		if (const uint32_t fMid = ResolveForeignVehChildMid(a)) { Push(fMid); return; }
 		if (skipSky && (IsNoDepthSkyboxState() || IsCamCenteredRwObjSeh(a))) return;
 		Push(MotionTracker::Instance().TrackAtomic(a, g_dev->CurrentFrameId(), pad, false));
 	}
@@ -703,26 +704,23 @@ void __cdecl hkMatFxRenderCB(void *repEntry, void *object, uint8_t type, uint32_
 void __fastcall hkCVehicleRender(void *veh, void *edx)
 {
 	ScopedVehicleRenderGuard vehGuard; ScopedExternalCarPipeProbe carProbe(g_dev, veh, reinterpret_cast<uintptr_t>(&hkCarEnvMapRenderCB));
-	ScopedPassthroughMotion pm;
+	ScopedPassthroughMotion pm; uint32_t vMid = 0u;
 	if (veh && g_dev && g_dev->IsRenderingToMainTarget() && IsSubTickInterpActive()) {
-		const uint32_t mid = MotionTracker::Instance().TrackEntity(veh, g_dev->CurrentFrameId());
-		pm.Push(mid);
-		RecordRenderedVehicleMotion(veh, mid);
+		vMid = MotionTracker::Instance().TrackEntity(veh, g_dev->CurrentFrameId());
+		pm.Push(vMid); RecordRenderedVehicleMotion(veh, vMid);
 	}
+	ScopedActiveVehMotion activeVeh(veh, vMid);
 	g_origVehicleRender(veh, edx);
 }
 
 void *__cdecl hkRpClumpRender(void *clump)
 {
 	ScopedPassthroughMotion pm;
-	if (clump && g_dev && g_dev->IsRenderingToMainTarget() && IsSubTickInterpActive() &&
-	    !IsNoDepthSkyboxState() && !IsCamCenteredRwObjSeh(clump)) {
-		pm.Push(MotionTracker::Instance().TrackClump(clump, g_dev->CurrentFrameId()));
+	if (clump && g_dev && g_dev->IsRenderingToMainTarget() && IsSubTickInterpActive()) {
+		if (const uint32_t fMid = ResolveForeignVehChildMid(clump)) pm.Push(fMid);
+		else if (!IsNoDepthSkyboxState() && !IsCamCenteredRwObjSeh(clump)) pm.Push(MotionTracker::Instance().TrackClump(clump, g_dev->CurrentFrameId()));
 	}
-	++g_inClumpRender;
-	void *ret = g_origClumpRender(clump);
-	--g_inClumpRender;
-	return ret;
+	++g_inClumpRender; void *ret = g_origClumpRender(clump); --g_inClumpRender; return ret;
 }
 
 bool TryCaptureSkinnedSeh(rw::RpAtomic *atomic)
@@ -798,7 +796,7 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(3u);
 				FlushLeafCaptureIfTransparent(); pm.TrackAtomicIf(atomic, !isCarPid);
 			}
-			g_inAllInOneFallback = true;
+			if (matched || !IsNormalMapFixPipeCallbacks(icb, ricb, lcb, rcb)) g_inAllInOneFallback = true;
 			const int32_t r = g_origAllInOneNode(self, params);
 			g_inAllInOneFallback = prevFb; return r;
 		}

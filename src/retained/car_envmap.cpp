@@ -589,4 +589,84 @@ ScopedExternalCarPipeProbe::~ScopedExternalCarPipeProbe()
 	--g_vehCarScopeDepth;
 }
 
+namespace {
+const void *g_activeVehRoot = nullptr;
+uint32_t    g_activeVehMid  = 0u;
+
+bool GetModuleImageBounds(const char *name, uintptr_t &outBase, uintptr_t &outEnd)
+{
+	outBase = outEnd = 0u;
+	HMODULE hm = GetModuleHandleA(name);
+	if (!hm) return false;
+	const auto base = reinterpret_cast<uintptr_t>(hm);
+	const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
+	if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+	const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + static_cast<uintptr_t>(dos->e_lfanew));
+	if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+	outBase = base;
+	outEnd  = base + static_cast<uintptr_t>(nt->OptionalHeader.SizeOfImage);
+	return true;
+}
+
+const void *ResolveVehRootSeh(const void *veh)
+{
+	if (!veh || reinterpret_cast<uintptr_t>(veh) < 0x10000u) return nullptr;
+	__try {
+		const auto *rwObj = *reinterpret_cast<const rw::RwObject *const *>(reinterpret_cast<const uint8_t *>(veh) + 0x18u);
+		if (!rwObj || reinterpret_cast<uintptr_t>(rwObj) < 0x10000u) return nullptr;
+		const auto *fr = static_cast<const rw::RwFrame *>(rwObj->parent);
+		if (!fr || reinterpret_cast<uintptr_t>(fr) < 0x10000u) return nullptr;
+		return (fr->root && reinterpret_cast<uintptr_t>(fr->root) >= 0x10000u) ? static_cast<const void *>(fr->root) : static_cast<const void *>(fr);
+	} __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
+const void *ResolveRwObjRootSeh(const void *rwObjPtr)
+{
+	if (!rwObjPtr || reinterpret_cast<uintptr_t>(rwObjPtr) < 0x10000u) return nullptr;
+	__try {
+		const auto *rwObj = static_cast<const rw::RwObject *>(rwObjPtr);
+		const auto *fr = static_cast<const rw::RwFrame *>(rwObj->parent);
+		if (!fr || reinterpret_cast<uintptr_t>(fr) < 0x10000u) return nullptr;
+		return (fr->root && reinterpret_cast<uintptr_t>(fr->root) >= 0x10000u) ? static_cast<const void *>(fr->root) : static_cast<const void *>(fr);
+	} __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+} // namespace
+
+bool IsNormalMapFixPipeCallbacks(uintptr_t icb, uintptr_t ricb, uintptr_t lcb, uintptr_t rcb)
+{
+	static int       s_checked = 0;
+	static uintptr_t s_nmBase  = 0u, s_nmEnd = 0u;
+	if (!s_checked) {
+		s_checked = 1;
+		GetModuleImageBounds("NormalMapFix.asi", s_nmBase, s_nmEnd);
+	}
+	if (s_nmBase == 0u) return false;
+	auto okCb = [&](uintptr_t p) -> bool {
+		return p == 0u || (p >= 0x00401000u && p < 0x00857000u) || (p >= s_nmBase && p < s_nmEnd);
+	};
+	return okCb(icb) && okCb(ricb) && okCb(lcb) && okCb(rcb);
+}
+
+ScopedActiveVehMotion::ScopedActiveVehMotion(const void *veh, uint32_t mid)
+	: prevRoot(g_activeVehRoot), prevMid(g_activeVehMid)
+{
+	if (veh && mid != 0u) {
+		g_activeVehRoot = ResolveVehRootSeh(veh);
+		g_activeVehMid  = g_activeVehRoot ? mid : 0u;
+	}
+}
+
+ScopedActiveVehMotion::~ScopedActiveVehMotion()
+{
+	g_activeVehRoot = prevRoot;
+	g_activeVehMid  = prevMid;
+}
+
+uint32_t ResolveForeignVehChildMid(const void *rwObjPtr)
+{
+	if (g_activeVehMid == 0u || !g_activeVehRoot || !rwObjPtr) return 0u;
+	const void *root = ResolveRwObjRootSeh(rwObjPtr);
+	return (root && root != g_activeVehRoot) ? g_activeVehMid : 0u;
+}
+
 } // namespace mc::retained
