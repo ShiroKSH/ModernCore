@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <d3d9.h>
+#include <intrin.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -712,6 +713,8 @@ private:
 	std::vector<uint16_t>                   m_indices;
 };
 
+using CreateFontAFn    = HRESULT(WINAPI *)(IDirect3DDevice9 *, INT, UINT, UINT, UINT, BOOL, DWORD, DWORD, DWORD, DWORD, LPCSTR, ID3DXFontRaw **);
+using CreateFontWFn    = HRESULT(WINAPI *)(IDirect3DDevice9 *, INT, UINT, UINT, UINT, BOOL, DWORD, DWORD, DWORD, DWORD, LPCWSTR, ID3DXFontRaw **);
 using CreateFontIndAFn = HRESULT(WINAPI *)(IDirect3DDevice9 *, const D3DXFontDescA *, ID3DXFontRaw **);
 using CreateFontIndWFn = HRESULT(WINAPI *)(IDirect3DDevice9 *, const D3DXFontDescW *, ID3DXFontRaw **);
 
@@ -720,26 +723,62 @@ SampWorldFontSpec g_sampWorldFont{};
 int32_t           g_lastMainFontH  = 0;
 uint32_t          g_lastMainFontW  = 0;
 wchar_t           g_lastMainFace[32] = {};
+thread_local int  g_sampFontCreateDepth = 0;
 
-bool IsCallerSampDll(HMODULE d3dxMod)
+bool IsAddressInModule(const void *addr, HMODULE mod)
+{
+	if (!addr || !mod) return false;
+	HMODULE fm = nullptr;
+	if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+	                        static_cast<LPCSTR>(addr), &fm))
+		return false;
+	return fm == mod;
+}
+
+HMODULE GetSampModule()
 {
 	HMODULE hSamp = GetModuleHandleA("samp.dll");
 	if (!hSamp) hSamp = GetModuleHandleA("azmp.dll");
+	return hSamp;
+}
+
+bool IsCallReturnSite(const void *addr)
+{
+	const auto *p = static_cast<const uint8_t *>(addr);
+	__try {
+		if (p[-5] == 0xE8u) return true;
+		if (p[-6] == 0xFFu && p[-5] == 0x15u) return true;
+		if (p[-2] == 0xFFu && ((p[-1] & 0xF8u) == 0xD0u || (p[-1] & 0xF8u) == 0x10u)) return true;
+		if (p[-3] == 0xFFu && (p[-2] & 0xF8u) == 0x50u) return true;
+	} __except (EXCEPTION_EXECUTE_HANDLER) {
+	}
+	return false;
+}
+
+bool IsCallerSampDll(HMODULE d3dxMod, const void *retAddr, void *retAddrSlot)
+{
+	if (g_sampFontCreateDepth > 0) return true;
+	HMODULE hSamp = GetSampModule();
 	if (!hSamp) return false;
-	HMODULE hSelf = nullptr;
-	GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-	                   reinterpret_cast<LPCSTR>(&IsCallerSampDll), &hSelf);
-	void *frames[8]{};
-	const USHORT n = CaptureStackBackTrace(0u, 8u, frames, nullptr);
-	uint32_t extSeen = 0u;
-	for (USHORT i = 0u; i < n; ++i) {
-		HMODULE fm = nullptr;
-		if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-		                        static_cast<LPCSTR>(frames[i]), &fm) || !fm)
-			continue;
-		if (fm == hSelf || (d3dxMod && fm == d3dxMod)) continue;
-		if (fm == hSamp) return true;
-		if (++extSeen >= 2u) break;
+	if (IsAddressInModule(retAddr, hSamp)) return true;
+	// SA-MP CFonts::Reset() clobbers EBP with fontHeight before calling D3DXCreateFontA, which breaks
+	// CaptureStackBackTrace(). When called from inside d3dx9_*.dll (D3DXCreateFontA -> D3DXCreateFontIndirectA),
+	// scan only D3DXCreateFontA/W's immediate stack frame (~160 B) for a direct CALL return site inside samp.dll.
+	if (!d3dxMod || !retAddrSlot || !IsAddressInModule(retAddr, d3dxMod))
+		return false;
+	const auto *tib = reinterpret_cast<const NT_TIB *>(NtCurrentTeb());
+	const uintptr_t stackBase  = tib ? reinterpret_cast<uintptr_t>(tib->StackBase) : 0u;
+	const uintptr_t stackLimit = tib ? reinterpret_cast<uintptr_t>(tib->StackLimit) : 0u;
+	const auto *sp = static_cast<const uintptr_t *>(retAddrSlot);
+	__try {
+		for (size_t i = 1u; i <= 40u; ++i) {
+			const uintptr_t slotAddr = reinterpret_cast<uintptr_t>(sp + i);
+			if (slotAddr < stackLimit || slotAddr + sizeof(uintptr_t) > stackBase) break;
+			const void *cand = reinterpret_cast<const void *>(sp[i]);
+			if (IsAddressInModule(cand, hSamp) && IsCallReturnSite(cand))
+				return true;
+		}
+	} __except (EXCEPTION_EXECUTE_HANDLER) {
 	}
 	return false;
 }
@@ -748,11 +787,11 @@ void ObserveSampFontCreate(int32_t height, uint32_t width, uint32_t weight, uint
                            BOOL italic, BYTE charSet, BYTE quality, BYTE pitchAndFamily,
                            const wchar_t *faceW, const char *faceAForLog)
 {
-	// SA-MP CFonts::Reset() (0.3.7-R1..R5, 0.3DL) creates 4 back-to-back ANTIALIASED_QUALITY fonts:
+	// SA-MP CFonts::Reset() (0.3.7-R1..R5, 0.3DL) creates 4 back-to-back fonts:
 	// m_pFont (H), m_pShadow (H), m_pLittleFont (H-2), m_pLittleShadow (H-2).
 	// Both CPlayerTags::DrawLabel (nametags) and CText3DLabels::Draw (3D labels) use m_pLittleFont!
-	if (width != 0u || height < 6 || height > 48 || mipLevels != 1u ||
-	    quality != ANTIALIASED_QUALITY || charSet != DEFAULT_CHARSET || !faceW || faceW[0] == L'\0') {
+	if (width != 0u || height < 4 || height > 48 || mipLevels != 1u ||
+	    charSet == SYMBOL_CHARSET || !faceW || faceW[0] == L'\0' || _wcsnicmp(faceW, L"GTAWEAP", 7) == 0) {
 		return;
 	}
 	bool captured = false;
@@ -783,9 +822,33 @@ void ObserveSampFontCreate(int32_t height, uint32_t width, uint32_t weight, uint
 
 constexpr size_t kMaxFontDllSlots = 8u;
 HMODULE          g_hookedFontMods[kMaxFontDllSlots] = {};
+CreateFontAFn    g_origCreateFontA[kMaxFontDllSlots] = {};
+CreateFontWFn    g_origCreateFontW[kMaxFontDllSlots] = {};
 CreateFontIndAFn g_origCreateFontIndA[kMaxFontDllSlots] = {};
 CreateFontIndWFn g_origCreateFontIndW[kMaxFontDllSlots] = {};
 size_t           g_hookedFontModCount = 0;
+
+template <size_t Slot>
+HRESULT WINAPI hkCreateFontA(IDirect3DDevice9 *dev, INT h, UINT w, UINT weight, UINT mips, BOOL italic,
+                             DWORD charSet, DWORD outPrec, DWORD quality, DWORD pitchFam, LPCSTR face, ID3DXFontRaw **pp)
+{
+	const bool fromSamp = IsAddressInModule(_ReturnAddress(), GetSampModule());
+	if (fromSamp) ++g_sampFontCreateDepth;
+	const HRESULT hr = g_origCreateFontA[Slot](dev, h, w, weight, mips, italic, charSet, outPrec, quality, pitchFam, face, pp);
+	if (fromSamp) --g_sampFontCreateDepth;
+	return hr;
+}
+
+template <size_t Slot>
+HRESULT WINAPI hkCreateFontW(IDirect3DDevice9 *dev, INT h, UINT w, UINT weight, UINT mips, BOOL italic,
+                             DWORD charSet, DWORD outPrec, DWORD quality, DWORD pitchFam, LPCWSTR face, ID3DXFontRaw **pp)
+{
+	const bool fromSamp = IsAddressInModule(_ReturnAddress(), GetSampModule());
+	if (fromSamp) ++g_sampFontCreateDepth;
+	const HRESULT hr = g_origCreateFontW[Slot](dev, h, w, weight, mips, italic, charSet, outPrec, quality, pitchFam, face, pp);
+	if (fromSamp) --g_sampFontCreateDepth;
+	return hr;
+}
 
 template <size_t Slot>
 HRESULT WINAPI hkCreateFontIndirectA(IDirect3DDevice9 *dev, const D3DXFontDescA *desc, ID3DXFontRaw **pp)
@@ -796,7 +859,7 @@ HRESULT WINAPI hkCreateFontIndirectA(IDirect3DDevice9 *dev, const D3DXFontDescA 
 		if (pp) *pp = real;
 		return hr;
 	}
-	if (desc && IsCallerSampDll(g_hookedFontMods[Slot])) {
+	if (desc && IsCallerSampDll(g_hookedFontMods[Slot], _ReturnAddress(), _AddressOfReturnAddress())) {
 		wchar_t faceW[32]{};
 		MultiByteToWideChar(CP_ACP, 0, desc->FaceName, -1, faceW, 32);
 		faceW[31] = L'\0';
@@ -823,7 +886,7 @@ HRESULT WINAPI hkCreateFontIndirectW(IDirect3DDevice9 *dev, const D3DXFontDescW 
 		if (pp) *pp = real;
 		return hr;
 	}
-	if (desc && IsCallerSampDll(g_hookedFontMods[Slot])) {
+	if (desc && IsCallerSampDll(g_hookedFontMods[Slot], _ReturnAddress(), _AddressOfReturnAddress())) {
 		char faceA[32]{};
 		WideCharToMultiByte(CP_ACP, 0, desc->FaceName, -1, faceA, 32, nullptr, nullptr);
 		faceA[31] = '\0';
@@ -865,23 +928,24 @@ D3DXProjVec3 *WINAPI hkVec3Project(D3DXProjVec3 *pOut, const D3DXProjVec3 *pV, c
 }
 
 void *const kVec3ProjThunks[kMaxFontDllSlots] = {
-	reinterpret_cast<void *>(&hkVec3Project<0>), reinterpret_cast<void *>(&hkVec3Project<1>),
-	reinterpret_cast<void *>(&hkVec3Project<2>), reinterpret_cast<void *>(&hkVec3Project<3>),
-	reinterpret_cast<void *>(&hkVec3Project<4>), reinterpret_cast<void *>(&hkVec3Project<5>),
-	reinterpret_cast<void *>(&hkVec3Project<6>), reinterpret_cast<void *>(&hkVec3Project<7>),
+	reinterpret_cast<void *>(&hkVec3Project<0>), reinterpret_cast<void *>(&hkVec3Project<1>), reinterpret_cast<void *>(&hkVec3Project<2>), reinterpret_cast<void *>(&hkVec3Project<3>),
+	reinterpret_cast<void *>(&hkVec3Project<4>), reinterpret_cast<void *>(&hkVec3Project<5>), reinterpret_cast<void *>(&hkVec3Project<6>), reinterpret_cast<void *>(&hkVec3Project<7>),
 };
-
+void *const kFontCreateThunksA[kMaxFontDllSlots] = {
+	reinterpret_cast<void *>(&hkCreateFontA<0>), reinterpret_cast<void *>(&hkCreateFontA<1>), reinterpret_cast<void *>(&hkCreateFontA<2>), reinterpret_cast<void *>(&hkCreateFontA<3>),
+	reinterpret_cast<void *>(&hkCreateFontA<4>), reinterpret_cast<void *>(&hkCreateFontA<5>), reinterpret_cast<void *>(&hkCreateFontA<6>), reinterpret_cast<void *>(&hkCreateFontA<7>),
+};
+void *const kFontCreateThunksW[kMaxFontDllSlots] = {
+	reinterpret_cast<void *>(&hkCreateFontW<0>), reinterpret_cast<void *>(&hkCreateFontW<1>), reinterpret_cast<void *>(&hkCreateFontW<2>), reinterpret_cast<void *>(&hkCreateFontW<3>),
+	reinterpret_cast<void *>(&hkCreateFontW<4>), reinterpret_cast<void *>(&hkCreateFontW<5>), reinterpret_cast<void *>(&hkCreateFontW<6>), reinterpret_cast<void *>(&hkCreateFontW<7>),
+};
 void *const kFontThunksA[kMaxFontDllSlots] = {
-	reinterpret_cast<void *>(&hkCreateFontIndirectA<0>), reinterpret_cast<void *>(&hkCreateFontIndirectA<1>),
-	reinterpret_cast<void *>(&hkCreateFontIndirectA<2>), reinterpret_cast<void *>(&hkCreateFontIndirectA<3>),
-	reinterpret_cast<void *>(&hkCreateFontIndirectA<4>), reinterpret_cast<void *>(&hkCreateFontIndirectA<5>),
-	reinterpret_cast<void *>(&hkCreateFontIndirectA<6>), reinterpret_cast<void *>(&hkCreateFontIndirectA<7>),
+	reinterpret_cast<void *>(&hkCreateFontIndirectA<0>), reinterpret_cast<void *>(&hkCreateFontIndirectA<1>), reinterpret_cast<void *>(&hkCreateFontIndirectA<2>), reinterpret_cast<void *>(&hkCreateFontIndirectA<3>),
+	reinterpret_cast<void *>(&hkCreateFontIndirectA<4>), reinterpret_cast<void *>(&hkCreateFontIndirectA<5>), reinterpret_cast<void *>(&hkCreateFontIndirectA<6>), reinterpret_cast<void *>(&hkCreateFontIndirectA<7>),
 };
 void *const kFontThunksW[kMaxFontDllSlots] = {
-	reinterpret_cast<void *>(&hkCreateFontIndirectW<0>), reinterpret_cast<void *>(&hkCreateFontIndirectW<1>),
-	reinterpret_cast<void *>(&hkCreateFontIndirectW<2>), reinterpret_cast<void *>(&hkCreateFontIndirectW<3>),
-	reinterpret_cast<void *>(&hkCreateFontIndirectW<4>), reinterpret_cast<void *>(&hkCreateFontIndirectW<5>),
-	reinterpret_cast<void *>(&hkCreateFontIndirectW<6>), reinterpret_cast<void *>(&hkCreateFontIndirectW<7>),
+	reinterpret_cast<void *>(&hkCreateFontIndirectW<0>), reinterpret_cast<void *>(&hkCreateFontIndirectW<1>), reinterpret_cast<void *>(&hkCreateFontIndirectW<2>), reinterpret_cast<void *>(&hkCreateFontIndirectW<3>),
+	reinterpret_cast<void *>(&hkCreateFontIndirectW<4>), reinterpret_cast<void *>(&hkCreateFontIndirectW<5>), reinterpret_cast<void *>(&hkCreateFontIndirectW<6>), reinterpret_cast<void *>(&hkCreateFontIndirectW<7>),
 };
 
 } // namespace
@@ -898,6 +962,10 @@ void HookD3DX9FontExports(HMODULE hD3DX)
 	const size_t slot = g_hookedFontModCount++;
 	g_hookedFontMods[slot] = hD3DX;
 	// Hook EVERY loaded d3dx9_*.dll independently (e.g. SAMPFUNCS d3dx9_43.dll AND SA-MP d3dx9_25.dll).
+	PatchExportJump5(hD3DX, "D3DXCreateFontA", kFontCreateThunksA[slot],
+	                 reinterpret_cast<void **>(&g_origCreateFontA[slot]));
+	PatchExportJump5(hD3DX, "D3DXCreateFontW", kFontCreateThunksW[slot],
+	                 reinterpret_cast<void **>(&g_origCreateFontW[slot]));
 	if (PatchExportJump5(hD3DX, "D3DXCreateFontIndirectA", kFontThunksA[slot],
 	                     reinterpret_cast<void **>(&g_origCreateFontIndA[slot]))) {
 		LogInfo("FontAtlas: hooked D3DXCreateFontIndirectA (slot=%zu mod=%p)", slot, static_cast<void *>(hD3DX));
