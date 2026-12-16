@@ -9,6 +9,10 @@
 [![YouTube](https://img.shields.io/badge/YouTube-@softikq-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@softikq)
 [![Discord](https://img.shields.io/badge/Discord-%D0%91%D0%B0%D0%B3%D0%B8%20%D0%B8%20%D0%BF%D0%BE%D0%B4%D0%B4%D0%B5%D1%80%D0%B6%D0%BA%D0%B0-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/a9tQ66UfpX)
 
+<br>
+
+[![Смотреть на YouTube](https://img.youtube.com/vi/_a0-gudJoJQ/maxresdefault.jpg)](https://www.youtube.com/watch?v=_a0-gudJoJQ)
+
 [**English**](./README.md) | **Русский**
 
 </div>

@@ -9,6 +9,10 @@ Built for **GTA:SA 1.0 US & SA-MP** (`ModernCore 1.0 beta`, by Softik Inquisitor
 [![YouTube](https://img.shields.io/badge/YouTube-@softikq-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@softikq)
 [![Discord](https://img.shields.io/badge/Discord-Bugs%20%26%20Support-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/a9tQ66UfpX)
 
+<br>
+
+[![Watch on YouTube](https://img.youtube.com/vi/_a0-gudJoJQ/maxresdefault.jpg)](https://www.youtube.com/watch?v=_a0-gudJoJQ)
+
 **English** | [**Русский**](./README_RU.md)
 
 </div>
