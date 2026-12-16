@@ -134,7 +134,7 @@ int64_t g_nextSimQpc = 0, g_nextRenderQpc = 0, g_lastTickQpc = 0, g_lastTimerUpd
 int64_t g_lastVehSyncQpc = 0, g_lastFullIdleDurQpc = 0, g_emaSubDurQpc = 0, g_streamGraceUntilQpc = 0, g_lastPedPosQpc = 0;
 bool g_cpuBoundPed = false, g_slowIdleLatch = false, g_hasLastPedPos = false;
 float g_lastPedPos[3] = {}; int32_t g_lastCurrArea = -1;
-uint8_t g_slowIdleStreak = 0u, g_fastIdleStreak = 0u;
+uint8_t g_slowIdleStreak = 0u, g_fastIdleStreak = 0u, g_heavySubProbe = 0u;
 int g_simTicksSinceRender = 0;
 float g_fxAccumDt = 0.0f;
 double g_timerFracMs = 0.0, g_timerNonClipFracMs = 0.0, g_timerPauseFracMs = 0.0;
@@ -204,7 +204,7 @@ void ResetTimerCarry() { g_timerFracMs = g_timerNonClipFracMs = g_timerPauseFrac
 void ResetClocks()
 {
 	g_nextSimQpc = g_nextRenderQpc = g_lastTickQpc = g_lastFullIdleDurQpc = g_emaSubDurQpc = 0;
-	g_simTicksSinceRender = 0;
+	g_simTicksSinceRender = 0; g_heavySubProbe = 0u;
 	ResetTimerCarry(); ResetDuckLatch();
 	g_duckCdLastQpc = 0; g_fxAccumDt = 0.0f; g_lastSyncedSnap.valid = false; SubtickScrollReset(); SubtickGpEventReset();
 }
@@ -818,7 +818,8 @@ void __cdecl HookedIdle(void *param)
 		const int64_t tEnd = QpcNow();
 		g_lastFullIdleDurQpc = tEnd - tStart;
 		g_lastSyncedSnap = CapturePlayerSyncSnapshot();
-		if (modePedTick && g_lastFullIdleDurQpc > renderInterval &&
+		const bool heavySubTick = (targetSimHz <= effBaseHz) && (g_emaSubDurQpc >= (simInterval * 7LL) / 10LL) && ((++g_heavySubProbe & 31u) != 0u);
+		if (!heavySubTick && modePedTick && g_lastFullIdleDurQpc > renderInterval &&
 		    (targetSimHz > renderSubmitHz || g_lastFullIdleDurQpc >= (renderInterval * 3LL) / 2LL)) {
 			const int64_t cpuCapWin = (g_qpcFreq * ((targetSimHz > 100u) ? 12LL : 22LL)) / 1000LL;
 			int64_t wantWin = (g_lastFullIdleDurQpc < renderInterval * 2LL)
@@ -827,6 +828,8 @@ void __cdecl HookedIdle(void *param)
 					: (std::min)(cpuCapWin, (std::max)(renderInterval, simInterval * 3LL + minSafeTicks + renderHeadroom)));
 			g_nextRenderQpc = tEnd + wantWin;
 			g_nextSimQpc    = tEnd + minSafeTicks;
+		} else if (heavySubTick) {
+			g_nextRenderQpc = tEnd; g_nextSimQpc = tEnd + minSafeTicks;
 		} else {
 			g_nextRenderQpc = (tStart - g_nextRenderQpc > renderInterval) ? (tStart + renderInterval) : (g_nextRenderQpc + renderInterval);
 			g_nextSimQpc    = (tStart - g_nextSimQpc > gridInterval / 2LL) ? (tStart + gridInterval) : (g_nextSimQpc + gridInterval);
