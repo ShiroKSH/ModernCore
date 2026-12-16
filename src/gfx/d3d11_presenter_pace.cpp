@@ -334,14 +334,26 @@ HRESULT D3D11Presenter::PresentSwapChain(UINT flags, bool fromReplay, bool recor
 			static uint32_t s_presWarn = 0u;
 			if (s_presWarn < 8u) {
 				++s_presWarn;
-				LogWarn("D3D11Presenter: Present(flags=0x%X, dnw=%d) INVALID_CALL -> fallback Present(0,0)",
-				        flags, tryDoNotWait ? 1 : 0);
+				LogWarn("D3D11Presenter: Present(flags=0x%X, dnw=%d) INVALID_CALL%s",
+				        flags, tryDoNotWait ? 1 : 0, (flags != 0u || tryDoNotWait) ? " -> fallback Present(0,0)" : " -> sync FSE");
 			}
-			hr = m_swapChain->Present(0, 0);
+			if (flags != 0u || tryDoNotWait)
+				hr = m_swapChain->Present(0, 0);
 		}
 	}
-	if (hr == DXGI_STATUS_OCCLUDED && m_isExclusiveFs.load(std::memory_order_acquire))
-		m_fseSyncDue.store(true, std::memory_order_release);
+	if (m_isExclusiveFs.load(std::memory_order_acquire)) {
+		if (hr == DXGI_STATUS_OCCLUDED) {
+			m_fseSyncDue.store(true, std::memory_order_release);
+		} else if (!m_fseSyncDue.load(std::memory_order_relaxed)) {
+			const uint64_t nowMs = GetTickCount64();
+			if (nowMs - m_rtFsePollMs >= 500ull) {
+				m_rtFsePollMs = nowMs;
+				BOOL actualFs = FALSE;
+				if (SUCCEEDED(m_swapChain->GetFullscreenState(&actualFs, nullptr)) && !actualFs)
+					m_fseSyncDue.store(true, std::memory_order_release);
+			}
+		}
+	}
 	const bool isWsd = (tryDoNotWait && hr == DXGI_ERROR_WAS_STILL_DRAWING);
 	if (isWsd) {
 		++m_localWsdBatch;
@@ -808,22 +820,14 @@ void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit
 	const bool curFs0  = m_isExclusiveFs.load(std::memory_order_acquire);
 	const bool due     = m_fseSyncDue.load(std::memory_order_acquire);
 	const uint64_t nowMs = GetTickCount64();
-	if (!forceCheck && !due && want == curFs0) {
-		if (!curFs0 || (nowMs - m_fseLastCheckMs < 500ull))
-			return;
-	}
+	if (!forceCheck && !due && want == curFs0)
+		return;
 	if (want && !curFs0 && !forceCheck && nowMs < m_fseRetryAfterMs)
 		return;
 	m_fseLastCheckMs = nowMs;
 	m_fseSyncDue.store(false, std::memory_order_release);
 
-	// Fast non-pausing poll when already in steady-state FSE and only verifying DXGI did not drop out.
-	if (!forceCheck && !due && want == curFs0) {
-		BOOL actualFs = FALSE;
-		if (SUCCEEDED(m_swapChain->GetFullscreenState(&actualFs, nullptr)) && (actualFs != FALSE) == want)
-			return;
-	}
-
+	// Never touch IDXGISwapChain from MainThread while RenderThread may be inside Present() (DXGI/RTSS/AMD race).
 	if (!PauseForMainThreadSwapOp()) {
 		m_fseSyncDue.store(true, std::memory_order_release);
 		return;

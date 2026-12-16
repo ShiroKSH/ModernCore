@@ -298,6 +298,7 @@ private:
 	std::atomic<bool>         m_fseSyncDue{false};
 	uint64_t                  m_fseRetryAfterMs  = 0ull;
 	uint64_t                  m_fseLastCheckMs   = 0ull;
+	uint64_t                  m_rtFsePollMs      = 0ull;
 	uint64_t                  m_lastCursorCheckMs = 0;
 	void            UpdateDynamicMaxFrameLatency(uint32_t cap, float fps);
 	void            RefreshDisplayHz();
