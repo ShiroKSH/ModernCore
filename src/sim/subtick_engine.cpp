@@ -104,29 +104,17 @@ constexpr int64_t kDuckMinDwellUs    = 32000;
 constexpr int64_t kVanillaTaskStepUs = 16667;
 constexpr DWORD   kHiResTimerFlag    = 0x00000002u;
 
-using IdleFn              = void(__cdecl *)(void *);
-using VoidFn              = void(__cdecl *)();
-using TimerUpdateVarsFn   = void(__cdecl *)(float);
-using VecBoolFn           = uint8_t(__cdecl *)(const void *);
-using TaskProcessPedFn    = uint8_t(__thiscall *)(void *, void *);
-using PadBoolFn           = uint8_t(__thiscall *)(void *);
-using GetTaskUseGunFn     = void *(__thiscall *)(void *);
-using CamGetFadeStatusFn  = int(__thiscall *)(void *);
-using BoolArgFn           = void(__cdecl *)(uint8_t);
-using AudioZonesFn        = void(__cdecl *)(uint32_t, float, float, float);
-using PathsStreamFn       = void(__thiscall *)(void *, uint8_t);
-using FxUpdateFn          = void(__thiscall *)(void *, void *, float);
-using ThisVoidFn          = void(__thiscall *)(void *);
-using NtSetTimerResFn     = LONG(NTAPI *)(ULONG, BOOLEAN, PULONG);
+using IdleFn = void(__cdecl *)(void *); using VoidFn = void(__cdecl *)();
+using TimerUpdateVarsFn = void(__cdecl *)(float); using VecBoolFn = uint8_t(__cdecl *)(const void *);
+using TaskProcessPedFn = uint8_t(__thiscall *)(void *, void *); using PadBoolFn = uint8_t(__thiscall *)(void *);
+using GetTaskUseGunFn = void *(__thiscall *)(void *); using CamGetFadeStatusFn = int(__thiscall *)(void *);
+using BoolArgFn = void(__cdecl *)(uint8_t); using AudioZonesFn = void(__cdecl *)(uint32_t, float, float, float);
+using PathsStreamFn = void(__thiscall *)(void *, uint8_t); using FxUpdateFn = void(__thiscall *)(void *, void *, float);
+using ThisVoidFn = void(__thiscall *)(void *);
+using NtSetTimerResFn = LONG(NTAPI *)(ULONG, BOOLEAN, PULONG);
 using CreateWaitTimerExFn = HANDLE(WINAPI *)(LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD);
 
-struct Rel32Guard {
-	uintptr_t site;
-	uint8_t   opcode;
-	void     *hookFn;
-	uintptr_t origTarget;
-	bool      installed;
-};
+struct Rel32Guard { uintptr_t site; uint8_t opcode; void *hookFn; uintptr_t origTarget; bool installed; };
 
 int64_t         g_qpcFreq = 10000000LL;
 HANDLE          g_waitTimer = nullptr;
@@ -441,6 +429,11 @@ void PrepareDuckProcessPed(void *task, void *ped)
 		const auto *p = static_cast<const uint8_t *>(ped);
 		if (!(*reinterpret_cast<const float *>(p + 0x540) >= 1.0f)) return;
 		auto *t = static_cast<uint8_t *>(task);
+		const auto *moveAnim = *reinterpret_cast<const uint8_t *const *>(t + 0x14);
+		const bool isRolling = (moveAnim && reinterpret_cast<uintptr_t>(moveAnim) >= 0x10000u) &&
+		                       ((*reinterpret_cast<const uint16_t *>(moveAnim + 0x2C) == 0x39u) ||
+		                        (*reinterpret_cast<const uint16_t *>(moveAnim + 0x2C) == 0x3Bu));
+		if (isRolling) ResetDuckLatch();
 		if (t[0x18]) { ResetDuckLatch(); return; }
 		const int64_t now = QpcNow();
 		if (t[0x1A]) {
@@ -451,16 +444,24 @@ void PrepareDuckProcessPed(void *task, void *ped)
 		}
 		if (t[0x19]) { ResetDuckLatch(); return; }
 		if (t[0x1B]) { g_duckCdLastQpc = now; return; }
+		// CTaskSimpleDuck::ProcessPed (0x6945DE) uses signed post-decrement: if (m_CountDownFrames-- == 0 && MakeAbortable(ped)).
+		// When rolling, MakeAbortable returns false so 0 wraps to -1 (0xFF); never throttle negative values at 60 Hz (4.22s freeze!),
+		// instead hold at 0 so MakeAbortable retries immediately the moment the roll animation finishes.
+		const int8_t cd = static_cast<int8_t>(t[0x25]);
+		if (cd <= 0) {
+			if (cd < 0) t[0x25] = 0u;
+			g_duckCdLastQpc = now;
+			return;
+		}
 		const int64_t step = (g_qpcFreq * kVanillaTaskStepUs) / 1000000LL;
 		if (g_duckCdLastQpc == 0) g_duckCdLastQpc = now;
 		const int64_t el = now - g_duckCdLastQpc;
 		if (el < step) {
-			if (t[0x25] < 254u) t[0x25] = static_cast<uint8_t>(t[0x25] + 1u);
+			if (cd < 16) t[0x25] = static_cast<uint8_t>(cd + 1);
 		} else {
 			g_duckCdLastQpc = (el > step * 3) ? now : (g_duckCdLastQpc + step);
 		}
-	} __except (EXCEPTION_EXECUTE_HANDLER) {
-	}
+	} __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
 uint8_t __fastcall HookedDuckProcessPed(void *task, void *, void *ped)
