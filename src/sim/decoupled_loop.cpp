@@ -59,18 +59,23 @@ bool UnlockSampSleepLimitersSeh(void *sampMod, int outHits[5])
 		static constexpr uint8_t kMskFlCst[22] = { 1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   0,   1,   1,   1,   1,   1,   1,   0,0,0,0 };
 		static constexpr uint8_t kPatFlHlp[22] = { 0xB8,0xE8,0x03,0x00,0x00,0x99,0xF7,0xFE,0x3B,0xC8,0x7D,0x00,0x2B,0xC1,0x48,0x50,0xFF,0x15,0,0,0,0 };
 		static constexpr uint8_t kMskFlHlp[22] = { 1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   0,   1,   1,   1,   1,   1,   1,   0,0,0,0 };
-		static constexpr uint8_t kPatWld1[15]  = { 0x6A,0x01,0xFF,0x15,0,0,0,0,0xBA,0x80,0x1A,0x56,0x00,0xFF,0xE2 };
-		static constexpr uint8_t kMskWld1[15]  = { 1,   1,   1,   1,   0,0,0,0,1,   1,   1,   1,   1,   1,   1 };
+		static constexpr uint8_t kPatWld1[15]  = { 0x6A,0x00,0xFF,0x15,0,0,0,0,0xBA,0x80,0x1A,0x56,0x00,0xFF,0xE2 };
+		static constexpr uint8_t kMskWld1[15]  = { 1,   0,   1,   1,   0,0,0,0,1,   1,   1,   1,   1,   1,   1 };
 
-		struct Sig { const uint8_t *pat; const uint8_t *msk; size_t len; size_t iatOff; size_t nopOff; size_t nopLen; };
+		// Preserve `6A xx` (push imm8) on kPatWld1: crashes.asi / FPSControl / PreciseFrameRateLimiter toggle
+		// Sleep(0/1) by writing 0x00/0x01 directly to +1 (imm8). Replacing only `call [Sleep]` (+2..+7) with
+		// `lea esp, [esp+4]; nop; nop` balances the stack in 1 cycle without clobbering regs/flags.
+		static constexpr uint8_t kNops[8]      = { 0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90 };
+		static constexpr uint8_t kPop4Nop2[6]  = { 0x8D,0x64,0x24,0x04,0x90,0x90 };
+
+		struct Sig { const uint8_t *pat; const uint8_t *msk; size_t len; size_t iatOff; size_t patchOff; const uint8_t *patch; size_t patchLen; };
 		static constexpr Sig kSigs[5] = {
-			{ kPatFl10,  kMskFl10,  sizeof(kPatFl10),  15u, 12u, 7u },
-			{ kPatFl21,  kMskFl21,  sizeof(kPatFl21),  15u, 12u, 7u },
-			{ kPatFlCst, kMskFlCst, sizeof(kPatFlCst), 18u, 15u, 7u },
-			{ kPatFlHlp, kMskFlHlp, sizeof(kPatFlHlp), 18u, 15u, 7u },
-			{ kPatWld1,  kMskWld1,  sizeof(kPatWld1),   4u,  0u, 8u },
+			{ kPatFl10,  kMskFl10,  sizeof(kPatFl10),  15u, 12u, kNops,     7u },
+			{ kPatFl21,  kMskFl21,  sizeof(kPatFl21),  15u, 12u, kNops,     7u },
+			{ kPatFlCst, kMskFlCst, sizeof(kPatFlCst), 18u, 15u, kNops,     7u },
+			{ kPatFlHlp, kMskFlHlp, sizeof(kPatFlHlp), 18u, 15u, kNops,     7u },
+			{ kPatWld1,  kMskWld1,  sizeof(kPatWld1),   4u,  2u, kPop4Nop2, 6u },
 		};
-		static constexpr uint8_t kNops[8] = { 0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90 };
 
 		const IMAGE_SECTION_HEADER *secs = IMAGE_FIRST_SECTION(nt);
 		const uint16_t numSecs = nt->FileHeader.NumberOfSections;
@@ -95,8 +100,8 @@ bool UnlockSampSleepLimitersSeh(void *sampMod, int outHits[5])
 					memcpy(&iatSlot, base + i + kSigs[k].iatOff, 4u);
 					if (iatSlot < imgBase || iatSlot + 4u > imgEnd)
 						continue;
-					if (PatchBytes(reinterpret_cast<uintptr_t>(base + i + kSigs[k].nopOff), nullptr,
-					               kNops, kSigs[k].nopLen)) {
+					if (PatchBytes(reinterpret_cast<uintptr_t>(base + i + kSigs[k].patchOff), nullptr,
+					               kSigs[k].patch, kSigs[k].patchLen)) {
 						outHits[k] = 1;
 						break;
 					}
