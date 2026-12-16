@@ -50,6 +50,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::DrawPrimitive(D3DPRIMITIVETYPE pt, 
 		              static_cast<unsigned>(pt), startV, primCnt, static_cast<void *>(m_vb[0]),
 		              m_vbStride[0], m_vbOff[0], tw, th, tfmt);
 	}
+	if (Cmd().ArenaBytes() > (32u * 1024u * 1024u)) FlushArenaIfNearFull(0u);
 	auto &cmd = Cmd();
 	if (m_dynVbMask) {
 		const uint64_t fid  = CurrentFrameId();
@@ -117,6 +118,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::DrawIndexedPrimitive(D3DPRIMITIVETY
 			DebugDumpLine("    I0..5=[%u,%u,%u,%u,%u,%u]", idx[0], idx[1], idx[2], idx[3], idx[4], idx[5]);
 		}
 	}
+	if (Cmd().ArenaBytes() > (32u * 1024u * 1024u)) FlushArenaIfNearFull(0u);
 	auto &cmd = Cmd();
 	if (m_dynVbMask) {
 		const uint64_t fid = CurrentFrameId();
@@ -197,6 +199,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::DrawPrimitiveUP(D3DPRIMITIVETYPE pt
 	MarkRtWritten(m_curRT);
 	const uint32_t vBytes = VertCountForPrims(pt, primCnt) * stride;
 	if (vBytes == 0) return D3D_OK;
+	if (Cmd().ArenaBytes() + vBytes > (32u * 1024u * 1024u)) FlushArenaIfNearFull(vBytes);
 	auto &cmd = Cmd();
 	const uint32_t vOff = cmd.AllocArena(vData, vBytes);
 	if (vOff == FrameCmdBuffer::kInvalidArenaOff) return D3D_OK;
@@ -224,6 +227,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::DrawIndexedPrimitiveUP(D3DPRIMITIVE
 	const uint32_t iBytes = VertCountForPrims(pt, primCnt) * ((fmt == DXGI_FORMAT_R32_UINT) ? 4u : 2u);
 	const uint32_t vBytes = numV * stride;
 	if (iBytes == 0 || vBytes == 0) return D3D_OK;
+	if (Cmd().ArenaBytes() + iBytes + vBytes > (32u * 1024u * 1024u)) FlushArenaIfNearFull(iBytes + vBytes);
 	auto &cmd = Cmd();
 	const uint32_t iOff = cmd.AllocArena(iData, iBytes);
 	// D3D9 spec: vData points to vertex 0, indices reference [minV .. minV + numV - 1].

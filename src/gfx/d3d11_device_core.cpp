@@ -868,13 +868,22 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::ColorFill(IDirect3DSurface9 *surf, 
 
 void ProxyD3D11Device9::FlushArenaIfNearFull(uint32_t incomingBytes)
 {
-	if (m_savedMainCmd || !m_curCmd || m_curSlot < 0 || m_curCmd->CmdBytes() == 0 || m_curCmd->ArenaBytes() == 0)
+	if (m_savedMainCmd) {
+		if (m_offscreenCmd.CmdBytes() > 0u && m_offscreenCmd.ArenaBytes() + incomingBytes + 64u > (32u * 1024u * 1024u)) {
+			LogInfo("FlushArenaIfNearFull: flushing %zu KB offscreen arena mid-load", m_offscreenCmd.ArenaBytes() / 1024u);
+			m_presenter.ExecuteOffscreenCmdSync(m_offscreenCmd, m_mainColor ? m_mainColor->Rtv() : nullptr);
+			m_offscreenCmd.Reset(0x80000000u | (++m_offscreenSeq));
+			m_offscreenDirty = false;
+			EmitTargets(); m_needPodSync = true; ReplayAllStateToCmd();
+		}
+		return;
+	}
+	if (!m_curCmd || m_curSlot < 0 || m_curCmd->CmdBytes() == 0 || m_curCmd->ArenaBytes() == 0)
 		return;
 	if (m_curCmd->ArenaBytes() + incomingBytes + 64u > (8u * 1024u * 1024u)) FlushRetainedIfPending();
 	const bool canPreserve = !m_mainColorDirtyThisFrame && !m_emittedRetainedThisFrame;
-	// Stream textures/buffers in 4 MB chunks during pre-render loads so RenderThread uploads
-	// concurrently with disk/CPU decoding and interleaves live Replay frames (no 50 ms 64 MB stall).
-	const size_t watermark = canPreserve ? (8u * 1024u * 1024u) : (64u * 1024u * 1024u);
+	// Stream textures/buffers in 8 MB chunks during pre-render loads (or 32 MB mid-frame) so 32-bit VA never OOMs at 128 MB.
+	const size_t watermark = canPreserve ? (8u * 1024u * 1024u) : (32u * 1024u * 1024u);
 	if (m_curCmd->ArenaBytes() + incomingBytes + 64u <= watermark)
 		return;
 	if (!canPreserve)

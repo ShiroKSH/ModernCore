@@ -197,12 +197,16 @@ void FrameCmdBuffer::GrowArena(size_t need)
 {
 	// Hard ceiling 128 MB in 32-bit address space so a rogue spike can never exhaust process VA.
 	constexpr size_t kMaxArenaCap = 128u * 1024u * 1024u;
-	if (need > kMaxArenaCap)
-		return;
+	if (need > kMaxArenaCap) return;
 	size_t cap = m_arenaCap ? m_arenaCap : (4u * 1024u * 1024u);
 	while (cap < need && cap < kMaxArenaCap) cap *= 2u;
 	if (cap > kMaxArenaCap) cap = kMaxArenaCap;
 	auto *p = static_cast<uint8_t *>(realloc(m_arena, cap));
+	if (!p && cap > need) {
+		const size_t tight = (need + 0xFFFFFu) & ~static_cast<size_t>(0xFFFFFu);
+		cap = (tight <= kMaxArenaCap && tight >= need) ? tight : need;
+		if (!(p = static_cast<uint8_t *>(realloc(m_arena, cap))) && cap > need) { cap = need; p = static_cast<uint8_t *>(realloc(m_arena, cap)); }
+	}
 	if (p) { m_arena = p; m_arenaCap = cap; }
 }
 
@@ -215,15 +219,13 @@ uint32_t FrameCmdBuffer::AllocArena(const void *src, uint32_t bytes)
 			LogWarn("FrameCmdBuffer::AllocArena overflow (bytes=%u, used=%zu)", bytes, m_arenaBytes);
 		return kInvalidArenaOff;
 	}
-	if (end > m_arenaCap)
-		GrowArena(end);
+	if (end > m_arenaCap) GrowArena(end);
 	if (end > m_arenaCap || !m_arena) {
 		if (ShouldLogAnomaly(Diag().arenaFail, 8u))
 			LogWarn("FrameCmdBuffer::AllocArena OOM (bytes=%u, need=%zu, cap=%zu)", bytes, end, m_arenaCap);
 		return kInvalidArenaOff;
 	}
-	if (src && bytes)
-		memcpy(m_arena + aligned, src, bytes);
+	if (src && bytes) memcpy(m_arena + aligned, src, bytes);
 	m_arenaBytes = end;
 	return static_cast<uint32_t>(aligned);
 }
