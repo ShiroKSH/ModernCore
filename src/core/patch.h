@@ -38,6 +38,10 @@ void InstallModloaderExceptionGuard();
 void InstallRxPipelineInitGuard();
 void ShutdownRxPipelineInitGuard();
 
+// Cleanly skips superseded standalone plugins (ModernFpsBoost, ModernDisplay, ModernTick) already built into ModernCore.
+void InstallSupersededPluginGuard();
+void ShutdownSupersededPluginGuard();
+
 // Invalidates RenderWare's CPU-side LastVertexDeclaration (and optionally LastFVF) cache on GTA:SA 1.0 US.
 void InvalidateRwVertexCache(bool includeFvf);
 

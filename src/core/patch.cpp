@@ -2,7 +2,10 @@
 #include "patch.h"
 #include "config.h"
 #include "gta_addrs.h"
+#include "log.h"
 
+#include <atomic>
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -588,6 +591,81 @@ void ShutdownRxPipelineInitGuard()
 	if (SafeReadBytes(reinterpret_cast<const void *>(gta::kRxPipelineCreate), &cur, 1) && cur == 0xE9u)
 		PatchBytes(gta::kRxPipelineCreate, nullptr, kRxPipePrologue, 5);
 	g_rxPipeGuardOn = false;
+}
+
+namespace {
+
+using LoadLibraryExWFn = HMODULE(WINAPI *)(LPCWSTR, HANDLE, DWORD);
+LoadLibraryExWFn  g_origLoadLibraryExW = nullptr;
+std::atomic<bool> g_supersededGuardOn{ false };
+
+bool IsSupersededPluginFilename(LPCWSTR path, char *outBase, size_t outCap)
+{
+	if (reinterpret_cast<uintptr_t>(path) < 0x10000u || !path[0]) return false;
+	const wchar_t *base = path;
+	for (const wchar_t *p = path; *p; ++p) {
+		if (*p == L'\\' || *p == L'/') base = p + 1;
+	}
+	char lower[128]{};
+	size_t n = 0;
+	for (const wchar_t *p = base; *p && n + 1 < sizeof(lower); ++p) {
+		const unsigned ch = static_cast<unsigned>(*p);
+		lower[n++] = (ch < 128u) ? static_cast<char>(tolower(static_cast<int>(ch))) : '?';
+	}
+	lower[n] = '\0';
+	const char *dot = strrchr(lower, '.');
+	if (dot && strcmp(dot, ".asi") != 0 && strcmp(dot, ".dll") != 0)
+		return false;
+	if (strstr(lower, "modernfpsboost") == nullptr &&
+	    strstr(lower, "moderndisplay") == nullptr &&
+	    strstr(lower, "moderntick") == nullptr) {
+		return false;
+	}
+	if (outBase && outCap > 0) {
+		size_t k = 0;
+		for (const wchar_t *p = base; *p && k + 1 < outCap; ++p) {
+			const unsigned ch = static_cast<unsigned>(*p);
+			outBase[k++] = (ch >= 0x20u && ch < 127u) ? static_cast<char>(ch) : '?';
+		}
+		outBase[k] = '\0';
+	}
+	return true;
+}
+
+HMODULE WINAPI hkLoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags)
+{
+	constexpr DWORD kDataFlags =
+		LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE;
+	if (g_supersededGuardOn.load(std::memory_order_acquire) && (dwFlags & kDataFlags) == 0u) {
+		char baseName[128]{};
+		if (IsSupersededPluginFilename(lpLibFileName, baseName, sizeof(baseName))) {
+			LogInfo("CompatGuard: skipped '%s' (already built into ModernCore)", baseName);
+			SetLastError(ERROR_DLL_INIT_FAILED);
+			return nullptr;
+		}
+	}
+	return g_origLoadLibraryExW ? g_origLoadLibraryExW(lpLibFileName, hFile, dwFlags) : nullptr;
+}
+
+} // namespace
+
+void InstallSupersededPluginGuard()
+{
+	if (g_origLoadLibraryExW) {
+		g_supersededGuardOn.store(true, std::memory_order_release);
+		return;
+	}
+	if (HMODULE kb = GetModuleHandleA("kernelbase.dll")) {
+		if (PatchExportJump5(kb, "LoadLibraryExW", reinterpret_cast<void *>(&hkLoadLibraryExW),
+		                     reinterpret_cast<void **>(&g_origLoadLibraryExW))) {
+			g_supersededGuardOn.store(true, std::memory_order_release);
+		}
+	}
+}
+
+void ShutdownSupersededPluginGuard()
+{
+	g_supersededGuardOn.store(false, std::memory_order_release);
 }
 
 void InvalidateRwVertexCache(bool includeFvf)

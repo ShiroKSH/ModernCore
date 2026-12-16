@@ -357,6 +357,7 @@ BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, LPVOID)
 			if (mc::g_cfg.enabled)
 				mc::IssueReportNotifyBootOrDegradeAsync("[AUTO-BOOT-L1]", "Entered L1 Passive Safe-Mode (local d3d9 or repeated boot fail)");
 		} else {
+			mc::InstallSupersededPluginGuard();
 			mc::gfx::SetDeviceReadyCallback(&OnMainDeviceReady);
 			mc::gfx::InstallD3D9Bridge();
 		}
@@ -375,6 +376,7 @@ BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, LPVOID)
 		mc::retained::World2DAnchorCollector::Instance().Shutdown();
 		mc::retained::ShutdownLeafCapture();
 		mc::gfx::ShutdownD3D9Bridge();
+		mc::ShutdownSupersededPluginGuard();
 		mc::ShutdownRxPipelineInitGuard();
 		mc::JobSystem::Instance().Shutdown();
 		mc::SentinelShutdown();
