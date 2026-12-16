@@ -64,12 +64,18 @@ jobs:
           $h1 = (Get-FileHash "$dir\$asiName" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$h1  $asiName" | Set-Content -Path "$dir\SHA256SUMS.txt" -Encoding ASCII
 
-          @(
+          $notes = @(
             "## ModernCore ${{ steps.meta.outputs.tag }}"
             ""
             "Built automatically on GitHub Actions from commit ``${{ github.sha }}`` using MSVC x86 (``/W4 /WX /GR- /EHs-c-``)."
             "This is an **Immutable Release**: binary and tag cannot be modified or swapped after publishing."
             ""
+          )
+          if (Test-Path "RELEASE_CHANGELOG.md") {
+            $notes += (Get-Content -Path "RELEASE_CHANGELOG.md" -Encoding UTF8)
+            $notes += ""
+          }
+          $notes += @(
             "### Download"
             "- **``$asiName``**"
             ""
@@ -84,7 +90,8 @@ jobs:
             '```'
             ""
             "Telegram: https://t.me/softik_inquisitor | YouTube: https://www.youtube.com/@softikq | Discord: https://discord.gg/jhhMMRGEu"
-          ) | Set-Content -Path "$dir\RELEASE_NOTES.md" -Encoding UTF8
+          )
+          $notes | Set-Content -Path "$dir\RELEASE_NOTES.md" -Encoding UTF8
 
       - name: Attest Build Provenance (SLSA)
         if: github.event.repository.private == false
