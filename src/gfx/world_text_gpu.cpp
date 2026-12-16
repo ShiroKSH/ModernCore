@@ -417,6 +417,17 @@ const WorldTextGpuRenderer::GlyphInfo &WorldTextGpuRenderer::GetOrRasterizeGlyph
 		return m_glyphs.emplace(key, g).first->second;
 	}
 
+	HFONT fbFont = nullptr;
+	if (ch > 0x7Fu && _wcsicmp(m_fontFace, L"Arial") != 0) {
+		WORD gIdx = 0u;
+		if (GetGlyphIndicesW(hdc, &ch, 1, &gIdx, GGI_MARK_NONEXISTING_GLYPHS) == 1u && gIdx == 0xFFFFu) {
+			fbFont = CreateFontW(m_fontPx, 0, 0, 0, static_cast<int>(m_fontWeight), m_fontItalic ? TRUE : FALSE, FALSE, FALSE,
+			                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, m_fontQuality,
+			                     DEFAULT_PITCH | FF_SWISS, L"Arial");
+			if (fbFont) SelectObject(hdc, fbFont);
+		}
+	}
+
 	ABC abc{};
 	if (GetCharABCWidthsW(hdc, ch, ch, &abc)) {
 		g.advance = static_cast<float>(abc.abcA + static_cast<int>(abc.abcB) + abc.abcC);
@@ -431,6 +442,10 @@ const WorldTextGpuRenderer::GlyphInfo &WorldTextGpuRenderer::GetOrRasterizeGlyph
 	memset(m_dibBits, 0, kDibS * kDibS * 4u);
 	ExtTextOutW(hdc, kPadX, kPadY, 0, nullptr, &ch, 1, nullptr);
 	GdiFlush();
+	if (fbFont) {
+		SelectObject(hdc, static_cast<HFONT>(m_hfont));
+		DeleteObject(fbFont);
+	}
 
 	int minX = kDibS, minY = kDibS, maxX = -1, maxY = -1;
 	for (int y = 0; y < kDibS; ++y) {

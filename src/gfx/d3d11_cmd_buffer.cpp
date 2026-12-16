@@ -386,18 +386,17 @@ ID3D11RasterizerState *D3D11Executor::GetRasterizerState()
 		? (std::max)(-64, (std::min)(64, static_cast<int32_t>(slopeBiasF * 4.0f))) : 0;
 
 	const bool scissorEn = (m_rs[D3DRS_SCISSORTESTENABLE] != 0) || m_radarScissorActive;
+	const bool msaaEn    = (m_rs[D3DRS_MULTISAMPLEANTIALIAS] != 0);
 	const uint32_t effCull = (m_rs[D3DRS_CULLMODE] <= D3DCULL_NONE) ? D3DCULL_NONE : ((m_rs[D3DRS_CULLMODE] == D3DCULL_CW) ? D3DCULL_CW : D3DCULL_CCW);
 	const uint64_t key = (static_cast<uint64_t>(effCull) << 0) |
 		(static_cast<uint64_t>(m_rs[D3DRS_FILLMODE] == D3DFILL_WIREFRAME) << 2) |
-		(static_cast<uint64_t>(scissorEn ? 1u : 0u) << 3) |
-		(static_cast<uint64_t>(m_rs[D3DRS_CLIPPING] != 0) << 4) |
+		(static_cast<uint64_t>(scissorEn ? 1u : 0u) << 3) | (static_cast<uint64_t>(m_rs[D3DRS_CLIPPING] != 0) << 4) |
+		(static_cast<uint64_t>(msaaEn ? 1u : 0u) << 5) |
 		(static_cast<uint64_t>(static_cast<uint32_t>(qDepthBias + 1024) & 0xFFFu) << 8) |
 		(static_cast<uint64_t>(static_cast<uint32_t>(qSlopeBias + 64) & 0xFFu) << 20);
-
 	if (key == m_lastRsKey && m_lastRsObj) return m_lastRsObj;
 	auto it = m_rastCache.find(key);
 	if (it != m_rastCache.end()) { m_lastRsKey = key; m_lastRsObj = it->second; return it->second; }
-
 	D3D11_RASTERIZER_DESC d{};
 	d.FillMode              = (m_rs[D3DRS_FILLMODE] == D3DFILL_WIREFRAME) ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID;
 	d.CullMode              = (effCull == D3DCULL_NONE) ? D3D11_CULL_NONE : D3D11_CULL_BACK;
@@ -407,13 +406,10 @@ ID3D11RasterizerState *D3D11Executor::GetRasterizerState()
 	d.SlopeScaledDepthBias  = -static_cast<float>(qSlopeBias) * 0.25f;
 	d.DepthClipEnable       = (m_rs[D3DRS_CLIPPING] != 0);
 	d.ScissorEnable         = scissorEn;
-	d.MultisampleEnable     = TRUE;
-
+	d.MultisampleEnable     = msaaEn ? TRUE : FALSE;
 	ID3D11RasterizerState *rs = nullptr;
 	m_dev->CreateRasterizerState(&d, &rs);
-	m_rastCache[key] = rs;
-	m_lastRsKey = key;
-	m_lastRsObj = rs;
+	m_rastCache[key] = rs; m_lastRsKey = key; m_lastRsObj = rs;
 	return rs;
 }
 
@@ -925,12 +921,12 @@ void D3D11Executor::BlitCursorOverlay(ID3D11RenderTargetView *dstRtv, UINT dstW,
 
 void D3D11Executor::ReleaseSimColorSnapshots()
 {
-	if (m_simStartColor)  { m_simStartColor->Release();  m_simStartColor  = nullptr; }
-	if (m_simEndColor)    { m_simEndColor->Release();    m_simEndColor    = nullptr; }
-	if (m_msaaStretchSrv) { m_msaaStretchSrv->Release(); m_msaaStretchSrv = nullptr; }
-	if (m_msaaStretchTex) { m_msaaStretchTex->Release(); m_msaaStretchTex = nullptr; }
-	m_simSnapW = m_simSnapH = m_msaaStretchW = m_msaaStretchH = 0u;
-	m_simSnapFmt = m_msaaStretchFmt = DXGI_FORMAT_UNKNOWN; m_hasSimSnaps = false;
+	auto rel = [](auto *&p) { if (p) { p->Release(); p = nullptr; } };
+	rel(m_simStartColor); rel(m_simEndColor); rel(m_msaaStretchSrv); rel(m_msaaStretchTex);
+	rel(m_msaa2dSrv); rel(m_msaa2dRtv); rel(m_msaa2dTex);
+	m_simSnapW = m_simSnapH = m_msaaStretchW = m_msaaStretchH = m_msaa2dW = m_msaa2dH = 0u;
+	m_simSnapFmt = m_msaaStretchFmt = DXGI_FORMAT_UNKNOWN;
+	m_hasSimSnaps = false; m_lastResolvedMainSrv = nullptr;
 }
 
 ID3D11ShaderResourceView *D3D11Executor::ResolveMsaaStretch(ID3D11Texture2D *srcTex, uint32_t srcSubres, DXGI_FORMAT fmt, uint32_t w, uint32_t h)

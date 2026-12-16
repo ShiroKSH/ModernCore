@@ -484,7 +484,7 @@ public:
 	bool IsVirtualGpu() const { return m_isVirtualGpu; } bool IsHybridGpu() const { return m_isHybridGpu; }
 	uint32_t AdapterVendorId() const { return m_adapterVid; } uint32_t AdapterVramMb() const { return m_adapterVramMb; }
 	bool IsAppleMetal() const { return m_isAppleMetal; } bool LastPrepSkippedDraw() const { return m_lastPrepSkippedDraw; } bool LastSimDirectBb() const { return m_lastSimDirectBb; }
-	bool IsRetainedReady() const { return m_retainedReady; }
+	bool IsRetainedReady() const { return m_retainedReady; } ID3D11ShaderResourceView *LastResolvedMainSrv() const { return m_lastResolvedMainSrv; }
 	void GetLastReplayExecDiag(ReplayDiagStats &out) const;
 	bool WantsGpuProfNextSim() const;
 
@@ -567,8 +567,8 @@ private:
 		bool             overwritesMainFirst = false; // clearsColorFirst OR Clear(Z) + opaque skybox Im3D before 3D world
 		bool             bindsMainAsSrv = false, replayBindsMainAsSrv = false; // Sim vs Replay SRV read of mainColorRes
 		bool             reusesOffscreenRt   = false; // true if frame does OFF -> MAIN -> OFF (mid-frame offscreen RT reuse)
-		bool             has3dAoWorld        = false; // true if frame contains perspective 3D world geometry on mainRtv
-		uint32_t         last3dAoCmdOff      = UINT32_MAX; // cmdOff of last opaque/alpha-tested 3D draw before 2D HUD
+		bool             has3dAoWorld = false, mainIsMsaa = false;
+		uint32_t         last3dAoCmdOff = UINT32_MAX, msaa2dStartOff = UINT32_MAX;
 		D3DMATRIX        last3dProj{}; float last3dFogEnd = 0.0f;
 		uint32_t         liveStretchOffs[16] = {};
 		uint32_t         liveStretchCount    = 0; // 0xFFFFFFFFu = overflow (treat all StretchRects as live)
@@ -605,7 +605,7 @@ private:
 	                            float radarDYaw, ID3D11DeviceContext *&outImmCtx, ID3D11DeviceContext1 *&outImmCtx1);
 	bool FinishReplayClRecordCtx(const FrameCmdBuffer &buf, const MainTargetInfo &mtInfo, ID3D11DeviceContext *immCtx,
 	                             ID3D11DeviceContext1 *immCtx1, ID3D11RenderTargetView *effectiveMainRtv, bool directToBb,
-	                             const D3DMATRIX *liveViewOverride, float projScale, float radarDYaw,
+	                             bool usedMsaa2d, const D3DMATRIX *liveViewOverride, float projScale, float radarDYaw,
 	                             uint32_t passDrawCnt, uint32_t hudSavedDraws, bool anyRepHudCache);
 	void            UploadReplayClCbs(const D3DMATRIX *liveViewOverride, float projScale, float radarDYaw,
 	                                  float subTickBackAlpha, bool firstUpload, uint32_t frameSeq, uint32_t &outMaps);
@@ -712,13 +712,13 @@ private:
 	uint32_t                  m_simSnapW = 0, m_simSnapH = 0, m_curRtW = 0, m_curRtH = 0, m_simSnapSamples = 1u;
 	DXGI_FORMAT               m_simSnapFmt     = DXGI_FORMAT_UNKNOWN;
 	bool                      m_hasSimSnaps = false, m_replayedSinceSim = false;
-	ID3D11Texture2D          *m_msaaStretchTex = nullptr, *m_gammaLutTex = nullptr; ID3D11ShaderResourceView *m_msaaStretchSrv = nullptr, *m_gammaLutSrv = nullptr;
-	uint32_t                  m_msaaStretchW = 0, m_msaaStretchH = 0; DXGI_FORMAT m_msaaStretchFmt = DXGI_FORMAT_UNKNOWN;
+	ID3D11Texture2D          *m_msaaStretchTex = nullptr, *m_gammaLutTex = nullptr, *m_msaa2dTex = nullptr;
+	ID3D11RenderTargetView   *m_msaa2dRtv = nullptr;
+	ID3D11ShaderResourceView *m_msaaStretchSrv = nullptr, *m_gammaLutSrv = nullptr, *m_msaa2dSrv = nullptr, *m_lastResolvedMainSrv = nullptr;
+	uint32_t                  m_msaaStretchW = 0, m_msaaStretchH = 0, m_msaa2dW = 0, m_msaa2dH = 0; DXGI_FORMAT m_msaaStretchFmt = DXGI_FORMAT_UNKNOWN;
 	ID3D11ShaderResourceView *ResolveMsaaStretch(ID3D11Texture2D *srcTex, uint32_t srcSubres, DXGI_FORMAT fmt, uint32_t w, uint32_t h);
-	bool EnsureSimColorSnapshots(ID3D11Resource *mainColorRes);
-	void ReleaseSimColorSnapshots();
-	void InvalidateBindCache();
-	void InvalidateAfterRetained();
+	bool EnsureMsaa2dTarget(ID3D11Resource *mainColorRes); bool EnsureSimColorSnapshots(ID3D11Resource *mainColorRes);
+	void ReleaseSimColorSnapshots(); void InvalidateBindCache(); void InvalidateAfterRetained();
 
 	// Dirty flags & bound-state cache for passthrough draws (kills redundant Map/OM/RS/IA/COM binds).
 	uint32_t                  m_dirtyFlags      = 0xFFFFFFFFu;
@@ -972,7 +972,7 @@ private:
 	uint32_t                  m_replayClSeqCount = 0u, m_replayClPoolEpoch = 0u;
 	uint32_t                  m_replayClDrawCalls = 0u, m_replayClHudSaved = 0u;
 	ID3D11RenderTargetView   *m_replayClRtv = nullptr;
-	bool                      m_replayClDirectBb = false, m_replayClOverwritesMain = true, m_replayClReusesOffRt = false, m_replayClBindsMain = false;
+	bool                      m_replayClDirectBb = false, m_replayClUsedMsaa2d = false, m_replayClOverwritesMain = true, m_replayClReusesOffRt = false, m_replayClBindsMain = false;
 	VsFrameSlotDesc           m_clVsFrameSlots[128]{};
 	uint32_t                  m_clVsFrameSlotCount = 0u, m_clPassMotionSlotCount = 0u;
 	PassMotionSlotDesc        m_clPassMotionSlots[1024]{};

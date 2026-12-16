@@ -564,6 +564,7 @@ void D3D11Presenter::PresentBackbuffer(ID3D11ShaderResourceView *colorSrv, bool 
 	if (!retryingDeferred) {
 		// When colorSrv == nullptr, Execute() already rendered directly into m_bbRtv (zero 1080p CopyResource!).
 		if (colorSrv) {
+			if (ID3D11ShaderResourceView *resSrv = m_exec.LastResolvedMainSrv()) colorSrv = resSrv;
 			const bool gammaActive = m_gammaActive.load(std::memory_order_acquire);
 			if (gammaActive) SyncGammaLutOnRenderThread();
 			bool copied = false;

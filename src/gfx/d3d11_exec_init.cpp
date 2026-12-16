@@ -259,16 +259,21 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 	D3DVIEWPORT9 scanVp    = m_vp;
 	uint32_t scanRtW       = m_curRtW;
 	uint32_t scanRtH       = m_curRtH;
-	D11VertexShader9 *scanVs = m_vs;
-	D11PixelShader9  *scanPs = m_ps;
-	uint32_t scanRadarMode    = 0u;
-	uint32_t scanPassMotionId = 0u; const CmdWorld2DAnchors *w2dCmd = nullptr;
+	D11VertexShader9 *scanVs = m_vs; D11PixelShader9 *scanPs = m_ps;
+	uint32_t scanRadarMode = 0u, scanPassMotionId = 0u, msaa2dCand = UINT32_MAX;
+	const CmdWorld2DAnchors *w2dCmd = nullptr;
+	if (mainColorRes) {
+		ID3D11Texture2D *mt = nullptr;
+		if (SUCCEEDED(mainColorRes->QueryInterface(IID_PPV_ARGS(&mt))) && mt) {
+			D3D11_TEXTURE2D_DESC td{}; mt->GetDesc(&td); mt->Release();
+			info.mainIsMsaa = (td.SampleDesc.Count > 1u && td.Format == DXGI_FORMAT_B8G8R8A8_UNORM && td.MipLevels == 1u && td.ArraySize == 1u);
+		}
+	}
 	auto isPersp3d = [](const D3DMATRIX &m) { return fabsf(m._34) > 0.5f && fabsf(m._44) < 0.5f; };
 	auto isOrtho2d = [](const D3DMATRIX &m) { return fabsf(m._34) < 0.5f && fabsf(m._44) > 0.5f; };
 	auto isIdentMat = [](const D3DMATRIX &m) {
-		return fabsf(m._11 - 1.0f) < 1e-4f && fabsf(m._22 - 1.0f) < 1e-4f &&
-		       fabsf(m._33 - 1.0f) < 1e-4f && fabsf(m._44 - 1.0f) < 1e-4f &&
-		       fabsf(m._41) < 1e-4f && fabsf(m._42) < 1e-4f && fabsf(m._43) < 1e-4f;
+		return fabsf(m._11 - 1.0f) < 1e-4f && fabsf(m._22 - 1.0f) < 1e-4f && fabsf(m._33 - 1.0f) < 1e-4f &&
+		       fabsf(m._44 - 1.0f) < 1e-4f && fabsf(m._41) < 1e-4f && fabsf(m._42) < 1e-4f && fabsf(m._43) < 1e-4f;
 	};
 
 	struct ScanVb {
@@ -307,32 +312,15 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 	};
 	ID3D11Resource *scanTexRes[8] = {};
 	struct ScanStretch {
-		uint32_t         cmdOff         = 0;
-		ID3D11Texture2D *srcTex         = nullptr;
-		ID3D11Texture2D *dstTex         = nullptr;
-		uint32_t         srcW           = 0;
-		uint32_t         srcH           = 0;
-		uint32_t         dstW           = 0;
-		uint32_t         dstH           = 0;
-		bool             scaled         = false;
-		bool             live           = false, liveAny = false;
-		bool             fromMain       = false;
-		bool             dstOpaqueAlpha = false;
-		bool             cfEligible     = false;
-		bool             cfRejected     = false;
-		bool             cfClosed       = false;
-		bool             cfSawMainWrite = false;
-		bool             cfInShaderOk   = false;
-		uint32_t         cfQuadOffs[2]  = {};
-		uint32_t         cfQuadCount    = 0;
-		float            cfKRgb[3]      = {};
+		uint32_t cmdOff = 0, srcW = 0, srcH = 0, dstW = 0, dstH = 0, cfQuadOffs[2] = {}, cfQuadCount = 0;
+		ID3D11Texture2D *srcTex = nullptr, *dstTex = nullptr;
+		float cfKRgb[3] = {};
+		bool scaled = false, live = false, liveAny = false, fromMain = false, dstOpaqueAlpha = false;
+		bool cfEligible = false, cfRejected = false, cfClosed = false, cfSawMainWrite = false, cfInShaderOk = false;
 	};
-	ScanStretch scanStretches[16]{};
-	uint32_t    scanStretchCnt  = 0;
-	uint32_t    openCfCount     = 0;
-	bool        stretchOverflow = false;
-	bool        cfShaderEligibleSoFar = true;
-	const char *cfShaderRejectReason  = nullptr;
+	ScanStretch scanStretches[16]{}; uint32_t scanStretchCnt = 0, openCfCount = 0;
+	bool stretchOverflow = false, cfShaderEligibleSoFar = true;
+	const char *cfShaderRejectReason = nullptr;
 	auto checkCfDraw = [&]() {
 		if (!scanOnMain || !cfShaderEligibleSoFar) return;
 		if ((scanPs && scanPs->Compiled().ps) || !IsCfLinearBlend(scanAlphaBlend, scanSrcBlend, scanDestBlend, scanBlendOp)) {
@@ -427,11 +415,16 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 	auto recordHudDraw = [&](uint32_t cOff, uint32_t cSize, bool eligible) {
 		if (eligible) {
 			if (curHud.drawCount == 0u) curHud.firstCmdOff = cOff;
-			curHud.endCmdOff = cOff + cSize;
-			++curHud.drawCount;
-		} else {
-			flushHudSpan();
-		}
+			curHud.endCmdOff = cOff + cSize; ++curHud.drawCount;
+		} else { flushHudSpan(); }
+	};
+	auto noteMsaa2dDraw = [&](uint32_t cOff, bool force2d) {
+		if (!scanOnMain) return;
+		if (force2d) { if (msaa2dCand == UINT32_MAX) msaa2dCand = cOff; return; }
+		const bool isRhw = scanDecl ? scanDecl->HasPositionT() : ((scanFvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW);
+		const bool zOff  = !scanZEnable || (!scanZWrite && scanZFunc == D3DCMP_ALWAYS);
+		if (zOff && !scanStencilEn && (isRhw || !isPersp3d(scanProj))) { if (msaa2dCand == UINT32_MAX) msaa2dCand = cOff; }
+		else msaa2dCand = UINT32_MAX;
 	};
 
 	while (p + sizeof(CmdHeader) <= end) {
@@ -572,8 +565,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		case CmdOp::SetTexture: {
 			const auto &c = *static_cast<const CmdSetTexture *>(pay);
 			if (c.stage < 8u) scanTexRes[c.stage] = c.res;
-			if (mainColorRes && c.res == mainColorRes)
-				info.bindsMainAsSrv = true;
+			if (mainColorRes && c.res == mainColorRes) { info.bindsMainAsSrv = true; msaa2dCand = UINT32_MAX; }
 			break;
 		}
 		case CmdOp::Clear: {
@@ -581,7 +573,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			const auto &c = *static_cast<const CmdClear *>(pay);
 			const bool targetsMain = c.rtv ? (c.rtv == mainRtv) : scanOnMain;
 			if (targetsMain) {
-				noteMainWriteForCf();
+				msaa2dCand = UINT32_MAX; noteMainWriteForCf();
 				if (info.has3dAoWorld && (c.flags & D3DCLEAR_ZBUFFER) != 0u) aoWorldLocked = true;
 			}
 			if (!decidedFirst && targetsMain && !c.hasRect) {
@@ -604,6 +596,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			const LONG dh = c.hasDstRect ? (c.dstRect.bottom - c.dstRect.top) : static_cast<LONG>(c.dstH);
 			const bool isScaled = (sw != dw || sh != dh || c.forceBlit != 0u);
 			bool fm = (mainColorRes != nullptr && c.srcTex == mainColorRes);
+			if (fm || (mainColorRes && c.dstTex == mainColorRes)) msaa2dCand = UINT32_MAX;
 			if (fm && info.has3dAoWorld) aoWorldLocked = true;
 			for (uint32_t j = 0; j < scanStretchCnt; ++j) {
 				auto &prev = scanStretches[j];
@@ -666,7 +659,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		}
 		case CmdOp::RetainedIm3DBatch: {
 			flushHudSpan(); lastActiveCmdOff = cmdOff;
-			if (scanOnMain) noteMainWriteForCf();
+			if (scanOnMain) { msaa2dCand = UINT32_MAX; noteMainWriteForCf(); }
 			if (!decidedFirst && scanOnMain) {
 				const auto &c = *static_cast<const CmdRetainedIm3DBatch *>(pay);
 				const auto *imDraws = reinterpret_cast<const Im3DDrawSubmit *>(buf.ArenaPtr(c.drawArenaOff));
@@ -683,7 +676,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			flushHudSpan(); lastActiveCmdOff = cmdOff;
 			const auto &c = *static_cast<const CmdRetainedBatch *>(pay);
 			if (scanOnMain) {
-				noteMainWriteForCf();
+				msaa2dCand = UINT32_MAX; noteMainWriteForCf();
 				if (!decidedFirst) {
 					if (sawMainZClear && sawOpaqueSkybox)
 						info.overwritesMainFirst = true;
@@ -705,11 +698,9 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			break;
 		}
 		case CmdOp::DrawPrim: {
-			lastActiveCmdOff = cmdOff;
-			checkCfDraw();
-			rejectCfUsingBoundTex();
-			markBoundStretchLive();
+			lastActiveCmdOff = cmdOff; checkCfDraw(); rejectCfUsingBoundTex(); markBoundStretchLive();
 			if (scanOnMain) noteMainWriteForCf();
+			noteMsaa2dDraw(cmdOff, false);
 			recordHudDraw(cmdOff, hdr->size, isHudDrawEligible());
 			if (!decidedFirst && scanOnMain) {
 				const auto &dp = *static_cast<const CmdDrawPrim *>(pay);
@@ -826,11 +817,10 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 				}
 			}
 			if (!handledAsCfQuad) {
-				checkCfDraw();
-				rejectCfUsingBoundTex();
-				markBoundStretchLive();
+				checkCfDraw(); rejectCfUsingBoundTex(); markBoundStretchLive();
 				if (scanOnMain) noteMainWriteForCf();
-			}
+				noteMsaa2dDraw(cmdOff, false);
+			} else if (scanOnMain) { msaa2dCand = UINT32_MAX; }
 			recordHudDraw(cmdOff, hdr->size, !handledAsCfQuad && isHudDrawEligible());
 			if (!decidedFirst && scanOnMain) {
 				const bool triPt = (c.primType == D3DPT_TRIANGLELIST || c.primType == D3DPT_TRIANGLESTRIP || c.primType == D3DPT_TRIANGLEFAN);
@@ -871,7 +861,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		case CmdOp::RetainedSkinnedBatch: {
 			flushHudSpan(); lastActiveCmdOff = cmdOff;
 			const auto &c = *static_cast<const CmdRetainedSkinnedBatch *>(pay);
-			if (scanOnMain) noteMainWriteForCf();
+			if (scanOnMain) { msaa2dCand = UINT32_MAX; noteMainWriteForCf(); }
 			if (!decidedFirst && scanOnMain) {
 				if (sawMainZClear && sawOpaqueSkybox) info.overwritesMainFirst = true;
 				decidedFirst = true;
@@ -893,6 +883,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		case CmdOp::DrawUP: case CmdOp::DrawIndexedUP:
 			lastActiveCmdOff = cmdOff; checkCfDraw(); rejectCfUsingBoundTex(); markBoundStretchLive();
 			if (scanOnMain) noteMainWriteForCf();
+			noteMsaa2dDraw(cmdOff, false);
 			recordHudDraw(cmdOff, hdr->size, isHudDrawEligible());
 			if (!decidedFirst && scanOnMain) {
 				if (sawMainZClear && sawOpaqueSkybox) info.overwritesMainFirst = true;
@@ -905,6 +896,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			if (scanOnMain) { cfShaderEligibleSoFar = false; if (info.has3dAoWorld) aoWorldLocked = true; }
 			markBoundStretchLive();
 			if (scanOnMain) noteMainWriteForCf();
+			noteMsaa2dDraw(cmdOff, true);
 			if (!decidedFirst && scanOnMain) {
 				if (sawMainZClear && sawOpaqueSkybox) info.overwritesMainFirst = true;
 				decidedFirst = true;
@@ -976,6 +968,14 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		}
 		for (uint32_t i = 0; i < scanStretchCnt; ++i)
 			if (scanStretches[i].liveAny && mainColorRes && scanStretches[i].srcTex == mainColorRes && scanStretches[i].scaled) info.bindsMainAsSrv = true;
+	}
+	if (info.mainIsMsaa && info.overwritesMainFirst && !info.bindsMainAsSrv && !info.replayBindsMainAsSrv &&
+	    msaa2dCand != UINT32_MAX && (!info.has3dAoWorld || msaa2dCand > info.last3dAoCmdOff) &&
+	    (!info.cfFold.valid || msaa2dCand > info.cfFold.stretchOff)) {
+		bool straddles = false;
+		for (uint32_t i = 0; i < info.hudSpanCount; ++i)
+			if (info.hudSpans[i].firstCmdOff < msaa2dCand && info.hudSpans[i].endCmdOff > msaa2dCand) straddles = true;
+		if (!straddles) info.msaa2dStartOff = msaa2dCand;
 	}
 
 	if (populateSkipVbs) {

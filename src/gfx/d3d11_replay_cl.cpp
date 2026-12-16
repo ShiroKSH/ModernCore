@@ -207,6 +207,7 @@ void D3D11Executor::InvalidateReplayCl()
 	}
 	m_replayClSeq            = 0u;
 	m_replayClRtv            = nullptr;
+	m_replayClUsedMsaa2d     = false;
 	m_replayClPoolEpoch      = 0u;
 	m_clVsFrameSlotCount     = 0u;
 	m_clPassMotionSlotCount  = 0u;
@@ -749,6 +750,34 @@ void D3D11Executor::UploadReplayClCbs(const D3DMATRIX *liveViewOverride, float p
 	m_repVsFrameSeq       = 0u;
 }
 
+bool D3D11Executor::EnsureMsaa2dTarget(ID3D11Resource *mainColorRes)
+{
+	if (!m_dev || !mainColorRes) return false;
+	ID3D11Texture2D *tex = nullptr;
+	if (FAILED(mainColorRes->QueryInterface(IID_PPV_ARGS(&tex))) || !tex) return false;
+	D3D11_TEXTURE2D_DESC td{}; tex->GetDesc(&td); tex->Release();
+	if (td.Width == 0u || td.Height == 0u || td.SampleDesc.Count <= 1u || td.Format != DXGI_FORMAT_B8G8R8A8_UNORM)
+		return false;
+	if (m_msaa2dTex && m_msaa2dRtv && m_msaa2dSrv && m_msaa2dW == td.Width && m_msaa2dH == td.Height)
+		return true;
+	if (m_msaa2dSrv) { m_msaa2dSrv->Release(); m_msaa2dSrv = nullptr; }
+	if (m_msaa2dRtv) { m_msaa2dRtv->Release(); m_msaa2dRtv = nullptr; }
+	if (m_msaa2dTex) { m_msaa2dTex->Release(); m_msaa2dTex = nullptr; }
+	m_msaa2dW = m_msaa2dH = 0u;
+	D3D11_TEXTURE2D_DESC rtd{ td.Width, td.Height, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, { 1u, 0u },
+	                          D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0u, 0u };
+	if (FAILED(m_dev->CreateTexture2D(&rtd, nullptr, &m_msaa2dTex)) || !m_msaa2dTex ||
+	    FAILED(m_dev->CreateRenderTargetView(m_msaa2dTex, nullptr, &m_msaa2dRtv)) || !m_msaa2dRtv ||
+	    FAILED(m_dev->CreateShaderResourceView(m_msaa2dTex, nullptr, &m_msaa2dSrv)) || !m_msaa2dSrv) {
+		if (m_msaa2dSrv) { m_msaa2dSrv->Release(); m_msaa2dSrv = nullptr; }
+		if (m_msaa2dRtv) { m_msaa2dRtv->Release(); m_msaa2dRtv = nullptr; }
+		if (m_msaa2dTex) { m_msaa2dTex->Release(); m_msaa2dTex = nullptr; }
+		return false;
+	}
+	m_msaa2dW = td.Width; m_msaa2dH = td.Height;
+	return true;
+}
+
 bool D3D11Executor::TryExecuteReplayCl(const FrameCmdBuffer &buf, bool isReplay, bool dumping,
                                        const D3DMATRIX *liveViewOverride, ID3D11RenderTargetView *mainRtv,
                                        ID3D11RenderTargetView *overrideMainRtv, float subTickAlpha, float projScale,
@@ -759,7 +788,7 @@ bool D3D11Executor::TryExecuteReplayCl(const FrameCmdBuffer &buf, bool isReplay,
 		return false;
 	ID3D11RenderTargetView *wantRtv = m_replayClDirectBb ? overrideMainRtv : mainRtv;
 	const bool curLivePose = mc::retained::HasLocalLivePose();
-	if (m_replayClSeq != buf.FrameSeq() || m_replayClRtv != wantRtv || !wantRtv || (liveViewOverride != nullptr) != m_clRecordedWithLiveView || curLivePose != m_clRecordedWithLivePose || m_clHbaoQuality != g_cfg.ambientOcclusion) {
+	if (m_replayClSeq != buf.FrameSeq() || m_replayClRtv != wantRtv || !wantRtv || (m_replayClUsedMsaa2d && !m_msaa2dSrv) || (liveViewOverride != nullptr) != m_clRecordedWithLiveView || curLivePose != m_clRecordedWithLivePose || m_clHbaoQuality != g_cfg.ambientOcclusion) {
 		if (IsDebugSessionActive()) DebugSessionRecordClInvalidation(buf.FrameSeq(), (m_clHbaoQuality != g_cfg.ambientOcclusion) ? "hbao" : ((curLivePose != m_clRecordedWithLivePose) ? "livePose" : ((m_replayClSeq != buf.FrameSeq()) ? "seq" : ((m_replayClRtv != wantRtv) ? "rtv" : "liveView"))));
 		InvalidateReplayCl(); return false;
 	}
@@ -796,6 +825,7 @@ bool D3D11Executor::TryExecuteReplayCl(const FrameCmdBuffer &buf, bool isReplay,
 	uint32_t mapCnt = 0u;
 	UploadReplayClCbs(liveViewOverride, projScale, radarDYaw, backAlpha, false, buf.FrameSeq(), mapCnt);
 	m_ctx->ExecuteCommandList(m_replayCl, FALSE);
+	m_lastResolvedMainSrv = m_replayClUsedMsaa2d ? m_msaa2dSrv : nullptr;
 	if (IsDebugSessionActive())
 		DebugSessionRecordExecInfo({ buf.FrameSeq(), m_replayClHudCached ? 1u : 0u, m_replayClDrawCalls, m_curRtW, m_curRtH, { m_replayClCfK[0], m_replayClCfK[1], m_replayClCfK[2] }, m_replayClCfFolded, true, m_replayClCfFolded != 0u, m_replayClCfFolded == 2u, m_replayClCfFolded == 2u, m_replayClDirectBb, m_replayClReusesOffRt, m_replayClBindsMain, m_replayClOverwritesMain, false, true, false });
 	m_needBindReset    = true;
@@ -843,7 +873,7 @@ void D3D11Executor::BeginReplayClRecordCtx(const FrameCmdBuffer &buf, const Main
 
 bool D3D11Executor::FinishReplayClRecordCtx(const FrameCmdBuffer &buf, const MainTargetInfo &mtInfo,
                                             ID3D11DeviceContext *immCtx, ID3D11DeviceContext1 *immCtx1,
-                                            ID3D11RenderTargetView *effectiveMainRtv, bool directToBb,
+                                            ID3D11RenderTargetView *effectiveMainRtv, bool directToBb, bool usedMsaa2d,
                                             const D3DMATRIX *liveViewOverride, float projScale, float radarDYaw,
                                             uint32_t passDrawCnt, uint32_t hudSavedDraws, bool anyRepHudCache)
 {
@@ -858,7 +888,7 @@ bool D3D11Executor::FinishReplayClRecordCtx(const FrameCmdBuffer &buf, const Mai
 	const HRESULT hr = m_defCtx->FinishCommandList(FALSE, &cl);
 	if (!m_clAbort && retOk && SUCCEEDED(hr) && cl) {
 		m_replayCl          = cl; m_replayClSeq = buf.FrameSeq();
-		m_replayClRtv       = effectiveMainRtv; m_replayClDirectBb = directToBb;
+		m_replayClRtv       = effectiveMainRtv; m_replayClDirectBb = directToBb; m_replayClUsedMsaa2d = usedMsaa2d;
 		m_replayClOverwritesMain = mtInfo.overwritesMainFirst;
 		m_replayClReusesOffRt = mtInfo.reusesOffscreenRt; m_replayClBindsMain = mtInfo.bindsMainAsSrv;
 		m_replayClPoolEpoch = m_retainedReady ? m_retained.PoolEpoch() : 0u;
@@ -869,6 +899,7 @@ bool D3D11Executor::FinishReplayClRecordCtx(const FrameCmdBuffer &buf, const Mai
 		uint32_t mapCnt = 0u;
 		UploadReplayClCbs(liveViewOverride, projScale, radarDYaw, m_subTickBackAlpha, true, buf.FrameSeq(), mapCnt);
 		m_ctx->ExecuteCommandList(m_replayCl, FALSE);
+		m_lastResolvedMainSrv = m_replayClUsedMsaa2d ? m_msaa2dSrv : nullptr;
 		m_needBindReset = true; m_replayedSinceSim = true;
 		const uint32_t flags = (directToBb ? 1u : 0u) | ((static_cast<uint32_t>(m_replayClCfFolded) & 3u) << 1u) | (m_replayClHudCached ? 8u : 0u) | 16u;
 		m_repDiagDrawCalls.store(m_replayClDrawCalls, std::memory_order_relaxed); m_repDiagMapCalls.store(mapCnt, std::memory_order_relaxed);

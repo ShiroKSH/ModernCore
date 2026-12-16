@@ -90,6 +90,7 @@ struct GlyphInfo {
 	int   w, h;
 	int   advance;
 	bool  hasPixels;
+	bool  missing;
 };
 
 struct TextVert {
@@ -308,7 +309,7 @@ private:
 		if (ch < 128u && m_fastAscii[ch])
 			return m_fastAscii[ch];
 		if (ch >= 0x0400u && ch < 0x0460u && m_fastCyr[ch - 0x0400u])
-			return m_fastCyr[ch - 0x0400u];
+			return m_fastCyr[ch - 0x0400u]->missing ? nullptr : m_fastCyr[ch - 0x0400u];
 
 		auto cacheAndReturn = [&](const GlyphInfo &val) -> const GlyphInfo * {
 			const GlyphInfo *ptr = &(m_glyphs[ch] = val);
@@ -321,7 +322,7 @@ private:
 		if (it != m_glyphs.end()) {
 			if (ch < 128u) m_fastAscii[ch] = &it->second;
 			else if (ch >= 0x0400u && ch < 0x0460u) m_fastCyr[ch - 0x0400u] = &it->second;
-			return &it->second;
+			return it->second.missing ? nullptr : &it->second;
 		}
 
 		HDC realDc = m_real->GetDC();
@@ -338,6 +339,18 @@ private:
 
 		HGDIOBJ prevF = SelectObject(m_memDc, hfont);
 		if (!m_oldFont) m_oldFont = prevF;
+
+		// Custom fonts (e.g. 'gtasa') may lack Unicode glyphs like '№' (U+2116); GDI ExtTextOutW lacks
+		// Uniscribe font-linking and would bake a .notdef box, so defer missing glyphs to m_real->DrawTextW.
+		if (ch > 0x7Fu) {
+			WORD gIdx = 0u;
+			if (GetGlyphIndicesW(m_memDc, &ch, 1, &gIdx, GGI_MARK_NONEXISTING_GLYPHS) == 1u && gIdx == 0xFFFFu) {
+				GlyphInfo miss{};
+				miss.missing = true;
+				cacheAndReturn(miss);
+				return nullptr;
+			}
+		}
 
 		GlyphInfo gi{};
 		ABC abc{};
@@ -704,6 +717,29 @@ int32_t           g_lastMainFontH  = 0;
 uint32_t          g_lastMainFontW  = 0;
 wchar_t           g_lastMainFace[32] = {};
 
+bool IsCallerSampDll(HMODULE d3dxMod)
+{
+	HMODULE hSamp = GetModuleHandleA("samp.dll");
+	if (!hSamp) hSamp = GetModuleHandleA("azmp.dll");
+	if (!hSamp) return false;
+	HMODULE hSelf = nullptr;
+	GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+	                   reinterpret_cast<LPCSTR>(&IsCallerSampDll), &hSelf);
+	void *frames[8]{};
+	const USHORT n = CaptureStackBackTrace(0u, 8u, frames, nullptr);
+	uint32_t extSeen = 0u;
+	for (USHORT i = 0u; i < n; ++i) {
+		HMODULE fm = nullptr;
+		if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		                        static_cast<LPCSTR>(frames[i]), &fm) || !fm)
+			continue;
+		if (fm == hSelf || (d3dxMod && fm == d3dxMod)) continue;
+		if (fm == hSamp) return true;
+		if (++extSeen >= 2u) break;
+	}
+	return false;
+}
+
 void ObserveSampFontCreate(int32_t height, uint32_t width, uint32_t weight, uint32_t mipLevels,
                            BOOL italic, BYTE charSet, BYTE quality, BYTE pitchAndFamily,
                            const wchar_t *faceW, const char *faceAForLog)
@@ -756,7 +792,7 @@ HRESULT WINAPI hkCreateFontIndirectA(IDirect3DDevice9 *dev, const D3DXFontDescA 
 		if (pp) *pp = real;
 		return hr;
 	}
-	if (desc) {
+	if (desc && IsCallerSampDll(g_hookedFontMods[Slot])) {
 		wchar_t faceW[32]{};
 		MultiByteToWideChar(CP_ACP, 0, desc->FaceName, -1, faceW, 32);
 		faceW[31] = L'\0';
@@ -783,7 +819,7 @@ HRESULT WINAPI hkCreateFontIndirectW(IDirect3DDevice9 *dev, const D3DXFontDescW 
 		if (pp) *pp = real;
 		return hr;
 	}
-	if (desc) {
+	if (desc && IsCallerSampDll(g_hookedFontMods[Slot])) {
 		char faceA[32]{};
 		WideCharToMultiByte(CP_ACP, 0, desc->FaceName, -1, faceA, 32, nullptr, nullptr);
 		faceA[31] = '\0';
