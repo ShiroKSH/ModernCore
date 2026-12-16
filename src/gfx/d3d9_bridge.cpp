@@ -422,7 +422,7 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 			ClipCursor(nullptr);
 			const LONG exSt = GetWindowLongA(hwnd, GWL_EXSTYLE);
 			if ((exSt & WS_EX_APPWINDOW) == 0 || (exSt & WS_EX_TOOLWINDOW) != 0) SetWindowLongA(hwnd, GWL_EXSTYLE, (exSt & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
-			g_mainDevice->OnFullscreenDeactivated(); ShowWindow(hwnd, SW_MINIMIZE);
+			g_mainDevice->OnFullscreenDeactivated(); ShowWindow(hwnd, SW_MINIMIZE); g_mainDevice->EnsureTaskbarTab(hwnd, "DeferMin", true);
 		}
 		return 0;
 	}
@@ -449,7 +449,7 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 			PostMessageA(hwnd, kMsgDeferRestore, 0, 0);
 		} else {
 			ClipCursor(nullptr);
-			if (g_mainDevice) g_mainDevice->OnWindowDeactivated();
+			if (g_mainDevice) { g_mainDevice->OnWindowDeactivated(); g_mainDevice->EnsureTaskbarTab(hwnd, "Deact", true); }
 			RecordLifecycle(LifecycleEvent::AltTabOut);
 			const bool fsWin = g_mainDevice && (g_mainDevice->IsFullscreenEmulated() || g_mainDevice->IsExclusiveFullscreenActive());
 			if (fsWin && g_mainDevice->CurrentFrameId() > 0 &&

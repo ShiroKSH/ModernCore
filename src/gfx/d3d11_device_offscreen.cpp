@@ -5,6 +5,7 @@
 #include "../core/sentinel.h"
 
 #include <algorithm>
+#include <shobjidl.h>
 #include <string.h>
 
 namespace mc::gfx {
@@ -253,6 +254,7 @@ void ProxyD3D11Device9::PlaceUserWindow()
 	SetWindowLongA(m_hwnd, GWL_STYLE, style);
 	SetWindowLongA(m_hwnd, GWL_EXSTYLE, exStyle);
 	SetWindowPos(m_hwnd, HWND_NOTOPMOST, wx, wy, ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+	EnsureTaskbarTab(m_hwnd, "PlaceWin", false);
 	m_userWindowPlaced = true;
 	ClipCursor(nullptr);
 	m_presenter.ResizeSwapChain(clientW, clientH);
@@ -360,6 +362,7 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 		SetWindowPos(m_hwnd, HWND_NOTOPMOST, monRc.left, monRc.top,
 		             static_cast<int>(monW), static_cast<int>(monH),
 		             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+		EnsureTaskbarTab(m_hwnd, "ApplyMode", false);
 	} else if (!m_userWindowed) {
 		// Preserve launcher/mod-owned windowed styles when already sized; only rescue unsized 0x0 HWNDs.
 		RECT curCr{};
@@ -389,6 +392,58 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 		}
 	}
 	if (!IsWindowVisible(m_hwnd)) ShowWindow(m_hwnd, SW_SHOW);
+}
+
+void ProxyD3D11Device9::EnsureTaskbarTab(HWND hwnd, const char *reason, bool logDiag)
+{
+	if (!hwnd || !IsWindow(hwnd)) return;
+	const LONG st   = GetWindowLongA(hwnd, GWL_STYLE);
+	const LONG exSt = GetWindowLongA(hwnd, GWL_EXSTYLE);
+	if ((exSt & WS_EX_APPWINDOW) == 0 || (exSt & WS_EX_TOOLWINDOW) != 0)
+		SetWindowLongA(hwnd, GWL_EXSTYLE, (exSt & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
+	// Register directly with Explorer via ITaskbarList::AddTab so Win11 keeps the taskbar icon
+	// even when WS_EX_APPWINDOW was applied after WS_VISIBLE or a launcher/mod toggled window styles.
+	static const CLSID kClsidTaskbarList = { 0x56FDF344u, 0xFD6Du, 0x11D0u, { 0x95u, 0x8Au, 0x00u, 0x60u, 0x97u, 0xC9u, 0xA0u, 0x90u } };
+	static const IID   kIidTaskbarList   = { 0x56FDF342u, 0xFD6Du, 0x11D0u, { 0x95u, 0x8Au, 0x00u, 0x60u, 0x97u, 0xC9u, 0xA0u, 0x90u } };
+	using CoCreateFn = HRESULT(WINAPI *)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
+	using CoInitFn   = HRESULT(WINAPI *)(LPVOID, DWORD);
+	static CoCreateFn s_coCreate = nullptr;
+	static CoInitFn   s_coInit   = nullptr;
+	static bool       s_resolved = false;
+	if (!s_resolved) {
+		s_resolved = true;
+		HMODULE hOle = GetModuleHandleA("ole32.dll");
+		if (!hOle) hOle = LoadLibraryA("ole32.dll");
+		if (hOle) {
+			s_coCreate = reinterpret_cast<CoCreateFn>(GetProcAddress(hOle, "CoCreateInstance"));
+			s_coInit   = reinterpret_cast<CoInitFn>(GetProcAddress(hOle, "CoInitializeEx"));
+		}
+	}
+	HRESULT hrTab = E_FAIL;
+	if (s_coCreate) {
+		ITaskbarList *tb = nullptr;
+		hrTab = s_coCreate(kClsidTaskbarList, nullptr, CLSCTX_INPROC_SERVER, kIidTaskbarList, reinterpret_cast<void **>(&tb));
+		if (hrTab == CO_E_NOTINITIALIZED && s_coInit) {
+			s_coInit(nullptr, COINIT_APARTMENTTHREADED);
+			hrTab = s_coCreate(kClsidTaskbarList, nullptr, CLSCTX_INPROC_SERVER, kIidTaskbarList, reinterpret_cast<void **>(&tb));
+		}
+		if (SUCCEEDED(hrTab) && tb) {
+			hrTab = tb->HrInit();
+			if (SUCCEEDED(hrTab)) hrTab = tb->AddTab(hwnd);
+			tb->Release();
+		}
+	}
+	if (logDiag) {
+		static uint32_t s_logCnt = 0u;
+		if (s_logCnt < 12u) {
+			++s_logCnt;
+			LogInfo("WindowTaskbar[%s]: hwnd=%p st=0x%08lX ex=0x%08lX vis=%d iconic=%d owner=%p bdl=%d fsEmu=%d fse=%d tbHr=0x%08lX",
+			        reason ? reason : "-", hwnd, static_cast<unsigned long>(st), static_cast<unsigned long>(exSt),
+			        IsWindowVisible(hwnd) ? 1 : 0, IsIconic(hwnd) ? 1 : 0, GetWindow(hwnd, GW_OWNER),
+			        g_cfg.borderless ? 1 : 0, m_fullscreenEmulated ? 1 : 0, m_presenter.IsExclusiveFullscreen() ? 1 : 0,
+			        static_cast<unsigned long>(hrTab));
+		}
+	}
 }
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetFrontBufferData(UINT, IDirect3DSurface9 *dst)
