@@ -89,7 +89,7 @@ void D3D11Presenter::UpdateDynamicMaxFrameLatency(uint32_t cap, float fps)
 		want = (cap == 0u || cap > 240u) ? 6u : 2u;
 	} else if ((cap == 0u || cap >= 500u) && effGpu < 1.6f && fps >= 450.0f) {
 		want = 8u;
-	} else if ((cap == 0u || cap > 240u) && effGpu < (hasCef ? 3.0f : 6.0f)) {
+	} else if ((cap == 0u || cap > 240u) && effGpu < (hasCef ? 6.0f : 10.0f)) {
 		want = 4u;
 	}
 	if (hasCef) {
