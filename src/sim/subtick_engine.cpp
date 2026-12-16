@@ -647,6 +647,22 @@ bool CheckTeleportOrAreaStreamGrace(int64_t nowQpc)
 	} __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+__declspec(noinline) void CallForeignSafe(uintptr_t fn, void *thisPtr)
+{
+	if (!fn) return;
+	__asm {
+		mov  eax, fn
+		mov  ecx, thisPtr
+		push ebx
+		push esi
+		push edi
+		call eax
+		pop  edi
+		pop  esi
+		pop  ebx
+	}
+}
+
 void RunSimOnlyIdle()
 {
 	auto *purgeFlag = reinterpret_cast<volatile uint8_t *>(kEnableReqListPurgeAddr);
@@ -655,12 +671,11 @@ void RunSimOnlyIdle()
 	bool changedCycleDis = false; SubtickScrollBeginSubtick(g_lastRenderSubmitHz >= 60u, changedCycleDis);
 	InterlockedExchange(&g_inSimOnlyTick, 1);
 	__try {
-		reinterpret_cast<VoidFn>(kTimerUpdateFn)();
-		// On Amazing RP, 0x53E981 hooks render/UI callbacks (chams/entity_outline/MobileHud/ImSharedDataHandler);
-		// call stock CGame::Process directly during renderless subticks (all hooks still run normally on every origIdle).
+		CallForeignSafe(kTimerUpdateFn, nullptr);
+		// On Amazing RP, 0x53E981 hooks render/UI callbacks; call stock CGame::Process during renderless subticks.
 		const uintptr_t gpTarget = mc::SentinelEnv().hasAmazing ? kGameProcessFn : ReadRel32Target(kIdleCallGameProcess, 0xE8u);
-		if (gpTarget) reinterpret_cast<VoidFn>(gpTarget)();
-		reinterpret_cast<void(__thiscall *)(void *)>(kAudioEngineServiceFn)(reinterpret_cast<void *>(kAudioEngineObj));
+		if (gpTarget) CallForeignSafe(gpTarget, nullptr);
+		CallForeignSafe(kAudioEngineServiceFn, reinterpret_cast<void *>(kAudioEngineObj));
 	} __finally {
 		InterlockedExchange(&g_inSimOnlyTick, 0); SubtickScrollEndSubtick(changedCycleDis);
 		if (savedPurge && *purgeFlag == 0) *purgeFlag = savedPurge;
@@ -923,21 +938,14 @@ bool InstallGpEventGuard()
 bool InstallSubtickEngine()
 {
 	if (g_installed || !IsGta10US()) return false;
-	if (GetModuleHandleA("ModernTick.asi") != nullptr) {
-		LogInfo("SubtickEngine: external ModernTick.asi detected -> deferring subtick hooks");
-		return false;
-	}
-
-	LARGE_INTEGER f{};
-	QueryPerformanceFrequency(&f);
+	if (GetModuleHandleA("ModernTick.asi") != nullptr) { LogInfo("SubtickEngine: external ModernTick.asi detected -> deferring subtick hooks"); return false; }
+	LARGE_INTEGER f{}; QueryPerformanceFrequency(&f);
 	g_qpcFreq = (f.QuadPart > 0) ? f.QuadPart : 10000000LL;
 	if (timeBeginPeriod(1) == TIMERR_NOERROR) g_timerBoosted = true;
 	if (HMODULE ntdll = GetModuleHandleA("ntdll.dll")) {
 		g_ntSetTimerRes = reinterpret_cast<NtSetTimerResFn>(GetProcAddress(ntdll, "NtSetTimerResolution"));
 		ULONG cur = 0;
-		if (g_ntSetTimerRes && g_ntSetTimerRes(5000, TRUE, &cur) == 0) {
-			g_ntTimerBoosted = true; if (cur > 0) g_actualTimerRes100ns = cur;
-		}
+		if (g_ntSetTimerRes && g_ntSetTimerRes(5000, TRUE, &cur) == 0) { g_ntTimerBoosted = true; if (cur > 0) g_actualTimerRes100ns = cur; }
 	}
 	if (HMODULE k32 = GetModuleHandleA("kernel32.dll")) {
 		if (auto fn = reinterpret_cast<CreateWaitTimerExFn>(GetProcAddress(k32, "CreateWaitableTimerExW"))) {
@@ -945,32 +953,24 @@ bool InstallSubtickEngine()
 		}
 	}
 	if (!g_waitTimer) g_waitTimer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
-
 	int nGuards = 0;
 	for (auto &g : g_guards) {
-		const uintptr_t orig = ReadRel32Target(g.site, g.opcode);
-		DWORD oldProt = 0;
+		const uintptr_t orig = ReadRel32Target(g.site, g.opcode); DWORD oldProt = 0;
 		if (!orig || !VirtualProtect(reinterpret_cast<void *>(g.site), 5, PAGE_EXECUTE_READWRITE, &oldProt)) continue;
 		g.origTarget = orig;
 		const int32_t rel = static_cast<int32_t>(reinterpret_cast<intptr_t>(g.hookFn) - static_cast<intptr_t>(g.site + 5u));
-		memcpy(reinterpret_cast<void *>(g.site + 1u), &rel, 4);
-		FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void *>(g.site), 5);
-		VirtualProtect(reinterpret_cast<void *>(g.site), 5, oldProt, &oldProt);
-		g.installed = true; ++nGuards;
+		memcpy(reinterpret_cast<void *>(g.site + 1u), &rel, 4); FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void *>(g.site), 5);
+		VirtualProtect(reinterpret_cast<void *>(g.site), 5, oldProt, &oldProt); g.installed = true; ++nGuards;
 	}
 	__try {
-		const uintptr_t curDuck = *reinterpret_cast<const uintptr_t *>(kDuckProcessPedVtblSlot);
-		DWORD oldProt = 0;
+		const uintptr_t curDuck = *reinterpret_cast<const uintptr_t *>(kDuckProcessPedVtblSlot); DWORD oldProt = 0;
 		if (curDuck != 0 && curDuck != reinterpret_cast<uintptr_t>(&HookedDuckProcessPed) &&
 		    VirtualProtect(reinterpret_cast<void *>(kDuckProcessPedVtblSlot), 4, PAGE_READWRITE, &oldProt)) {
 			g_duckOrigTarget = curDuck; *reinterpret_cast<uintptr_t *>(kDuckProcessPedVtblSlot) = reinterpret_cast<uintptr_t>(&HookedDuckProcessPed);
 			VirtualProtect(reinterpret_cast<void *>(kDuckProcessPedVtblSlot), 4, oldProt, &oldProt); g_duckVtblInstalled = true;
 		}
 	} __except (EXCEPTION_EXECUTE_HANDLER) {}
-
-	InstallGpEventGuard();
-	const bool okIdle = InstallIdleHook();
-	g_installed = okIdle;
+	InstallGpEventGuard(); const bool okIdle = InstallIdleHook(); g_installed = okIdle;
 	LogInfo("SubtickEngine: installed (idle=%d guards=%d/%u duck=%d gp=%d hiRes=%d)",
 	        okIdle ? 1 : 0, nGuards, static_cast<unsigned>(sizeof(g_guards) / sizeof(g_guards[0])),
 	        g_duckVtblInstalled ? 1 : 0, g_gpEventInstalled ? 1 : 0, g_highResTimer ? 1 : 0);
