@@ -547,6 +547,7 @@ HRESULT ProxyD3D11Device9::ResetInternal(D3DPRESENT_PARAMETERS *pPP)
 	m_mainColorDirtyThisFrame  = false;
 	m_emittedRetainedThisFrame = false;
 	m_curPassthroughMotionId   = 0u;
+	ResetGammaRampToIdentity();
 	InitDefaultState();
 
 	if (!m_curCmd)
@@ -869,13 +870,34 @@ void ProxyD3D11Device9::OnWindowResized(UINT w, UINT h)
 		m_presenter.ResizeSwapChain(w, h);
 }
 
+void ProxyD3D11Device9::ResetGammaRampToIdentity()
+{
+	for (uint32_t i = 0u; i < 256u; ++i)
+		m_gamma.red[i] = m_gamma.green[i] = m_gamma.blue[i] = static_cast<WORD>((i << 8u) | i);
+	m_presenter.SetGammaRamp(m_gamma);
+}
+
+void STDMETHODCALLTYPE ProxyD3D11Device9::SetGammaRamp(UINT, DWORD, CONST D3DGAMMARAMP *p)
+{
+	if (!p) return;
+	// Per D3D9 spec, SetGammaRamp only applies in fullscreen; windowed mode (-window / Alt+Enter) keeps identity.
+	if (m_pp.Windowed != FALSE || m_extWindowed || m_userWindowed) {
+		ResetGammaRampToIdentity();
+		return;
+	}
+	m_gamma = *p;
+	m_presenter.SetGammaRamp(*p);
+}
+
 void ProxyD3D11Device9::OnWindowDeactivated()
 {
+	ResetGammaRampToIdentity();
 	m_presenter.NotifyDeactivated();
 }
 
 void ProxyD3D11Device9::OnFullscreenDeactivated()
 {
+	ResetGammaRampToIdentity();
 	m_presenter.NotifyDeactivated();
 	if (m_presenter.IsExclusiveFullscreen()) m_presenter.SyncExclusiveFullscreenMain(true, true);
 	if (m_displayModeChanged) {

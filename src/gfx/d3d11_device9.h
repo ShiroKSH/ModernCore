@@ -52,7 +52,7 @@ public:
 	HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9 **pp) override;
 	HRESULT STDMETHODCALLTYPE GetRasterStatus(UINT, D3DRASTER_STATUS *p) override;
 	HRESULT STDMETHODCALLTYPE SetDialogBoxMode(BOOL) override { return D3D_OK; }
-	void    STDMETHODCALLTYPE SetGammaRamp(UINT, DWORD, CONST D3DGAMMARAMP *p) override { if (p) { m_gamma = *p; m_presenter.SetGammaRamp(*p); } }
+	void    STDMETHODCALLTYPE SetGammaRamp(UINT, DWORD, CONST D3DGAMMARAMP *p) override;
 	void    STDMETHODCALLTYPE GetGammaRamp(UINT, D3DGAMMARAMP *p) override { if (p) *p = m_gamma; }
 	HRESULT STDMETHODCALLTYPE CreateTexture(UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture9 **pp, HANDLE *pShared) override;
 	HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DVolumeTexture9 **, HANDLE *) override { return D3DERR_NOTAVAILABLE; }
@@ -183,6 +183,7 @@ public:
 	void OnWindowRestored();
 	void PlaceUserWindow();
 	void OnFullscreenDeactivated();
+	void ResetGammaRampToIdentity();
 	void FlushArenaIfNearFull(uint32_t incomingBytes);
 	const D3DPRESENT_PARAMETERS &PresentParams() const { return m_pp; }
 	uint32_t BackBufferWidth() const { return m_mainColor ? m_mainColor->Desc().Width : m_pp.BackBufferWidth; }

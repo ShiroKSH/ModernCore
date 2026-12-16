@@ -312,6 +312,8 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 	                                  (hasBorderlessFlag || (baseW >= monW && baseH >= monH));
 	const bool borderless = (!extWindowed) || (g_cfg.borderless && !m_userWindowed) || startupBorderlessWin;
 	m_fullscreenEmulated  = (!extWindowed) && !g_cfg.borderless;
+	if (m_pp.Windowed != FALSE || extWindowed || m_userWindowed)
+		ResetGammaRampToIdentity();
 
 	if (m_fullscreenEmulated && !g_cfg.exclusiveFullscreen && (baseW != monW || baseH != monH)) {
 		DEVMODEA dm{};
