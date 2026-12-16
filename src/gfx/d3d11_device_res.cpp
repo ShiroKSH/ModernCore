@@ -414,11 +414,6 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetRenderTargetData(IDirect3DSurfac
 	return D3D_OK;
 }
 
-HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetFrontBufferData(UINT, IDirect3DSurface9 *dst)
-{
-	return GetRenderTargetData(m_mainColor, dst);
-}
-
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateVertexDeclaration(CONST D3DVERTEXELEMENT9 *elems,
                                                                      IDirect3DVertexDeclaration9 **pp)
 {
@@ -903,9 +898,9 @@ void FormatExternalCaller(char *out, size_t cap)
 
 } // namespace
 
-bool ProxyD3D11Device9::ReadbackSurfaceToCpu(D11Surface9 *surf, const char *reason)
+bool ProxyD3D11Device9::ReadbackSurfaceToCpu(D11Surface9 *surf, const char *reason, bool frontBuffer)
 {
-	FlushRetainedIfPending();
+	if (!frontBuffer) FlushRetainedIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	DrainAsyncUploads();
 	if (!surf || !surf->D3DTex()) return false;
@@ -949,18 +944,21 @@ bool ProxyD3D11Device9::ReadbackSurfaceToCpu(D11Surface9 *surf, const char *reas
 		rbPitch = w * 4u;
 	}
 
-	const bool needFlush = (surf == m_mainColor || surf->IsGpuWritten()) && m_curCmd && m_curCmd->CmdBytes() > 0 && m_curSlot >= 0;
-	const bool canPreserve = (surf != m_mainColor) && !m_mainColorDirtyThisFrame && !m_emittedRetainedThisFrame;
+	const bool isMain = (surf == m_mainColor);
+	const bool needFlush = !frontBuffer && (isMain || surf->IsGpuWritten()) && m_curCmd && m_curCmd->CmdBytes() > 0 && m_curSlot >= 0;
+	const bool canPreserve = !isMain && !m_mainColorDirtyThisFrame && !m_emittedRetainedThisFrame;
 	bool ok = false;
-	if (TryReadbackFromOffscreenIso(surf, w, h, rbPitch, rbDst, ok)) {
+	if (frontBuffer) {
+		ok = m_presenter.ReadbackFrontBufferToCpu(surf->D3DTex(), surf->Subresource(), w, h, rbDst, rbPitch);
+	} else if (TryReadbackFromOffscreenIso(surf, w, h, rbPitch, rbDst, ok)) {
 	} else if (needFlush) {
 		struct SyncRbCtx {
 			D3D11Presenter  *pres;
 			ID3D11Texture2D *tex;
 			uint32_t         subres, w, h, dstPitch;
 			uint8_t         *dst;
-			bool             ok;
-		} rctx{ &m_presenter, surf->D3DTex(), surf->Subresource(), w, h, rbPitch, rbDst, false };
+			bool             isMain, ok;
+		} rctx{ &m_presenter, surf->D3DTex(), surf->Subresource(), w, h, rbPitch, rbDst, isMain, false };
 
 		// Atomic flush + readback under one queue lock (keep skinned/wt handles unique via cmdSeq).
 		SyncHeldDeviceRefs();
@@ -969,7 +967,8 @@ bool ProxyD3D11Device9::ReadbackSurfaceToCpu(D11Surface9 *surf, const char *reas
 			m_frameId.load(std::memory_order_relaxed), canPreserve,
 			[](void *u, ID3D11Device *dev, ID3D11DeviceContext *dctx) {
 				auto *c = static_cast<SyncRbCtx *>(u);
-				c->ok = c->pres->ExecuteReadbackNow(dev, dctx, c->tex, c->subres, c->w, c->h, c->dst, c->dstPitch);
+				ID3D11Texture2D *src = c->isMain ? c->pres->ResolveMainReadbackTex(c->tex, c->w, c->h) : c->tex;
+				c->ok = c->pres->ExecuteReadbackNow(dev, dctx, src, (src != c->tex) ? 0u : c->subres, c->w, c->h, c->dst, c->dstPitch);
 			}, &rctx);
 		m_curCmd = &m_presenter.AcquireWriteSlot(m_curSlot);
 		EmitTargets();
@@ -979,7 +978,7 @@ bool ProxyD3D11Device9::ReadbackSurfaceToCpu(D11Surface9 *surf, const char *reas
 		m_presenter.WaitSyncDone();
 		ok = rctx.ok;
 	} else {
-		ok = m_presenter.ReadbackTexToCpu(surf->D3DTex(), surf->Subresource(), w, h, rbDst, rbPitch, canPreserve);
+		ok = m_presenter.ReadbackTexToCpu(surf->D3DTex(), surf->Subresource(), w, h, rbDst, rbPitch, canPreserve, isMain);
 	}
 
 	if (ok && surf->NeedsCpuConv()) {

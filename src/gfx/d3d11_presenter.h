@@ -70,7 +70,10 @@ public:
 	void            NotifyDeactivated() { m_noTearFrames.store(4, std::memory_order_release); m_focusInvalidated.store(true, std::memory_order_release); m_lastFocused.store(false, std::memory_order_release); }
 	void            NotifyRestored()    { m_noTearFrames.store(4, std::memory_order_release); m_focusInvalidated.store(true, std::memory_order_release); }
 	bool            ReadbackTexToCpu(ID3D11Texture2D *tex, uint32_t subres, uint32_t w, uint32_t h,
-	                                 uint8_t *dst, uint32_t dstPitch, bool preserveReplay = false);
+	                                 uint8_t *dst, uint32_t dstPitch, bool preserveReplay = false, bool resolveMain = false);
+	bool            ReadbackFrontBufferToCpu(ID3D11Texture2D *mainColorTex, uint32_t subres, uint32_t w, uint32_t h,
+	                                         uint8_t *dst, uint32_t dstPitch);
+	ID3D11Texture2D *ResolveMainReadbackTex(ID3D11Texture2D *fallbackTex, uint32_t w, uint32_t h) const;
 	bool            EnqueueStaticTexUpload(D11Surface9 *owner, ID3D11Texture2D *tex, uint32_t subres,
 	                                       uint32_t x, uint32_t y, uint32_t w, uint32_t h,
 	                                       const void *data, uint32_t rowPitch, uint32_t bytes, bool isBC);
@@ -162,6 +165,7 @@ private:
 	bool                    m_hasWaitableLatency  = false;
 	bool                    m_doNotWaitSupported  = true;
 	bool                    m_hasDeferredReplayBb = false;
+	bool                    m_lastPresentDirectBb = false;
 	HANDLE                  m_latencyEvent        = nullptr;
 	ID3D11Texture2D        *m_rbStaging           = nullptr;
 	UINT                    m_rbW                 = 0;

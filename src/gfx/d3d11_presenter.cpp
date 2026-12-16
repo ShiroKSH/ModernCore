@@ -503,7 +503,7 @@ bool D3D11Presenter::ExecuteReadbackNow(ID3D11Device *dev, ID3D11DeviceContext *
 }
 
 bool D3D11Presenter::ReadbackTexToCpu(ID3D11Texture2D *tex, uint32_t subres, uint32_t w, uint32_t h,
-                                      uint8_t *dst, uint32_t dstPitch, bool preserveReplay)
+                                      uint8_t *dst, uint32_t dstPitch, bool preserveReplay, bool resolveMain)
 {
 	if (!tex || !dst || w == 0 || h == 0)
 		return false;
@@ -512,12 +512,12 @@ bool D3D11Presenter::ReadbackTexToCpu(ID3D11Texture2D *tex, uint32_t subres, uin
 		ID3D11Texture2D *tex;
 		uint32_t         subres, w, h, dstPitch;
 		uint8_t         *dst;
-		bool             ok;
-	} ctx{ this, tex, subres, w, h, dstPitch, dst, false };
-
+		bool             resolveMain, ok;
+	} ctx{ this, tex, subres, w, h, dstPitch, dst, resolveMain, false };
 	RunSyncOnRenderThread([](void *u, ID3D11Device *dev, ID3D11DeviceContext *dctx) {
 		auto *c = static_cast<RbCtx *>(u);
-		c->ok = c->self->ExecuteReadbackNow(dev, dctx, c->tex, c->subres, c->w, c->h, c->dst, c->dstPitch);
+		ID3D11Texture2D *src = c->resolveMain ? c->self->ResolveMainReadbackTex(c->tex, c->w, c->h) : c->tex;
+		c->ok = c->self->ExecuteReadbackNow(dev, dctx, src, (src != c->tex) ? 0u : c->subres, c->w, c->h, c->dst, c->dstPitch);
 	}, &ctx, preserveReplay);
 	return ctx.ok;
 }
@@ -561,7 +561,7 @@ void D3D11Presenter::PresentBackbuffer(ID3D11ShaderResourceView *colorSrv, bool 
 	}
 
 	const bool retryingDeferred = fromReplay && m_hasDeferredReplayBb;
-	if (!retryingDeferred) {
+	if (!retryingDeferred) { m_lastPresentDirectBb = (colorSrv == nullptr);
 		// When colorSrv == nullptr, Execute() already rendered directly into m_bbRtv (zero 1080p CopyResource!).
 		if (colorSrv) {
 			if (ID3D11ShaderResourceView *resSrv = m_exec.LastResolvedMainSrv()) colorSrv = resSrv;

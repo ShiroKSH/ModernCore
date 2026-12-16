@@ -388,4 +388,67 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 	if (!IsWindowVisible(m_hwnd)) ShowWindow(m_hwnd, SW_SHOW);
 }
 
+HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetFrontBufferData(UINT, IDirect3DSurface9 *dst)
+{
+	if (!dst || !m_mainColor) return D3DERR_INVALIDCALL;
+	auto *d = static_cast<D11Surface9 *>(dst);
+	if (d->Desc().Pool != D3DPOOL_SYSTEMMEM) return D3DERR_INVALIDCALL;
+	ApiLockGuard lock(&m_apiLock);
+	if (!ReadbackSurfaceToCpu(m_mainColor, "GetFrontBuf", true)) return E_FAIL;
+	d->EnsureCpuBuf();
+	const uint32_t h = (std::min)(m_mainColor->Desc().Height, d->Desc().Height);
+	const uint32_t row = (std::min)(static_cast<uint32_t>(m_mainColor->CpuPitch()), static_cast<uint32_t>(d->CpuPitch()));
+	for (uint32_t y = 0; y < h; ++y)
+		memcpy(d->CpuBuf().data() + static_cast<size_t>(y) * d->CpuPitch(),
+		       m_mainColor->CpuBuf().data() + static_cast<size_t>(y) * m_mainColor->CpuPitch(), row);
+	d->ClearGpuWritten();
+	return D3D_OK;
+}
+
+ID3D11Texture2D *D3D11Presenter::ResolveMainReadbackTex(ID3D11Texture2D *fallbackTex, uint32_t w, uint32_t h) const
+{
+	if (ID3D11Texture2D *res = m_exec.LastResolvedMainTex()) {
+		D3D11_TEXTURE2D_DESC td{};
+		res->GetDesc(&td);
+		if (td.Width == w && td.Height == h) return res;
+	}
+	return fallbackTex;
+}
+
+bool D3D11Presenter::ReadbackFrontBufferToCpu(ID3D11Texture2D *mainColorTex, uint32_t subres, uint32_t w, uint32_t h,
+                                              uint8_t *dst, uint32_t dstPitch)
+{
+	if (!mainColorTex || !dst || w == 0 || h == 0) return false;
+	struct FbCtx {
+		D3D11Presenter  *self;
+		ID3D11Texture2D *mainTex;
+		uint32_t         subres, w, h, dstPitch;
+		uint8_t         *dst;
+		bool             ok;
+	} ctx{ this, mainColorTex, subres, w, h, dstPitch, dst, false };
+
+	RunSyncOnRenderThread([](void *u, ID3D11Device *dev, ID3D11DeviceContext *dctx) {
+		auto *c = static_cast<FbCtx *>(u);
+		auto *self = c->self;
+		ID3D11Texture2D *srcTex = c->mainTex;
+		uint32_t srcSub = c->subres;
+		if (self->m_lastPresentDirectBb) {
+			if (self->m_replaySlot >= 0 && self->m_replayMainRtv) {
+				self->m_exec.Execute(self->m_cmdBufs[self->m_replaySlot], true, nullptr,
+				                     self->m_replayMainRtv, nullptr, nullptr, 1.0f, false, 1.0f, 0.0f);
+				srcTex = self->ResolveMainReadbackTex(c->mainTex, c->w, c->h);
+				if (srcTex != c->mainTex) srcSub = 0u;
+			} else if (self->m_bbTex && self->m_swapW == c->w && self->m_swapH == c->h) {
+				srcTex = self->m_bbTex;
+				srcSub = 0u;
+			}
+		} else {
+			srcTex = self->ResolveMainReadbackTex(c->mainTex, c->w, c->h);
+			if (srcTex != c->mainTex) srcSub = 0u;
+		}
+		c->ok = self->ExecuteReadbackNow(dev, dctx, srcTex, srcSub, c->w, c->h, c->dst, c->dstPitch);
+	}, &ctx, true);
+	return ctx.ok;
+}
+
 } // namespace mc::gfx
