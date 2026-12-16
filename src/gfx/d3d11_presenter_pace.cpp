@@ -832,67 +832,71 @@ void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit
 	if (want != m_isExclusiveFs.load(std::memory_order_relaxed)) {
 		if (want) {
 			RefreshDisplayHz();
+			HMONITOR hMon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+			MONITORINFO mi{ sizeof(mi) };
+			UINT monW = m_swapW, monH = m_swapH;
+			if (hMon && GetMonitorInfoA(hMon, &mi)) { monW = static_cast<UINT>((std::max)(64L, mi.rcMonitor.right - mi.rcMonitor.left)); monH = static_cast<UINT>((std::max)(64L, mi.rcMonitor.bottom - mi.rcMonitor.top)); }
 			IDXGIOutput *out = nullptr;
-			m_swapChain->GetContainingOutput(&out);
-			DXGI_MODE_DESC wantMd{};
-			wantMd.Width  = m_swapW;
-			wantMd.Height = m_swapH;
-			wantMd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-			wantMd.RefreshRate = { m_displayRefreshHz, 1u };
-			DXGI_MODE_DESC matchedMd = wantMd;
-			if (!out || FAILED(out->FindClosestMatchingMode(&wantMd, &matchedMd, m_dev)))
-				matchedMd = wantMd;
-			if ((m_swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH) == 0u) {
-				const UINT tryFlags = m_swapChainFlags | DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-				if (SUCCEEDED(m_swapChain->ResizeBuffers(SwapBufferCount(), m_swapW, m_swapH,
-				                                         DXGI_FORMAT_B8G8R8A8_UNORM, tryFlags)))
-					m_swapChainFlags = tryFlags;
+			if (hMon && m_dxgiDev) {
+				IDXGIAdapter *ad = nullptr;
+				if (SUCCEEDED(m_dxgiDev->GetAdapter(&ad)) && ad) {
+					for (UINT i = 0; !out; ++i) {
+						IDXGIOutput *cand = nullptr;
+						if (FAILED(ad->EnumOutputs(i, &cand)) || !cand) break;
+						DXGI_OUTPUT_DESC od{};
+						if (SUCCEEDED(cand->GetDesc(&od)) && od.Monitor == hMon) out = cand; else cand->Release();
+					}
+					ad->Release();
+				}
 			}
-			m_swapChain->ResizeTarget(&matchedMd);
+			if (!out) m_swapChain->GetContainingOutput(&out);
+			const bool isNativeRes = (m_swapW == monW && m_swapH == monH);
+			UINT targetW = m_swapW, targetH = m_swapH;
+			if (isNativeRes) {
+				// Zero-modeset native FSE: no ALLOW_MODE_SWITCH and no ResizeTarget -> prevents VidPN/DSC blackout on 2nd monitor.
+				if ((m_swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH) != 0u) {
+					const UINT nf = m_swapChainFlags & ~DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+					if (SUCCEEDED(m_swapChain->ResizeBuffers(SwapBufferCount(), m_swapW, m_swapH, DXGI_FORMAT_B8G8R8A8_UNORM, nf))) m_swapChainFlags = nf;
+				}
+			} else {
+				DXGI_MODE_DESC wantMd{ m_swapW, m_swapH, { m_displayRefreshHz, 1u }, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_MODE_SCALING_UNSPECIFIED };
+				DXGI_MODE_DESC matchedMd = wantMd;
+				if (!out || FAILED(out->FindClosestMatchingMode(&wantMd, &matchedMd, m_dev))) matchedMd = wantMd;
+				if ((m_swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH) == 0u) {
+					const UINT tf = m_swapChainFlags | DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+					if (SUCCEEDED(m_swapChain->ResizeBuffers(SwapBufferCount(), m_swapW, m_swapH, DXGI_FORMAT_B8G8R8A8_UNORM, tf))) m_swapChainFlags = tf;
+				}
+				m_swapChain->ResizeTarget(&matchedMd);
+				targetW = matchedMd.Width; targetH = matchedMd.Height;
+				if (matchedMd.RefreshRate.Denominator > 0u && matchedMd.RefreshRate.Numerator > 0u)
+					m_displayRefreshHz = (matchedMd.RefreshRate.Numerator + matchedMd.RefreshRate.Denominator / 2u) / matchedMd.RefreshRate.Denominator;
+			}
 			const HRESULT hrFs = m_swapChain->SetFullscreenState(TRUE, out);
 			if (out) out->Release();
 			if (SUCCEEDED(hrFs)) {
-				const HRESULT hrRb = m_swapChain->ResizeBuffers(SwapBufferCount(), matchedMd.Width, matchedMd.Height,
-				                                                DXGI_FORMAT_B8G8R8A8_UNORM, m_swapChainFlags);
-				if (SUCCEEDED(hrRb)) { m_swapW = matchedMd.Width; m_swapH = matchedMd.Height; }
-				if (matchedMd.RefreshRate.Denominator > 0u && matchedMd.RefreshRate.Numerator > 0u)
-					m_displayRefreshHz = (matchedMd.RefreshRate.Numerator + matchedMd.RefreshRate.Denominator / 2u) /
-					                     matchedMd.RefreshRate.Denominator;
-				m_isExclusiveFs.store(true, std::memory_order_release);
-				m_noTearFrames.store(0, std::memory_order_release);
-				DebugSessionRecordSwapMeta(m_swapW, m_swapH, SwapBufferCount(), m_curMaxLatency, m_swapChainHasTearing,
-				                           true, m_hasWaitableLatency, IsVirtualGpu(), !IsVirtualGpu());
-				LogInfo("D3D11Presenter: True Exclusive Fullscreen ACTIVE on MainThread (%ux%u@%uHz, rb=0x%08X)",
-				        m_swapW, m_swapH, m_displayRefreshHz, static_cast<unsigned>(hrRb));
+				const HRESULT hrRb = m_swapChain->ResizeBuffers(SwapBufferCount(), targetW, targetH, DXGI_FORMAT_B8G8R8A8_UNORM, m_swapChainFlags);
+				if (SUCCEEDED(hrRb)) { m_swapW = targetW; m_swapH = targetH; }
+				m_isExclusiveFs.store(true, std::memory_order_release); m_noTearFrames.store(0, std::memory_order_release);
+				DebugSessionRecordSwapMeta(m_swapW, m_swapH, SwapBufferCount(), m_curMaxLatency, m_swapChainHasTearing, true, m_hasWaitableLatency, IsVirtualGpu(), !IsVirtualGpu());
+				LogInfo("D3D11Presenter: True Exclusive Fullscreen ACTIVE (%ux%u@%uHz, native=%d, rb=0x%08X)", m_swapW, m_swapH, m_displayRefreshHz, isNativeRes ? 1 : 0, static_cast<unsigned>(hrRb));
 			} else {
-				m_isExclusiveFs.store(false, std::memory_order_release);
-				m_fseRetryAfterMs = nowMs + 1500ull;
-				LogWarn("D3D11Presenter: SetFullscreenState(TRUE) failed (hr=0x%08X) -> staying Borderless",
-				        static_cast<unsigned>(hrFs));
+				m_isExclusiveFs.store(false, std::memory_order_release); m_fseRetryAfterMs = nowMs + 1500ull;
+				LogWarn("D3D11Presenter: SetFullscreenState(TRUE) failed (hr=0x%08X) -> staying Borderless", static_cast<unsigned>(hrFs));
 			}
 		} else {
 			m_swapChain->SetFullscreenState(FALSE, nullptr);
 			const UINT noModeFlags = m_swapChainFlags & ~DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-			if (SUCCEEDED(m_swapChain->ResizeBuffers(SwapBufferCount(), m_swapW, m_swapH,
-			                                         DXGI_FORMAT_B8G8R8A8_UNORM, noModeFlags))) {
-				m_swapChainFlags = noModeFlags;
-			} else {
-				m_swapChain->ResizeBuffers(SwapBufferCount(), m_swapW, m_swapH,
-				                           DXGI_FORMAT_B8G8R8A8_UNORM, m_swapChainFlags);
-			}
+			if (SUCCEEDED(m_swapChain->ResizeBuffers(SwapBufferCount(), m_swapW, m_swapH, DXGI_FORMAT_B8G8R8A8_UNORM, noModeFlags))) m_swapChainFlags = noModeFlags;
+			else m_swapChain->ResizeBuffers(SwapBufferCount(), m_swapW, m_swapH, DXGI_FORMAT_B8G8R8A8_UNORM, m_swapChainFlags);
 			RefreshDisplayHz();
-			m_isExclusiveFs.store(false, std::memory_order_release);
-			m_noTearFrames.store(3, std::memory_order_release);
-			DebugSessionRecordSwapMeta(m_swapW, m_swapH, SwapBufferCount(), m_curMaxLatency, m_swapChainHasTearing,
-			                           false, m_hasWaitableLatency, IsVirtualGpu(), !IsVirtualGpu());
-			m_fseRetryAfterMs = forceExit ? 0ull : (nowMs + 500ull);
-			exitedFse = true;
+			m_isExclusiveFs.store(false, std::memory_order_release); m_noTearFrames.store(4, std::memory_order_release);
+			DebugSessionRecordSwapMeta(m_swapW, m_swapH, SwapBufferCount(), m_curMaxLatency, m_swapChainHasTearing, false, m_hasWaitableLatency, IsVirtualGpu(), !IsVirtualGpu());
+			m_fseRetryAfterMs = forceExit ? 0ull : (nowMs + 500ull); exitedFse = true;
 			LogInfo("D3D11Presenter: exited True Exclusive Fullscreen -> Borderless Flip (MainThread)");
 		}
 	}
 
 	ResumeFromMainThreadSwapOp();
-
 	if (exitedFse && !IsIconic(m_hwnd) && (GetWindowLongA(m_hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0)
 		SetWindowPos(m_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
@@ -900,30 +904,19 @@ void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit
 void D3D11Presenter::RefreshDisplayHz()
 {
 	uint32_t hz = 60u;
-	MONITORINFOEXA mi{};
-	mi.cbSize = sizeof(mi);
-	HMONITOR hm = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTOPRIMARY) : nullptr;
+	MONITORINFOEXA mi{}; mi.cbSize = sizeof(mi);
+	HMONITOR hm = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST) : nullptr;
 	if (hm && GetMonitorInfoA(hm, &mi)) {
-		DEVMODEA dm{};
-		dm.dmSize = sizeof(dm);
-		if (EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency >= 30u && dm.dmDisplayFrequency <= 1000u)
-			hz = dm.dmDisplayFrequency;
+		DEVMODEA dm{}; dm.dmSize = sizeof(dm);
+		if (EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency >= 30u && dm.dmDisplayFrequency <= 1000u) hz = dm.dmDisplayFrequency;
 	}
-	m_displayRefreshHz = hz;
-	SetDisplayRefreshHz(hz);
+	m_displayRefreshHz = hz; SetDisplayRefreshHz(hz);
 }
 
-void D3D11Presenter::ExecuteOffscreenCmdSync(FrameCmdBuffer &buf, ID3D11RenderTargetView *mainRtv,
-                                             SyncTaskFn afterFn, void *afterUser)
+void D3D11Presenter::ExecuteOffscreenCmdSync(FrameCmdBuffer &buf, ID3D11RenderTargetView *mainRtv, SyncTaskFn afterFn, void *afterUser)
 {
 	if (!m_thread) return;
-	struct OffCtx {
-		D3D11Presenter         *self;
-		FrameCmdBuffer         *buf;
-		ID3D11RenderTargetView *mainRtv;
-		SyncTaskFn              afterFn;
-		void                   *afterUser;
-	} ctx{ this, &buf, mainRtv, afterFn, afterUser };
+	struct OffCtx { D3D11Presenter *self; FrameCmdBuffer *buf; ID3D11RenderTargetView *mainRtv; SyncTaskFn afterFn; void *afterUser; } ctx{ this, &buf, mainRtv, afterFn, afterUser };
 	RunSyncOnRenderThread([](void *u, ID3D11Device *dev, ID3D11DeviceContext *dctx) {
 		auto *c = static_cast<OffCtx *>(u);
 		if (c->buf && c->buf->CmdBytes() > 0u) {
