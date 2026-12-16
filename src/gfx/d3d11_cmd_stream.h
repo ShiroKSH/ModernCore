@@ -521,59 +521,28 @@ private:
 	                                        const std::vector<uint8_t> &dxbc, uint64_t vsHash,
 	                                        const std::vector<D3D9VsInputDecl> *customInputs);
 	void BuildFvfElements(DWORD fvf, D3DVERTEXELEMENT9 out[16], uint32_t &outAttrMask, bool &outRhw);
-	struct HudCacheSpan {
-		uint32_t firstCmdOff   = 0;
-		uint32_t endCmdOff     = 0;
-		uint32_t drawCount     = 0;
-		bool     valid         = false;
-		bool     isTailOfFrame = false;
-	};
-	struct ColourFilterFold {
-		uint32_t stretchOff  = 0;
-		uint32_t quadOffs[2] = {};
-		uint32_t quadCount   = 0;
-		UINT     rtW = 0, rtH = 0;
-		float    kRgb[3]     = {};
-		bool     valid = false, inShaderOk = false;
-	};
+	struct HudCacheSpan { uint32_t firstCmdOff = 0, endCmdOff = 0, drawCount = 0; bool valid = false, isTailOfFrame = false; };
+	struct ColourFilterFold { uint32_t stretchOff = 0, quadOffs[2] = {}, quadCount = 0; UINT rtW = 0, rtH = 0; float kRgb[3] = {}; bool valid = false, inShaderOk = false; };
 	struct DynPrimStateKey {
 		ID3D11ShaderResourceView *tex[4] = {};
-		DWORD             fvf            = 0;
-		D11VertexDecl9   *vdecl          = nullptr;
-		D11VertexShader9 *vs             = nullptr;
-		D11PixelShader9  *ps             = nullptr;
-		uint32_t          rsBlend        = 0;
-		uint32_t          rsBlendFactor  = 0;
-		uint32_t          rsAt           = 0;
-		uint32_t          rsDepth        = 0;
-		uint32_t          rsStencil      = 0;
-		uint32_t          rsRast         = 0;
-		uint32_t          rsTexFactor    = 0, tss0Const = 0, tss1Const = 0;
-		uint32_t          tss0C          = 0;
-		uint32_t          tss0A          = 0;
-		uint32_t          tss1C          = 0;
-		uint32_t          tss1A          = 0;
-		uint32_t          tssExtra       = 0;
-		uint64_t          smp0           = 0;
-		uint64_t          smp1           = 0;
-		uint32_t          radarMode      = 0;
-		uint32_t          stride         = 0;
-		uint32_t          nonRhwEpoch    = 0;
-		uint8_t           hudCapturing   = 0;
+		DWORD fvf = 0; D11VertexDecl9 *vdecl = nullptr; D11VertexShader9 *vs = nullptr; D11PixelShader9 *ps = nullptr;
+		uint32_t rsBlend = 0, rsBlendFactor = 0, rsAt = 0, rsDepth = 0, rsStencil = 0, rsRast = 0;
+		uint32_t rsTexFactor = 0, tss0Const = 0, tss1Const = 0, tss0C = 0, tss0A = 0, tss1C = 0, tss1A = 0, tssExtra = 0;
+		uint64_t smp0 = 0, smp1 = 0;
+		uint32_t radarMode = 0, stride = 0, nonRhwEpoch = 0; uint8_t hudCapturing = 0;
 		bool operator==(const DynPrimStateKey &) const = default;
 	};
 	struct MainTargetInfo {
-		bool             clearsColorFirst    = false; // full-screen Clear(D3DCLEAR_TARGET) on mainRtv before any draw
-		bool             overwritesMainFirst = false; // clearsColorFirst OR Clear(Z) + opaque skybox Im3D before 3D world
-		bool             bindsMainAsSrv = false, replayBindsMainAsSrv = false; // Sim vs Replay SRV read of mainColorRes
-		bool             reusesOffscreenRt   = false; // true if frame does OFF -> MAIN -> OFF (mid-frame offscreen RT reuse)
+		bool             clearsColorFirst = false, overwritesMainFirst = false;
+		bool             bindsMainAsSrv = false, replayBindsMainAsSrv = false;
+		bool             reusesOffscreenRt = false, smallOffReuseOk = false;
 		bool             has3dAoWorld = false, mainIsMsaa = false;
 		uint32_t         last3dAoCmdOff = UINT32_MAX, msaa2dStartOff = UINT32_MAX;
 		D3DMATRIX        last3dProj{}; float last3dFogEnd = 0.0f;
-		uint32_t         liveStretchOffs[16] = {};
-		uint32_t         liveStretchCount    = 0; // 0xFFFFFFFFu = overflow (treat all StretchRects as live)
-		HudCacheSpan     hudSpans[2]{};
-		uint32_t         hudSpanCount        = 0u;
+		uint32_t         liveStretchOffs[16] = {}, liveStretchCount = 0; // 0xFFFFFFFFu = overflow
+		uint32_t         deadStretchOffs[16] = {}, deadStretchCount = 0;
+		ID3D11Resource  *smallOffRes[8] = {}; uint32_t smallOffCount = 0u;
+		HudCacheSpan     hudSpans[2]{}; uint32_t hudSpanCount = 0u;
 		ColourFilterFold cfFold{};
 	};
 	bool            EnsureHudLayer(uint32_t idx, UINT w, UINT h);
@@ -801,6 +770,21 @@ private:
 	static constexpr uint32_t  kTexUpStgSlots = 6u; ID3D11Texture2D *m_texUpStg[kTexUpStgSlots] = {};
 	uint32_t                   m_texUpStgW = 0u, m_texUpStgH = 0u, m_texUpStgCursor = 0u;
 	void UploadTex2DZeroStall(const CmdUploadTex2D &c, const uint8_t *src); void ReleaseTexUploadStaging();
+	static constexpr uint32_t  kMaxSmallOffSnaps = 24u;
+	struct SmallOffSnapSlot { ID3D11Texture2D *tex = nullptr; ID3D11ShaderResourceView *srv = nullptr; uint32_t w = 0, h = 0; DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN; };
+	struct SmallOffSnapEv   { uint32_t cmdOff = 0; ID3D11Resource *origRes = nullptr; ID3D11ShaderResourceView *snapSrv = nullptr; };
+	struct SmallOffMapEnt   { ID3D11Resource *origRes = nullptr; ID3D11ShaderResourceView *snapSrv = nullptr; };
+	struct DeadStretchEnt   { ID3D11Texture2D *dst = nullptr; uint32_t unusedSim = 0u; };
+	SmallOffSnapSlot m_smallOffSnaps[kMaxSmallOffSnaps]{}; SmallOffSnapEv m_smallOffEvs[kMaxSmallOffSnaps]{};
+	uint32_t m_smallOffEvCnt = 0u, m_smallOffSnapUsed = 0u;
+	DeadStretchEnt m_deadStretch[16]{}; uint32_t m_deadStretchCnt = 0u, m_lastSeenRbCnt = 0u;
+	void FinalizeSmallOffTargets(MainTargetInfo &info, ID3D11RenderTargetView *const *rtvs, const uint32_t *ws, const uint32_t *hs, uint32_t cnt, uint32_t mainW, uint32_t mainH);
+	bool RecordSmallOffSnap(uint32_t cmdOff, ID3D11Resource *origRes);
+	void ReleaseSmallOffSnaps();
+	void AdvanceSmallOffRemap(uint32_t cmdOff, uint32_t &evCur, SmallOffMapEnt map[8], uint32_t &mapCnt);
+	static ID3D11ShaderResourceView *LookupSmallOffSrv(ID3D11Resource *res, ID3D11ShaderResourceView *origSrv, const SmallOffMapEnt map[8], uint32_t mapCnt);
+	void NoteDeadStretchSrvRead(ID3D11Resource *res);
+	bool ShouldSkipDeadSimStretch(const MainTargetInfo &mtInfo, uint32_t cmdOff, ID3D11Texture2D *dstTex);
 
 	uint32_t                  m_rs[256]      = {};
 	uint32_t                  m_tss[4][33]   = {};

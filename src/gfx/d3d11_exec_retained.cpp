@@ -2,6 +2,7 @@
 #include "d3d11_cmd_stream.h"
 #include "../core/config.h"
 #include "../core/debug_diag.h"
+#include "../core/debug_session.h"
 
 #include <algorithm>
 #include <math.h>
@@ -411,7 +412,7 @@ void D3D11Executor::BeginGpuProfFrame(bool isReplay)
 		rs.pollAge = 0;
 	}
 
-	if (!UiIsDebugHud() || (++m_gpuProfTick % 60u) != 0u) return;
+	if (!(UiIsDebugHud() || IsDebugSessionActive()) || (++m_gpuProfTick % 60u) != 0u) return;
 	auto &ws = m_gpuProf[m_gpuProfWrite];
 	if (ws.issued || !ws.disjoint || !ws.ts[0]) return;
 	ws.spanCount    = 0;
@@ -422,7 +423,7 @@ void D3D11Executor::BeginGpuProfFrame(bool isReplay)
 
 bool D3D11Executor::WantsGpuProfNextSim() const
 {
-	return UiIsDebugHud() && (((m_gpuProfTick + 1u) % 60u) == 0u);
+	return (UiIsDebugHud() || IsDebugSessionActive()) && (((m_gpuProfTick + 1u) % 60u) == 0u);
 }
 
 void D3D11Executor::SwitchGpuProfBucket(GpuProfBucket next)
@@ -668,6 +669,140 @@ void D3D11Executor::UploadTex2DZeroStall(const CmdUploadTex2D &c, const uint8_t 
 		const D3D11_BOX box{ c.x, c.y, 0u, c.x + c.w, c.y + c.h, 1u };
 		m_ctx->UpdateSubresource(c.tex, c.subres, &box, src, c.rowPitch, 0u);
 	}
+}
+
+void D3D11Executor::FinalizeSmallOffTargets(MainTargetInfo &info, ID3D11RenderTargetView *const *rtvs,
+                                            const uint32_t *ws, const uint32_t *hs, uint32_t cnt,
+                                            uint32_t mainW, uint32_t mainH)
+{
+	info.smallOffReuseOk = false;
+	info.smallOffCount   = 0u;
+	if (!rtvs || cnt == 0u || mainW < 128u || mainH < 128u) return;
+	for (uint32_t i = 0; i < cnt; ++i) {
+		if (!rtvs[i] || ws[i] == 0u || hs[i] == 0u || ws[i] * 2u > mainW || hs[i] * 2u > mainH)
+			return;
+		ID3D11Resource *res = nullptr;
+		rtvs[i]->GetResource(&res);
+		if (!res) return;
+		ID3D11Texture2D *t2d = nullptr;
+		const bool okQi = SUCCEEDED(res->QueryInterface(IID_PPV_ARGS(&t2d))) && t2d != nullptr;
+		bool texOk = false;
+		if (okQi) {
+			D3D11_TEXTURE2D_DESC td{}; t2d->GetDesc(&td);
+			texOk = (td.SampleDesc.Count == 1u && td.MipLevels == 1u && td.ArraySize == 1u &&
+			         td.Width > 0u && td.Height > 0u && td.Width * 2u <= mainW && td.Height * 2u <= mainH);
+			t2d->Release();
+		}
+		res->Release();
+		if (!texOk) return;
+		bool dup = false;
+		for (uint32_t k = 0; k < info.smallOffCount; ++k) {
+			if (info.smallOffRes[k] == res) { dup = true; break; }
+		}
+		if (!dup) {
+			if (info.smallOffCount >= 8u) return;
+			info.smallOffRes[info.smallOffCount++] = res;
+		}
+	}
+	info.smallOffReuseOk = (info.smallOffCount > 0u);
+}
+
+bool D3D11Executor::RecordSmallOffSnap(uint32_t cmdOff, ID3D11Resource *origRes)
+{
+	if (!m_dev || !m_ctx || !origRes || m_smallOffSnapUsed >= kMaxSmallOffSnaps || m_smallOffEvCnt >= kMaxSmallOffSnaps)
+		return false;
+	ID3D11Texture2D *srcT = nullptr;
+	if (FAILED(origRes->QueryInterface(IID_PPV_ARGS(&srcT))) || !srcT) return false;
+	D3D11_TEXTURE2D_DESC td{}; srcT->GetDesc(&td); srcT->Release();
+	if (td.Width == 0u || td.Height == 0u || td.SampleDesc.Count != 1u || td.MipLevels != 1u || td.ArraySize != 1u)
+		return false;
+	auto &slot = m_smallOffSnaps[m_smallOffSnapUsed];
+	if (!slot.tex || !slot.srv || slot.w != td.Width || slot.h != td.Height || slot.fmt != td.Format) {
+		if (slot.srv) { slot.srv->Release(); slot.srv = nullptr; }
+		if (slot.tex) { slot.tex->Release(); slot.tex = nullptr; }
+		slot.w = slot.h = 0u; slot.fmt = DXGI_FORMAT_UNKNOWN;
+		InvalidateReplayCl();
+		D3D11_TEXTURE2D_DESC nd{};
+		nd.Width = td.Width; nd.Height = td.Height; nd.MipLevels = 1u; nd.ArraySize = 1u;
+		nd.Format = td.Format; nd.SampleDesc = { 1u, 0u };
+		nd.Usage = D3D11_USAGE_DEFAULT; nd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		if (FAILED(m_dev->CreateTexture2D(&nd, nullptr, &slot.tex)) || !slot.tex ||
+		    FAILED(m_dev->CreateShaderResourceView(slot.tex, nullptr, &slot.srv)) || !slot.srv) {
+			if (slot.srv) { slot.srv->Release(); slot.srv = nullptr; }
+			if (slot.tex) { slot.tex->Release(); slot.tex = nullptr; }
+			return false;
+		}
+		slot.w = td.Width; slot.h = td.Height; slot.fmt = td.Format;
+	}
+	m_ctx->CopyResource(slot.tex, origRes);
+	m_smallOffEvs[m_smallOffEvCnt++] = { cmdOff, origRes, slot.srv };
+	++m_smallOffSnapUsed;
+	return true;
+}
+
+void D3D11Executor::ReleaseSmallOffSnaps()
+{
+	for (uint32_t i = 0; i < kMaxSmallOffSnaps; ++i) {
+		if (m_smallOffSnaps[i].srv) { m_smallOffSnaps[i].srv->Release(); m_smallOffSnaps[i].srv = nullptr; }
+		if (m_smallOffSnaps[i].tex) { m_smallOffSnaps[i].tex->Release(); m_smallOffSnaps[i].tex = nullptr; }
+		m_smallOffSnaps[i].w = m_smallOffSnaps[i].h = 0u;
+		m_smallOffSnaps[i].fmt = DXGI_FORMAT_UNKNOWN;
+	}
+	m_smallOffEvCnt = m_smallOffSnapUsed = 0u;
+	m_deadStretchCnt = 0u;
+}
+
+void D3D11Executor::AdvanceSmallOffRemap(uint32_t cmdOff, uint32_t &evCur, SmallOffMapEnt map[8], uint32_t &mapCnt)
+{
+	while (evCur < m_smallOffEvCnt && m_smallOffEvs[evCur].cmdOff <= cmdOff) {
+		const auto &ev = m_smallOffEvs[evCur++];
+		bool found = false;
+		for (uint32_t i = 0; i < mapCnt; ++i) {
+			if (map[i].origRes == ev.origRes) { map[i].snapSrv = ev.snapSrv; found = true; break; }
+		}
+		if (!found && mapCnt < 8u) map[mapCnt++] = { ev.origRes, ev.snapSrv };
+		for (int s = 0; s < 8; ++s) {
+			if (m_texRes[s] == ev.origRes && m_tex[s] != ev.snapSrv) {
+				m_tex[s] = ev.snapSrv;
+				m_dirtyFlags |= 0x0100u;
+			}
+		}
+	}
+}
+
+ID3D11ShaderResourceView *D3D11Executor::LookupSmallOffSrv(ID3D11Resource *res, ID3D11ShaderResourceView *origSrv,
+                                                           const SmallOffMapEnt map[8], uint32_t mapCnt)
+{
+	if (!res) return origSrv;
+	for (uint32_t i = 0; i < mapCnt; ++i)
+		if (map[i].origRes == res) return map[i].snapSrv;
+	return origSrv;
+}
+
+void D3D11Executor::NoteDeadStretchSrvRead(ID3D11Resource *res)
+{
+	if (!res) return;
+	for (uint32_t i = 0; i < m_deadStretchCnt; ++i)
+		if (m_deadStretch[i].dst == res) { m_deadStretch[i].unusedSim = 0u; return; }
+}
+
+bool D3D11Executor::ShouldSkipDeadSimStretch(const MainTargetInfo &mtInfo, uint32_t cmdOff, ID3D11Texture2D *dstTex)
+{
+	const uint32_t rbNow = Diag().readbackCnt.load(std::memory_order_relaxed);
+	if (rbNow != m_lastSeenRbCnt) { m_lastSeenRbCnt = rbNow; m_deadStretchCnt = 0u; return false; }
+	if (!dstTex || mtInfo.deadStretchCount == 0u || mtInfo.liveStretchCount == 0xFFFFFFFFu) return false;
+	bool isDead = false;
+	for (uint32_t i = 0; i < mtInfo.deadStretchCount; ++i)
+		if (mtInfo.deadStretchOffs[i] == cmdOff) { isDead = true; break; }
+	if (!isDead) return false;
+	for (uint32_t i = 0; i < m_deadStretchCnt; ++i) {
+		if (m_deadStretch[i].dst == dstTex) {
+			if (m_deadStretch[i].unusedSim < 1000u) ++m_deadStretch[i].unusedSim;
+			return m_deadStretch[i].unusedSim >= 8u;
+		}
+	}
+	if (m_deadStretchCnt < 16u) m_deadStretch[m_deadStretchCnt++] = { dstTex, 1u };
+	return false;
 }
 
 } // namespace mc::gfx

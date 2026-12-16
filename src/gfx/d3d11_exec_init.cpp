@@ -230,42 +230,26 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 	const bool useSimPod   = (m_replayedSinceSim && m_hasSimPod);
 	const uint32_t *initRs = useSimPod ? m_simEndPod.rs : m_rs;
 	const auto &initTss    = useSimPod ? m_simEndPod.tss : m_tss;
-	bool scanZEnable       = (initRs[D3DRS_ZENABLE] != 0u);
-	bool scanZWrite        = (initRs[D3DRS_ZWRITEENABLE] != 0u);
-	uint32_t scanZFunc     = initRs[D3DRS_ZFUNC];
-	bool scanStencilEn     = (initRs[D3DRS_STENCILENABLE] != 0u);
-	bool scanAlphaBlend    = (initRs[D3DRS_ALPHABLENDENABLE] != 0u);
-	uint32_t scanSrcBlend  = initRs[D3DRS_SRCBLEND];
-	uint32_t scanDestBlend = initRs[D3DRS_DESTBLEND];
-	uint32_t scanBlendOp   = initRs[D3DRS_BLENDOP];
-	bool scanAlphaTest     = (initRs[D3DRS_ALPHATESTENABLE] != 0u);
-	uint32_t scanAlphaFunc = initRs[D3DRS_ALPHAFUNC];
-	uint32_t scanAlphaRef  = initRs[D3DRS_ALPHAREF];
-	uint32_t scanCwe       = initRs[D3DRS_COLORWRITEENABLE] & 0xFu;
-	bool scanScissorEn     = (initRs[D3DRS_SCISSORTESTENABLE] != 0u);
-	bool scanSpecEn        = (initRs[D3DRS_SPECULARENABLE] != 0u);
-	uint32_t scanTss0Cop   = initTss[0][D3DTSS_COLOROP];
-	uint32_t scanTss0Ca1   = initTss[0][D3DTSS_COLORARG1];
-	uint32_t scanTss0Ca2   = initTss[0][D3DTSS_COLORARG2];
-	uint32_t scanTss0Aop   = initTss[0][D3DTSS_ALPHAOP];
-	uint32_t scanTss0Aa1   = initTss[0][D3DTSS_ALPHAARG1];
-	uint32_t scanTss0Aa2   = initTss[0][D3DTSS_ALPHAARG2];
-	uint32_t scanTss0Tci   = initTss[0][D3DTSS_TEXCOORDINDEX];
-	uint32_t scanTss0Ttf   = initTss[0][D3DTSS_TEXTURETRANSFORMFLAGS];
-	uint32_t scanTss1Cop   = initTss[1][D3DTSS_COLOROP];
-	DWORD scanFvf          = useSimPod ? m_simEndPod.fvf : m_fvf;
-	D3DMATRIX scanProj     = useSimPod ? m_simEndPod.proj : m_proj;
-	D3DMATRIX scanView     = useSimPod ? m_simEndPod.view : m_view;
-	D3DVIEWPORT9 scanVp    = m_vp;
-	uint32_t scanRtW       = m_curRtW;
-	uint32_t scanRtH       = m_curRtH;
+	bool scanZEnable = (initRs[D3DRS_ZENABLE] != 0u), scanZWrite = (initRs[D3DRS_ZWRITEENABLE] != 0u);
+	uint32_t scanZFunc = initRs[D3DRS_ZFUNC], scanSrcBlend = initRs[D3DRS_SRCBLEND], scanDestBlend = initRs[D3DRS_DESTBLEND], scanBlendOp = initRs[D3DRS_BLENDOP];
+	bool scanStencilEn = (initRs[D3DRS_STENCILENABLE] != 0u), scanAlphaBlend = (initRs[D3DRS_ALPHABLENDENABLE] != 0u), scanAlphaTest = (initRs[D3DRS_ALPHATESTENABLE] != 0u);
+	uint32_t scanAlphaFunc = initRs[D3DRS_ALPHAFUNC], scanAlphaRef = initRs[D3DRS_ALPHAREF], scanCwe = initRs[D3DRS_COLORWRITEENABLE] & 0xFu;
+	bool scanScissorEn = (initRs[D3DRS_SCISSORTESTENABLE] != 0u), scanSpecEn = (initRs[D3DRS_SPECULARENABLE] != 0u);
+	uint32_t scanTss0Cop = initTss[0][D3DTSS_COLOROP], scanTss0Ca1 = initTss[0][D3DTSS_COLORARG1], scanTss0Ca2 = initTss[0][D3DTSS_COLORARG2];
+	uint32_t scanTss0Aop = initTss[0][D3DTSS_ALPHAOP], scanTss0Aa1 = initTss[0][D3DTSS_ALPHAARG1], scanTss0Aa2 = initTss[0][D3DTSS_ALPHAARG2];
+	uint32_t scanTss0Tci = initTss[0][D3DTSS_TEXCOORDINDEX], scanTss0Ttf = initTss[0][D3DTSS_TEXTURETRANSFORMFLAGS], scanTss1Cop = initTss[1][D3DTSS_COLOROP];
+	DWORD scanFvf = useSimPod ? m_simEndPod.fvf : m_fvf;
+	D3DMATRIX scanProj = useSimPod ? m_simEndPod.proj : m_proj, scanView = useSimPod ? m_simEndPod.view : m_view;
+	D3DVIEWPORT9 scanVp = m_vp; uint32_t scanRtW = m_curRtW, scanRtH = m_curRtH;
 	D11VertexShader9 *scanVs = m_vs; D11PixelShader9 *scanPs = m_ps;
 	uint32_t scanRadarMode = 0u, scanPassMotionId = 0u, msaa2dCand = UINT32_MAX;
 	const CmdWorld2DAnchors *w2dCmd = nullptr;
+	uint32_t mainW = 0u, mainH = 0u;
 	if (mainColorRes) {
 		ID3D11Texture2D *mt = nullptr;
 		if (SUCCEEDED(mainColorRes->QueryInterface(IID_PPV_ARGS(&mt))) && mt) {
 			D3D11_TEXTURE2D_DESC td{}; mt->GetDesc(&td); mt->Release();
+			mainW = td.Width; mainH = td.Height;
 			info.mainIsMsaa = (td.SampleDesc.Count > 1u && td.Format == DXGI_FORMAT_B8G8R8A8_UNORM && td.MipLevels == 1u && td.ArraySize == 1u);
 		}
 	}
@@ -300,15 +284,18 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 	DXGI_FORMAT     scanIbFmt   = m_ibFmt;
 	uint32_t        scanOff0    = 0;
 	uint32_t        scanStride0 = 0;
-	struct OffRtTrack { void *key = nullptr; uint8_t phase = 0u; }; // 1=wrote OFF, 2=returned MAIN -> re-write sets reusesOffscreenRt
-	OffRtTrack offTracks[32]{}; uint32_t offTrackCnt = 0u;
-	auto markOffWrite = [&](void *k) {
-		if (!k) return;
+	struct OffRtTrack { ID3D11RenderTargetView *rtv = nullptr; uint32_t w = 0u, h = 0u; uint8_t phase = 0u; bool reused = false; };
+	OffRtTrack offTracks[32]{}; uint32_t offTrackCnt = 0u; bool offOverflow = false;
+	auto markOffWrite = [&](ID3D11RenderTargetView *rtv, uint32_t w, uint32_t h) {
+		if (!rtv) return;
 		for (uint32_t i = 0; i < offTrackCnt; ++i) {
-			if (offTracks[i].key == k) { if (offTracks[i].phase == 2u) info.reusesOffscreenRt = true; return; }
+			if (offTracks[i].rtv == rtv) {
+				if (offTracks[i].phase == 2u) { info.reusesOffscreenRt = true; offTracks[i].reused = true; offTracks[i].phase = 1u; offTracks[i].w = w; offTracks[i].h = h; }
+				return;
+			}
 		}
-		if (offTrackCnt < 32u) offTracks[offTrackCnt++] = { k, 1u };
-		else info.reusesOffscreenRt = true;
+		if (offTrackCnt < 32u) offTracks[offTrackCnt++] = { rtv, w, h, 1u, false };
+		else { info.reusesOffscreenRt = true; offOverflow = true; }
 	};
 	ID3D11Resource *scanTexRes[8] = {};
 	struct ScanStretch {
@@ -557,7 +544,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			scanRtW = c.rtW; scanRtH = c.rtH;
 			if (!scanOnMain) noteMainWriteForCf();
 			if (mainRtv && c.rtv) {
-				if (!scanOnMain) markOffWrite(c.rtv);
+				if (!scanOnMain) markOffWrite(c.rtv, c.rtW, c.rtH);
 				else for (uint32_t oi = 0; oi < offTrackCnt; ++oi) if (offTracks[oi].phase == 1u) offTracks[oi].phase = 2u;
 			}
 			break;
@@ -636,19 +623,9 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			const bool cfElig = (exactFull && c.dstTex != nullptr && c.dstTex != mainColorRes);
 			if (scanStretchCnt < 16u) {
 				ScanStretch st{};
-				st.cmdOff         = cmdOff;
-				st.srcTex         = c.srcTex;
-				st.dstTex         = c.dstTex;
-				st.srcW           = c.srcW;
-				st.srcH           = c.srcH;
-				st.dstW           = c.dstW;
-				st.dstH           = c.dstH;
-				st.scaled         = isScaled;
-				st.live           = (c.dstTex == mainColorRes);
-				st.fromMain       = fm;
-				st.dstOpaqueAlpha = dstOpaqueAlpha;
-				st.cfEligible     = cfElig;
-				st.cfInShaderOk   = cfShaderEligibleSoFar;
+				st.cmdOff = cmdOff; st.srcTex = c.srcTex; st.dstTex = c.dstTex; st.srcW = c.srcW; st.srcH = c.srcH; st.dstW = c.dstW; st.dstH = c.dstH;
+				st.scaled = isScaled; st.live = (c.dstTex == mainColorRes); st.fromMain = fm; st.dstOpaqueAlpha = dstOpaqueAlpha;
+				st.cfEligible = cfElig; st.cfInShaderOk = cfShaderEligibleSoFar;
 				if (cfElig) ++openCfCount;
 				scanStretches[scanStretchCnt++] = st;
 			} else {
@@ -966,8 +943,16 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 				if (scanStretches[j].dstTex == scanStretches[i].srcTex) { scanStretches[j].liveAny = true; if (scanStretches[i].live) scanStretches[j].live = true; break; }
 			}
 		}
-		for (uint32_t i = 0; i < scanStretchCnt; ++i)
+		for (uint32_t i = 0; i < scanStretchCnt; ++i) {
 			if (scanStretches[i].liveAny && mainColorRes && scanStretches[i].srcTex == mainColorRes && scanStretches[i].scaled) info.bindsMainAsSrv = true;
+			if (!scanStretches[i].liveAny && mainColorRes && scanStretches[i].srcTex == mainColorRes && scanStretches[i].dstTex && scanStretches[i].dstTex != mainColorRes && info.deadStretchCount < 16u)
+				info.deadStretchOffs[info.deadStretchCount++] = scanStretches[i].cmdOff;
+		}
+	}
+	if (info.reusesOffscreenRt && !offOverflow && !stretchOverflow && !info.replayBindsMainAsSrv && mainW >= 128u && mainH >= 128u) {
+		ID3D11RenderTargetView *rRtvs[32]{}; uint32_t rWs[32]{}, rHs[32]{}, rCnt = 0u;
+		for (uint32_t i = 0; i < offTrackCnt; ++i) if (offTracks[i].reused) { rRtvs[rCnt] = offTracks[i].rtv; rWs[rCnt] = offTracks[i].w; rHs[rCnt++] = offTracks[i].h; }
+		if (rCnt > 0u) FinalizeSmallOffTargets(info, rRtvs, rWs, rHs, rCnt, mainW, mainH);
 	}
 	if (info.mainIsMsaa && info.overwritesMainFirst && !info.bindsMainAsSrv && !info.replayBindsMainAsSrv &&
 	    msaa2dCand != UINT32_MAX && (!info.has3dAoWorld || msaa2dCand > info.last3dAoCmdOff) &&

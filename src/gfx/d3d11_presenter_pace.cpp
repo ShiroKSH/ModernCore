@@ -44,9 +44,9 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 		uint32_t init = 1u;
 		if (effGpu < 0.65f && (fps <= 0.0f || fps >= 1800.0f)) init = 4u;
 		else if (effGpu < 1.50f && (fps <= 0.0f || fps >= 500.0f)) init = 3u;
-		else if (effGpu < 4.00f) init = 2u;
+		else if (effGpu < 12.0f) init = 2u;
 		if (hasCef) {
-			const uint32_t cefCap = wsdCool ? 1u : ((effGpu > 0.0f && effGpu < 0.70f) ? 3u : ((effGpu > 0.0f && effGpu < 2.00f) ? 2u : 1u));
+			const uint32_t cefCap = wsdCool ? 1u : ((effGpu > 0.0f && effGpu < 0.70f) ? 3u : ((effGpu > 0.0f && effGpu < 12.0f) ? 2u : 1u));
 			if (init > cefCap) init = cefCap;
 		}
 		m_paceDepthState = (init > maxAllowed) ? maxAllowed : init;
@@ -57,13 +57,13 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 	if (cur > maxAllowed) { m_paceDepthState = maxAllowed; m_paceHoldFrames = 0u; return m_paceDepthState; }
 
 	// Dead-band hysteresis + 16-frame hold prevents queue oscillation.
-	// On CEF (Amazing/Arizona), SetGPUThreadPriority(-1) + maxLat<=4 handle WDDM preemption; keep 2-in-flight up to 2.20ms
-	// so 1ms-class GPUs overlap CPU+GPU without 1-in-flight timer-park bubbles (#176), dropping to 1 only on >2.20ms GPUs or WSD.
+	// Keep 2-in-flight up to 12/14ms (incl. CEF: SetGPUThreadPriority(-1) + maxLat<=4 + wsdCool handle WDDM preemption)
+	// so entry/mid GPUs (GTX 750/1050/1650, R7 350X, GT 730) overlap CPU+GPU without 1-in-flight timer-park bubbles.
 	uint32_t want = cur;
 	if (cur == 1u) {
-		if (!wsdCool && maxAllowed >= 2u && (hasCef ? (effGpu > 0.0f && effGpu < 1.75f) : (effGpu < 3.60f))) want = 2u;
+		if (!wsdCool && maxAllowed >= 2u && (hasCef ? (effGpu > 0.0f && effGpu < 10.0f) : (effGpu < 10.0f))) want = 2u;
 	} else if (cur == 2u) {
-		if (wsdCool || (hasCef ? (effGpu <= 0.0f || effGpu > 2.20f) : (effGpu > 4.50f))) want = 1u;
+		if (wsdCool || (hasCef ? (effGpu <= 0.0f || effGpu > 14.0f) : (effGpu > 14.0f))) want = 1u;
 		else if (maxAllowed >= 3u && (hasCef ? (effGpu > 0.0f && effGpu < 0.65f) : (effGpu < 1.35f && (fps <= 0.0f || fps >= 540.0f)))) want = 3u;
 	} else if (cur == 3u) {
 		if (wsdCool || (hasCef ? (effGpu <= 0.0f || effGpu > 0.80f) : (effGpu > 1.70f || (fps > 0.0f && fps < 450.0f)))) want = 2u;
@@ -88,7 +88,7 @@ void D3D11Presenter::UpdateDynamicMaxFrameLatency(uint32_t cap, float fps)
 		want = (cap == 0u || cap > 240u) ? 6u : 2u;
 	} else if ((cap == 0u || cap >= 500u) && effGpu < 1.6f && fps >= 450.0f) {
 		want = 8u;
-	} else if ((cap == 0u || cap > 240u) && effGpu < 3.5f) {
+	} else if ((cap == 0u || cap > 240u) && effGpu < 6.0f) {
 		want = 4u;
 	}
 	if (SentinelEnv().hasAmazing || SentinelEnv().hasArizona) {
@@ -163,10 +163,14 @@ bool D3D11Presenter::WaitForGpuPaceSlot(uint32_t maxInFlight, bool yieldOnWork)
 			QueryPerformanceCounter(&now);
 			const int64_t elapsed = now.QuadPart - t0.QuadPart;
 			if (elapsed >= safetyLimit) { recordSpinWait(true); return false; }
-			if (gpuBound && parkCount < maxParks && elapsed >= parkAfter) {
+			const int64_t elapsedUs = (elapsed * 1000000LL) / (std::max)(1LL, m_qpcFreq);
+			const int64_t remUs     = (effGpu > 0.0f) ? (static_cast<int64_t>(effGpu * 1000.0f) - elapsedUs) : 1000LL;
+			if (gpuBound && parkCount < maxParks && elapsed >= parkAfter && (effGpu <= 0.0f || remUs > 450LL)) {
 				DWORD wr = WAIT_TIMEOUT;
 				if (m_paceTimer) {
-					LARGE_INTEGER due{}; due.QuadPart = -5000LL; // 500 us high-res park
+					const int64_t capUs = (maxInFlight >= 2u && effGpu > 0.0f && effGpu < 5.0f) ? 250LL : 500LL;
+					const int64_t pkUs  = (effGpu <= 0.0f) ? 500LL : (std::min)(capUs, (std::max)(150LL, remUs - 300LL));
+					LARGE_INTEGER due{}; due.QuadPart = -pkUs * 10LL;
 					SetWaitableTimer(m_paceTimer, &due, 0, nullptr, nullptr, FALSE);
 					if (yieldOnWork && m_evWake) { HANDLE hs[2] = { m_evWake, m_paceTimer }; wr = WaitForMultipleObjects(2, hs, FALSE, 2); }
 					else                           { WaitForSingleObject(m_paceTimer, 2); }

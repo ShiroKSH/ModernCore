@@ -223,6 +223,7 @@ void RetainedGpuRenderer::ShutdownCpuHiZ()
 	m_cpuHiZStageH = 0;
 	m_cpuHiZWrite  = 0;
 	m_cpuHiZ       = CpuHiZSnapshot{};
+	m_hiZCullEmaPct = 50.0f; m_hiZCullSamples = 0u; m_hiZSkipRem = 0u; m_hiZLastProbeDr = 0u; m_hiZProbePending = false;
 }
 
 void RetainedGpuRenderer::EnqueueCpuHiZReadback(const RetainedFrameEnv &env)
@@ -381,9 +382,40 @@ void RetainedGpuRenderer::PollHiZCullStats()
 
 	const uint32_t clamped = (std::min)(drawn, m_cullSubmitted);
 	const float cullPct = 100.0f * (1.0f - static_cast<float>(clamped) / static_cast<float>(m_cullSubmitted));
+	if (m_cullGroups[1] > 0u) {
+		m_hiZCullEmaPct = (m_hiZCullSamples == 0u) ? cullPct : (m_hiZCullEmaPct * 0.5f + cullPct * 0.5f);
+		++m_hiZCullSamples;
+	}
 	TelemetrySetHiZCullPct(cullPct);
 	mc::DebugSessionRecordHiZCullSample(m_cullSubmitted, clamped, cullPct, m_cullGroups[1] > 0u);
 	m_cullPending = false;
+}
+
+bool RetainedGpuRenderer::ShouldRunTwoPhaseHiZ(uint32_t drawCount, bool &inOutSnapNow)
+{
+	if (drawCount < 96u) return false;
+	if (m_hiZSkipRem > 0u) {
+		if (drawCount > m_hiZLastProbeDr + (m_hiZLastProbeDr / 2u) + 64u) {
+			m_hiZSkipRem = 0u;
+			m_hiZProbePending = true;
+		} else {
+			if (--m_hiZSkipRem == 0u) m_hiZProbePending = true;
+			return false;
+		}
+	}
+	if (!m_hiZProbePending && m_hiZCullSamples > 0u &&
+	    (m_hiZCullEmaPct < 15.0f || (m_hiZCullEmaPct < 25.0f && drawCount < 220u))) {
+		m_hiZSkipRem     = 60u;
+		m_hiZLastProbeDr = drawCount;
+		return false;
+	}
+	if (m_hiZProbePending) {
+		if (!m_useDefaultSrvRing && !m_cullPending && m_cullStage[0] && m_cullStage[1])
+			inOutSnapNow = true;
+		m_hiZProbePending = false;
+	}
+	m_hiZLastProbeDr = drawCount;
+	return true;
 }
 
 } // namespace mc::gfx

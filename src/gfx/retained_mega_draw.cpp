@@ -880,12 +880,12 @@ bool RetainedGpuRenderer::ExecuteSuperBucketBatch(const FrameCB &baseCb, const R
 				AbortCl("retSimPath");
 				return false;
 			}
+			if (!m_useDefaultSrvRing) PollHiZCullStats();
 			const bool wantStats = !m_useDefaultSrvRing && (UiIsHudVisible() || UiIsMenuOpen() || IsDebugSessionActive());
-			if (wantStats) PollHiZCullStats();
-			const uint32_t snapEvery = IsDebugSessionActive() ? 10u : 45u;
-			const bool snapNow = wantStats && !m_cullPending && m_cullStage[0] && m_cullStage[1] && (m_cullFrameCnt >= snapEvery);
+			const uint32_t snapEvery = IsDebugSessionActive() ? 10u : (wantStats ? 45u : 60u);
+			bool snapNow = !m_useDefaultSrvRing && !m_cullPending && m_cullStage[0] && m_cullStage[1] && (m_cullFrameCnt >= snapEvery);
 
-			if (doHiZ && !m_hiZBuiltThisFrame && b.drawCount[0] >= 64u) {
+			if (doHiZ && !m_hiZBuiltThisFrame && ShouldRunTwoPhaseHiZ(b.drawCount[0], snapNow)) {
 				hiZPath = 3u;
 				RunSuperBucketCullAndDraw(0u, b.drawBase[0], b.drawCount[0],
 				                          b.sbArgBaseP0, b.sbArgBaseP0, b.sbMergedBaseP0, b.superBuckets[0],

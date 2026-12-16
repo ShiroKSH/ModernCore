@@ -168,6 +168,7 @@ void D3D11Executor::Shutdown()
 {
 	ShutdownReplayCl();
 	ReleaseTexUploadStaging();
+	ReleaseSmallOffSnaps();
 	for (auto &kv : m_blendCache)  if (kv.second) kv.second->Release();
 	for (auto &kv : m_dsCache)     if (kv.second) kv.second->Release();
 	for (auto &kv : m_rastCache)   if (kv.second) kv.second->Release();
@@ -405,14 +406,15 @@ void D3D11Executor::UpdateAdaptiveAniso(float gpuMs)
 {
 	if (gpuMs <= 0.0f || m_isVirtualGpu) return;
 	// Heavy EMA + 64-sample streak hysteresis: never flicker Aniso on 1-frame GPU spikes (rail/road blur flash).
-	// On discrete FL11+ GPUs (1GB+ VRAM), 8x AF costs <0.05ms: stay at 8x up to 7.0ms and floor at 4x (never 1x).
+	// Fast discrete GPUs (<2.8ms) stay at 8x AF; bandwidth-limited GPUs (GT 730, R7 350X, GTX 750 Ti) step down 8x->4x->1x.
 	static float s_ema = 0.0f; static uint32_t s_streak = 0u; static uint8_t s_pending = 2u;
 	s_ema = (s_ema <= 0.0f) ? gpuMs : (s_ema * 0.96f + gpuMs * 0.04f);
 	uint8_t want = m_anisoTier;
 	if (m_isDiscreteGpu) {
-		if (m_anisoTier == 2u && s_ema > 7.0f) want = 1u;
-		else if (m_anisoTier < 2u && s_ema < 5.0f) want = 2u;
-		else if (m_anisoTier == 0u) want = 1u;
+		if (m_anisoTier == 2u && s_ema > 4.0f)      want = 1u;
+		else if (m_anisoTier == 1u && s_ema > 7.5f) want = 0u;
+		else if (m_anisoTier == 0u && s_ema < 5.5f) want = 1u;
+		else if (m_anisoTier == 1u && s_ema < 2.8f) want = 2u;
 	} else {
 		if (s_ema > 5.0f) want = 0u;
 		else if (m_anisoTier == 2u && s_ema > 3.5f) want = 1u;
@@ -890,7 +892,8 @@ bool D3D11Executor::FinishReplayClRecordCtx(const FrameCmdBuffer &buf, const Mai
 		m_replayCl          = cl; m_replayClSeq = buf.FrameSeq();
 		m_replayClRtv       = effectiveMainRtv; m_replayClDirectBb = directToBb; m_replayClUsedMsaa2d = usedMsaa2d;
 		m_replayClOverwritesMain = mtInfo.overwritesMainFirst;
-		m_replayClReusesOffRt = mtInfo.reusesOffscreenRt; m_replayClBindsMain = mtInfo.bindsMainAsSrv;
+		m_replayClReusesOffRt = mtInfo.reusesOffscreenRt && !mtInfo.smallOffReuseOk;
+		m_replayClBindsMain   = mtInfo.smallOffReuseOk ? mtInfo.replayBindsMainAsSrv : mtInfo.bindsMainAsSrv;
 		m_replayClPoolEpoch = m_retainedReady ? m_retained.PoolEpoch() : 0u;
 		m_replayClDrawCalls = passDrawCnt + (m_retainedReady ? m_retained.FrameDrawCalls() : 0u) + m_curRepExtraDraws;
 		m_replayClHudSaved  = hudSavedDraws; m_replayClHudCached = anyRepHudCache;
