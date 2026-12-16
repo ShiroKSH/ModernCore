@@ -18,6 +18,13 @@ struct FormatInfo {
 	bool        needsCpuConv      = false;
 };
 
+inline bool IsBlockCompressedD3D9Format(D3DFORMAT fmt)
+{
+	const uint32_t f = static_cast<uint32_t>(fmt);
+	return f == D3DFMT_DXT1 || f == D3DFMT_DXT2 || f == D3DFMT_DXT3 || f == D3DFMT_DXT4 ||
+	       f == D3DFMT_DXT5 || f == MAKEFOURCC('A', 'T', 'I', '1') || f == MAKEFOURCC('A', 'T', 'I', '2');
+}
+
 FormatInfo GetFormatInfo(D3DFORMAT fmt, bool isRenderTarget, uint32_t baseW = 4, uint32_t baseH = 4);
 uint32_t   CalcMipRowPitch(D3DFORMAT fmt, uint32_t w);
 uint32_t   CalcMipSliceSize(D3DFORMAT fmt, uint32_t w, uint32_t h);

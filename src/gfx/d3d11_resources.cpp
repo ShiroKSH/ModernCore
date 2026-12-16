@@ -561,10 +561,7 @@ HRESULT STDMETHODCALLTYPE D11Surface9::LockRect(D3DLOCKED_RECT *pLockedRect, CON
 	const uint32_t baseW = m_ownerTex ? m_ownerTex->Width() : m_desc.Width;
 	const uint32_t baseH = m_ownerTex ? m_ownerTex->Height() : m_desc.Height;
 	const FormatInfo fi = GetFormatInfo(m_desc.Format, false, baseW, baseH);
-	const bool isDxt = (m_desc.Format == D3DFMT_DXT1 || m_desc.Format == D3DFMT_DXT2 ||
-	                    m_desc.Format == D3DFMT_DXT3 || m_desc.Format == D3DFMT_DXT4 ||
-	                    m_desc.Format == D3DFMT_DXT5);
-	if (fi.isBlockCompressed || isDxt) {
+	if (fi.isBlockCompressed || IsBlockCompressedD3D9Format(m_desc.Format)) {
 		const uint32_t bx = static_cast<uint32_t>(pRect->left) / 4u;
 		const uint32_t by = static_cast<uint32_t>(pRect->top) / 4u;
 		pLockedRect->pBits = m_cpuBuf.data() + static_cast<size_t>(by) * m_cpuPitch + bx * fi.bytesPerPixel;
@@ -588,10 +585,11 @@ HRESULT STDMETHODCALLTYPE D11Surface9::UnlockRect()
 	const uint32_t baseW = m_ownerTex ? m_ownerTex->Width() : m_desc.Width;
 	const uint32_t baseH = m_ownerTex ? m_ownerTex->Height() : m_desc.Height;
 	const FormatInfo fi = GetFormatInfo(m_desc.Format, false, baseW, baseH);
+	const bool isBcFmt  = fi.isBlockCompressed || IsBlockCompressedD3D9Format(m_desc.Format);
 	uint32_t x = 0, y = 0, w = m_desc.Width, h = m_desc.Height;
-	if (!m_uploadedOnce && m_needsFullInit && m_hasLockRect && !fi.isBlockCompressed)
+	if (!m_uploadedOnce && m_needsFullInit && m_hasLockRect && !isBcFmt)
 		m_hasLockRect = false; // First upload to recycled VRAM texture must overwrite stale pixels outside pRect.
-	if (m_hasLockRect && !fi.isBlockCompressed) {
+	if (m_hasLockRect && !isBcFmt) {
 		x = static_cast<uint32_t>((std::max)(0L, m_lockRect.left));
 		y = static_cast<uint32_t>((std::max)(0L, m_lockRect.top));
 		const uint32_t rx = static_cast<uint32_t>((std::min)(static_cast<LONG>(m_desc.Width), m_lockRect.right));

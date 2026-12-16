@@ -210,7 +210,9 @@ uint32_t CalcMipRowPitch(D3DFORMAT fmt, uint32_t w)
 		return (AlignUp4(w) / 4u) * 16u;
 	default: {
 		const FormatInfo fi = GetFormatInfo(fmt, false);
-		return w * fi.bytesPerPixel;
+		// D3D9 guarantees 4-byte DWORD-aligned D3DLOCKED_RECT::Pitch (RenderWare _rwD3D9NativeTextureRead
+		// writes TXD mip slices authored with DWORD-aligned pitch directly into m_cpuBuf without bounds checks).
+		return AlignUp4(w * fi.bytesPerPixel);
 	}
 	}
 }

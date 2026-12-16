@@ -485,9 +485,9 @@ bool D3D11Presenter::ExecuteReadbackNow(ID3D11Device *dev, ID3D11DeviceContext *
 	}
 	if (FAILED(hr))
 		return false;
-	const bool isBC = (td.Format == DXGI_FORMAT_BC1_UNORM || td.Format == DXGI_FORMAT_BC1_TYPELESS ||
-	                   td.Format == DXGI_FORMAT_BC2_UNORM || td.Format == DXGI_FORMAT_BC2_TYPELESS ||
-	                   td.Format == DXGI_FORMAT_BC3_UNORM || td.Format == DXGI_FORMAT_BC3_TYPELESS);
+	const bool isBC = (td.Format == DXGI_FORMAT_BC1_UNORM || td.Format == DXGI_FORMAT_BC1_TYPELESS || td.Format == DXGI_FORMAT_BC2_UNORM ||
+	                   td.Format == DXGI_FORMAT_BC2_TYPELESS || td.Format == DXGI_FORMAT_BC3_UNORM || td.Format == DXGI_FORMAT_BC3_TYPELESS ||
+	                   td.Format == DXGI_FORMAT_BC4_UNORM || td.Format == DXGI_FORMAT_BC4_TYPELESS || td.Format == DXGI_FORMAT_BC5_UNORM || td.Format == DXGI_FORMAT_BC5_TYPELESS);
 	const uint32_t rows    = isBC ? ((h + 3u) / 4u) : h;
 	const uint32_t copyRow = (std::min)(dstPitch, static_cast<uint32_t>(ms.RowPitch));
 	for (uint32_t y = 0; y < rows; ++y) {
