@@ -313,6 +313,7 @@ void __fastcall GuardFxUpdate(void *self, void *, void *rwCam, float dt)
 {
 	if (g_inSimOnlyTick) {
 		g_fxAccumDt = (std::min)(0.1f, g_fxAccumDt + ((dt > 0.0f && dt < 0.1f) ? dt : 0.0f));
+		if (rwCam) reinterpret_cast<void(__thiscall *)(void *, void *)>(0x004A9140u)(reinterpret_cast<void *>(0x00A9AE80u), rwCam);
 		return;
 	}
 	const float totalDt = dt + g_fxAccumDt;

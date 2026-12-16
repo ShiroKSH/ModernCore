@@ -97,11 +97,14 @@ inline void CopyRwMatSse2(RwMat *dst, const RwMat *src)
 
 inline void MulRwMatSse2(RwMat *dst, const RwMat *a, const RwMat *b)
 {
-	if ((a->flags & 0x20000u) != 0u) {
+	const uint8_t *rwEngine = *reinterpret_cast<const uint8_t *const *>(0x00C97B24u);
+	const uint32_t matOff   = *reinterpret_cast<const uint32_t *>(0x00C979BCu);
+	const uint32_t optMask  = rwEngine ? *reinterpret_cast<const uint32_t *>(rwEngine + matOff + 4u) : 0u;
+	if ((optMask & a->flags & 0x20000u) != 0u) {
 		if (dst != b) CopyRwMatSse2(dst, b);
 		return;
 	}
-	if ((b->flags & 0x20000u) != 0u) {
+	if ((optMask & b->flags & 0x20000u) != 0u) {
 		if (dst != a) CopyRwMatSse2(dst, a);
 		return;
 	}
