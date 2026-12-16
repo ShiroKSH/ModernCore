@@ -60,13 +60,14 @@ public:
 	                                        DeferredReleaseQueue *releaseQueue, uint64_t frameId,
 	                                        bool preserveReplay, SyncTaskFn fn, void *user);
 	void            WaitSyncDone();
-	void            ResizeSwapChain(UINT width, UINT height);
+	void            ResizeSwapChain(UINT width, UINT height, bool force = false);
 	void            SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit = false);
 	void            SetUserWindowed(bool windowed) { m_userWindowed.store(windowed, std::memory_order_release); }
 	bool            IsExclusiveFullscreen() const { return m_isExclusiveFs.load(std::memory_order_acquire); }
 	bool            IsInMainSwapOp() const { return m_inMainSwapOp.load(std::memory_order_acquire); }
 	void            Drain();
-	void            NotifyRestored() { m_noTearFrames.store(3, std::memory_order_release); }
+	void            NotifyDeactivated() { m_noTearFrames.store(4, std::memory_order_release); m_focusInvalidated.store(true, std::memory_order_release); m_lastFocused.store(false, std::memory_order_release); }
+	void            NotifyRestored()    { m_noTearFrames.store(4, std::memory_order_release); m_focusInvalidated.store(true, std::memory_order_release); }
 	bool            ReadbackTexToCpu(ID3D11Texture2D *tex, uint32_t subres, uint32_t w, uint32_t h,
 	                                 uint8_t *dst, uint32_t dstPitch, bool preserveReplay = false);
 	bool            EnqueueStaticTexUpload(D11Surface9 *owner, ID3D11Texture2D *tex, uint32_t subres,
@@ -88,6 +89,7 @@ public:
 	void            GetGpuBreakdownMs(float outMs[5]) const { m_exec.GetGpuBreakdownMs(outMs); }
 	void            GetReplayDiagStats(ReplayDiagStats &out);
 	bool            IsVirtualGpu() const { return m_exec.IsVirtualGpu(); }
+	bool            IsHybridGpu() const { return m_exec.IsHybridGpu(); }
 	bool            IsAppleMetal() const { return m_exec.IsAppleMetal(); }
 	bool            IsUnsupportedHardware() const { return m_unsupportedHw; }
 	UINT            SwapBufferCount() const {
@@ -97,7 +99,7 @@ public:
 		if (m_dev && m_dev->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_1) return 3u;
 		const uint32_t vid = m_exec.AdapterVendorId(), vram = m_exec.AdapterVramMb();
 		if (vid == 0x8086u || (vram > 0u && vram < 1024u)) return 3u;
-		if (vid == 0x1002u) return 4u;
+		if (vid == 0x1002u || IsHybridGpu()) return 4u;
 		return kSwapBufferCount;
 	}
 	bool            IsRetainedReady() const { return m_exec.IsRetainedReady(); }
@@ -169,6 +171,7 @@ private:
 	UINT                    m_msaaResolveW        = 0;
 	UINT                    m_msaaResolveH        = 0;
 	std::atomic<int>        m_noTearFrames{3};      // [Atomic: Main->Render]
+	std::atomic<bool>       m_focusInvalidated{false}; // [Atomic: Main->Render] immediate Alt+Tab invalidation
 	std::atomic<bool>       m_deviceRemoved{false}; // [Atomic: Render->Main]
 	std::atomic<uint64_t>   m_heartbeatMs{0};       // [Atomic: Render->Main]
 	std::atomic<bool>       m_inPresent{false};     // [Atomic: Render->Main]

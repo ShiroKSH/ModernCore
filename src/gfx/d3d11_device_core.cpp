@@ -869,8 +869,14 @@ void ProxyD3D11Device9::OnWindowResized(UINT w, UINT h)
 		m_presenter.ResizeSwapChain(w, h);
 }
 
+void ProxyD3D11Device9::OnWindowDeactivated()
+{
+	m_presenter.NotifyDeactivated();
+}
+
 void ProxyD3D11Device9::OnFullscreenDeactivated()
 {
+	m_presenter.NotifyDeactivated();
 	if (m_presenter.IsExclusiveFullscreen()) m_presenter.SyncExclusiveFullscreenMain(true, true);
 	if (m_displayModeChanged) {
 		const char *dev = m_dispDevice[0] ? m_dispDevice : nullptr;
@@ -899,6 +905,8 @@ void ProxyD3D11Device9::OnWindowRestored()
 			}
 		}
 		m_presenter.NotifyRestored();
+		if (m_presenter.IsHybridGpu() && m_presenter.SwapWidth() >= 64u && m_presenter.SwapHeight() >= 64u)
+			m_presenter.ResizeSwapChain(m_presenter.SwapWidth(), m_presenter.SwapHeight(), true);
 	}
 	if (!m_d3dCursorVis.load(std::memory_order_relaxed) && !UiIsMenuOpen() &&
 	    m_hwnd && GetForegroundWindow() == m_hwnd) {

@@ -481,7 +481,7 @@ public:
 	void BlitCursorOverlay(ID3D11RenderTargetView *dstRtv, UINT dstW, UINT dstH,
 	                       ID3D11ShaderResourceView *cursorSrv, int dstX, int dstY, UINT curW, UINT curH);
 	void GetGpuBreakdownMs(float outMs[5]) const;
-	bool IsVirtualGpu() const { return m_isVirtualGpu; }
+	bool IsVirtualGpu() const { return m_isVirtualGpu; } bool IsHybridGpu() const { return m_isHybridGpu; }
 	uint32_t AdapterVendorId() const { return m_adapterVid; } uint32_t AdapterVramMb() const { return m_adapterVramMb; }
 	bool IsAppleMetal() const { return m_isAppleMetal; } bool LastPrepSkippedDraw() const { return m_lastPrepSkippedDraw; } bool LastSimDirectBb() const { return m_lastSimDirectBb; }
 	bool IsRetainedReady() const { return m_retainedReady; }
@@ -639,7 +639,7 @@ private:
 	WorldTextGpuRenderer  m_worldText;
 	HbaoPass              m_hbao;
 	World2DReproj         m_world2d;
-	bool                  m_retainedReady = false, m_isVirtualGpu = false, m_isAppleMetal = false, m_isDiscreteGpu = false;
+	bool                  m_retainedReady = false, m_isVirtualGpu = false, m_isHybridGpu = false, m_isAppleMetal = false, m_isDiscreteGpu = false;
 	uint32_t              m_adapterVid = 0u, m_adapterVramMb = 0u;
 
 	ID3D11Buffer             *m_cbVsFrame      = nullptr;

@@ -660,7 +660,8 @@ void D3D11Presenter::PresentBackbuffer(ID3D11ShaderResourceView *colorSrv, bool 
 	const bool needTear = (curCap == 0u || curCap > m_displayRefreshHz);
 	if (noTear > 0)
 		m_noTearFrames.store(noTear - 1, std::memory_order_release);
-	else if (!m_isExclusiveFs.load(std::memory_order_acquire) && m_swapChainHasTearing && g_cfg.allowTearing && m_cachedFocused && needTear)
+	else if (!m_isExclusiveFs.load(std::memory_order_acquire) && m_swapChainHasTearing && g_cfg.allowTearing &&
+	         m_cachedFocused && !m_focusInvalidated.load(std::memory_order_acquire) && needTear)
 		flags = DXGI_PRESENT_ALLOW_TEARING;
 
 	if (m_latencyEvent)
@@ -732,7 +733,7 @@ void D3D11Presenter::ExecutePresent(const WorkItem &wi)
 	// Keep m_lastFocused accurate in both SimHz=0 (no replay) and SimHz>0 modes (16 ms throttle).
 	{
 		const uint64_t nowMs = GetTickCount64();
-		if (nowMs - m_lastFocusCheckMs >= 16ull) {
+		if (m_focusInvalidated.exchange(false, std::memory_order_acq_rel) || nowMs - m_lastFocusCheckMs >= 16ull) {
 			m_lastFocusCheckMs = nowMs;
 			m_cachedFocused = m_hwnd && IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd) &&
 			                  (GetForegroundWindow() == m_hwnd);
@@ -945,7 +946,7 @@ void D3D11Presenter::ThreadLoop()
 
 		if (m_replaySlot >= 0 && g_cfg.decoupledTick &&
 		    SentinelLevel() >= DegradeLevel::kL4UniversalUltra && !m_deviceRemoved.load(std::memory_order_acquire)) {
-			if (!m_cachedFocused || m_lastPresentQpc == 0 ||
+			if (m_focusInvalidated.exchange(false, std::memory_order_acq_rel) || !m_cachedFocused || m_lastPresentQpc == 0 ||
 			    (m_lastPresentQpc - m_lastFocusCheckQpc) >= (m_qpcFreq >> 6)) {
 				m_lastFocusCheckQpc = m_lastPresentQpc;
 				m_cachedFocused = m_hwnd && IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd) && (GetForegroundWindow() == m_hwnd);

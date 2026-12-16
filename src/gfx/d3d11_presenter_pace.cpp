@@ -743,13 +743,13 @@ void D3D11Presenter::ResumeFromMainThreadSwapOp()
 	m_inSyncWait = false;
 }
 
-void D3D11Presenter::ResizeSwapChain(UINT width, UINT height)
+void D3D11Presenter::ResizeSwapChain(UINT width, UINT height, bool force)
 {
 	if (!m_swapChain || m_inMainSwapOp.load(std::memory_order_acquire))
 		return;
 	const UINT w = (std::max)(width, 64u);
 	const UINT h = (std::max)(height, 64u);
-	if (w == m_swapW && h == m_swapH)
+	if (!force && w == m_swapW && h == m_swapH)
 		return;
 	IssueReportNotifyDeviceReset();
 	if (GetCurrentThreadId() == m_hwndThreadId && PauseForMainThreadSwapOp()) {
@@ -757,7 +757,7 @@ void D3D11Presenter::ResizeSwapChain(UINT width, UINT height)
 		                                              DXGI_FORMAT_B8G8R8A8_UNORM, m_swapChainFlags);
 		if (SUCCEEDED(hr)) {
 			m_swapW = w; m_swapH = h;
-			m_noTearFrames.store(3, std::memory_order_release);
+			m_noTearFrames.store(4, std::memory_order_release);
 			RecordLifecycle(LifecycleEvent::Resize, w, h);
 		} else {
 			Diag().dxgiErr.fetch_add(1u, std::memory_order_relaxed);
@@ -767,18 +767,18 @@ void D3D11Presenter::ResizeSwapChain(UINT width, UINT height)
 		ResumeFromMainThreadSwapOp();
 		return;
 	}
-	struct ResizeCtx { D3D11Presenter *self; UINT w, h; };
-	ResizeCtx rc{ this, w, h };
+	struct ResizeCtx { D3D11Presenter *self; UINT w, h; bool force; };
+	ResizeCtx rc{ this, w, h, force };
 	RunSyncOnRenderThread([](void *u, ID3D11Device *, ID3D11DeviceContext *) {
 		auto *c = static_cast<ResizeCtx *>(u);
 		auto *s = c->self;
-		if (!s->m_swapChain || (c->w == s->m_swapW && c->h == s->m_swapH)) return;
+		if (!s->m_swapChain || (!c->force && c->w == s->m_swapW && c->h == s->m_swapH)) return;
 		s->ReleaseBackbuffer();
 		const HRESULT hr = s->m_swapChain->ResizeBuffers(s->SwapBufferCount(), c->w, c->h,
 		                                                 DXGI_FORMAT_B8G8R8A8_UNORM, s->m_swapChainFlags);
 		if (SUCCEEDED(hr)) {
 			s->m_swapW = c->w; s->m_swapH = c->h;
-			s->m_noTearFrames.store(3, std::memory_order_release);
+			s->m_noTearFrames.store(4, std::memory_order_release);
 			RecordLifecycle(LifecycleEvent::Resize, c->w, c->h);
 		} else {
 			Diag().dxgiErr.fetch_add(1u, std::memory_order_relaxed);

@@ -179,6 +179,7 @@ public:
 	bool ReadbackSurfaceToCpu(D11Surface9 *surf, const char *reason = "unknown");
 
 	void OnWindowResized(UINT w, UINT h);
+	void OnWindowDeactivated();
 	void OnWindowRestored();
 	void PlaceUserWindow();
 	void OnFullscreenDeactivated();
