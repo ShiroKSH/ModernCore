@@ -51,8 +51,10 @@ const char *PluginDir();
 const char *PluginModulePath();
 const char *IniPath();
 const char *LogPath();
+const char *PrevLogPath();
 const char *StatePath();
 const char *CrashLogPath();
+const char *PendingCrashPath();
 
 void LoadConfig();
 void SaveConfig();

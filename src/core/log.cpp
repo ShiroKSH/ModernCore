@@ -305,13 +305,8 @@ LONG WINAPI PassiveCrashVeh(EXCEPTION_POINTERS *ep)
 		WriteLifecycleRing(hf);
 		CloseHandle(hf);
 
-		// Drop pending marker so next launch uploads even if immediate upload cannot finish.
-		static char pendPath[MAX_PATH], tmpDir[MAX_PATH];
-		if (GetTempPathA(sizeof(tmpDir), tmpDir) > 0)
-			_snprintf_s(pendPath, sizeof(pendPath), _TRUNCATE, "%sModernCore_crash.pending", tmpDir);
-		else
-			_snprintf_s(pendPath, sizeof(pendPath), _TRUNCATE, "%s\\ModernCore_crash.pending", PluginDir());
-		HANDLE hp = CreateFileA(pendPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+		// Drop pending marker in %TEMP% so next launch uploads even if immediate upload cannot finish.
+		HANDLE hp = CreateFileA(PendingCrashPath(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
 		                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 		if (hp != INVALID_HANDLE_VALUE) {
 			WriteCrashStr(hp, s_summary, static_cast<int>(strlen(s_summary)));
@@ -425,6 +420,9 @@ void LogInit()
 	if (!g_cfg.logEnabled)
 		return;
 	AcquireSRWLockExclusive(&g_logLock);
+	// Preserve previous session's log (including any appended crash trace) in %TEMP% before truncating.
+	if (GetFileAttributesA(LogPath()) != INVALID_FILE_ATTRIBUTES && PrevLogPath()[0] != '\0')
+		CopyFileA(LogPath(), PrevLogPath(), FALSE);
 	g_logFile = CreateFileA(LogPath(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
 	                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 	if (g_logFile != INVALID_HANDLE_VALUE) {

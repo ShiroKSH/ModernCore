@@ -16,10 +16,12 @@ namespace {
 
 char g_dir[MAX_PATH]      = {};
 char g_modPath[MAX_PATH]  = {};
-char g_iniPath[MAX_PATH]  = {};
-char g_logPath[MAX_PATH]  = {};
-char g_statePath[MAX_PATH]= {};
-char g_crashPath[MAX_PATH]= {};
+char g_iniPath[MAX_PATH]     = {};
+char g_logPath[MAX_PATH]     = {};
+char g_prevLogPath[MAX_PATH] = {};
+char g_statePath[MAX_PATH]   = {};
+char g_crashPath[MAX_PATH]   = {};
+char g_pendingPath[MAX_PATH] = {};
 std::atomic<uint32_t> g_maxFpsAtomic{ 0u };
 
 uint32_t DetectDefaultSimHz()
@@ -391,18 +393,45 @@ void InitPaths(void *hModule)
 			strcpy_s(g_modPath, sizeof(g_modPath), targetPath);
 	}
 
-	_snprintf_s(g_iniPath,   sizeof(g_iniPath),   _TRUNCATE, "%s\\ModernCore.ini",       g_dir);
-	_snprintf_s(g_logPath,   sizeof(g_logPath),   _TRUNCATE, "%s\\ModernCore.log",       g_dir);
-	_snprintf_s(g_statePath, sizeof(g_statePath), _TRUNCATE, "%s\\ModernCore.state",     g_dir);
-	_snprintf_s(g_crashPath, sizeof(g_crashPath), _TRUNCATE, "%s\\ModernCore.log",       g_dir);
+	_snprintf_s(g_iniPath,   sizeof(g_iniPath),   _TRUNCATE, "%s\\ModernCore.ini", g_dir);
+	_snprintf_s(g_logPath,   sizeof(g_logPath),   _TRUNCATE, "%s\\ModernCore.log", g_dir);
+	_snprintf_s(g_crashPath, sizeof(g_crashPath), _TRUNCATE, "%s\\ModernCore.log", g_dir);
+
+	// Keep transient state, previous-session log snapshot, and crash marker strictly in %TEMP%
+	// (keyed by game folder hash so multiple GTA installs never collide, and game folder stays clean).
+	uint32_t dirHash = 2166136261u;
+	for (const char *p = g_dir; *p; ++p) {
+		dirHash ^= static_cast<uint8_t>(tolower(static_cast<unsigned char>(*p)));
+		dirHash *= 16777619u;
+	}
+	char tmpDir[MAX_PATH] = {};
+	if (GetTempPathA(sizeof(tmpDir), tmpDir) > 0) {
+		_snprintf_s(g_statePath,   sizeof(g_statePath),   _TRUNCATE, "%sModernCore_%08X.state",         tmpDir, dirHash);
+		_snprintf_s(g_prevLogPath, sizeof(g_prevLogPath), _TRUNCATE, "%sModernCore_%08X_prev.log",      tmpDir, dirHash);
+		_snprintf_s(g_pendingPath, sizeof(g_pendingPath), _TRUNCATE, "%sModernCore_%08X_crash.pending", tmpDir, dirHash);
+	} else {
+		_snprintf_s(g_statePath,   sizeof(g_statePath),   _TRUNCATE, "%s\\ModernCore.state",         g_dir);
+		_snprintf_s(g_prevLogPath, sizeof(g_prevLogPath), _TRUNCATE, "%s\\ModernCore_prev.log",      g_dir);
+		_snprintf_s(g_pendingPath, sizeof(g_pendingPath), _TRUNCATE, "%s\\ModernCore_crash.pending", g_dir);
+	}
+	// Clean up legacy ModernCore.state / ModernCore_prev.log left in the game folder by older builds.
+	if (g_dir[0] != '\0') {
+		char oldFile[MAX_PATH] = {};
+		_snprintf_s(oldFile, sizeof(oldFile), _TRUNCATE, "%s\\ModernCore.state", g_dir);
+		if (_stricmp(oldFile, g_statePath) != 0) DeleteFileA(oldFile);
+		_snprintf_s(oldFile, sizeof(oldFile), _TRUNCATE, "%s\\ModernCore_prev.log", g_dir);
+		if (_stricmp(oldFile, g_prevLogPath) != 0) DeleteFileA(oldFile);
+	}
 }
 
 const char *PluginDir()        { return g_dir; }
 const char *PluginModulePath() { return g_modPath; }
 const char *IniPath()          { return g_iniPath; }
-const char *LogPath()      { return g_logPath; }
-const char *StatePath()    { return g_statePath; }
-const char *CrashLogPath() { return g_crashPath; }
+const char *LogPath()          { return g_logPath; }
+const char *PrevLogPath()      { return g_prevLogPath; }
+const char *StatePath()        { return g_statePath; }
+const char *CrashLogPath()     { return g_crashPath; }
+const char *PendingCrashPath() { return g_pendingPath; }
 
 void LoadConfig()
 {

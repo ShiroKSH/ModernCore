@@ -679,11 +679,7 @@ struct CrashUploadArgs {
 
 void BuildPendingCrashPath(char *out, size_t cap)
 {
-	char tmpDir[MAX_PATH]{};
-	if (GetTempPathA(sizeof(tmpDir), tmpDir) > 0)
-		_snprintf_s(out, cap, _TRUNCATE, "%sModernCore_crash.pending", tmpDir);
-	else
-		_snprintf_s(out, cap, _TRUNCATE, "%s\\ModernCore_crash.pending", PluginDir());
+	_snprintf_s(out, cap, _TRUNCATE, "%s", PendingCrashPath());
 }
 
 DWORD WINAPI CrashReportWorkerProc(LPVOID param)
@@ -699,22 +695,33 @@ DWORD WINAPI CrashReportWorkerProc(LPVOID param)
 	char pendingPath[MAX_PATH] = {};
 	BuildPendingCrashPath(pendingPath, sizeof(pendingPath));
 
+	const bool hasPrevLog = (PrevLogPath()[0] != '\0' &&
+	                         GetFileAttributesA(PrevLogPath()) != INVALID_FILE_ATTRIBUTES);
 	std::vector<uint8_t> crashData;
 	if (!args.bootDiagOnly) {
-		crashData = ReadFileTail(CrashLogPath(), 128u * 1024u);
+		const char *srcCrashPath = (args.fromNextBoot && hasPrevLog) ? PrevLogPath() : CrashLogPath();
+		crashData = ReadFileTail(srcCrashPath, 128u * 1024u);
 		if (crashData.empty()) {
 			DeleteFileA(pendingPath);
 			return 0;
 		}
 	} else {
-		char prevPath[MAX_PATH] = {};
-		_snprintf_s(prevPath, sizeof(prevPath), _TRUNCATE, "%s\\ModernCore_prev.log", PluginDir());
-		crashData = ReadFileTail(prevPath, 128u * 1024u);
+		crashData = ReadFileTail(hasPrevLog ? PrevLogPath() : LogPath(), 128u * 1024u);
 	}
 
 	std::string desc = args.summary[0] ? std::string(args.summary) : std::string();
+	if (desc.empty() && args.fromNextBoot && !args.bootDiagOnly) {
+		const auto pendData = ReadFileTail(pendingPath, 512u);
+		if (!pendData.empty()) {
+			std::string ptxt(reinterpret_cast<const char *>(pendData.data()), pendData.size());
+			while (!ptxt.empty() && (ptxt.back() == '\r' || ptxt.back() == '\n' || ptxt.back() == '\0'))
+				ptxt.pop_back();
+			if (ptxt.find("[AUTO-") != std::string::npos)
+				desc = ptxt;
+		}
+	}
 	if (desc.empty()) {
-		// Extract the "Code=0x... EIP=..." line from ModernCore_crash.log for the report title.
+		// Extract the "Code=0x... EIP=..." line from the previous session's log for the report title.
 		std::string txt(reinterpret_cast<const char *>(crashData.data()), crashData.size());
 		const size_t p = txt.find("Code=0x");
 		if (p != std::string::npos) {
@@ -730,14 +737,8 @@ DWORD WINAPI CrashReportWorkerProc(LPVOID param)
 	const std::string sysJson = BuildSystemJson(desc);
 	const std::string mods    = CollectModulesText();
 	const auto iniData        = ReadFileTail(IniPath(), 32u * 1024u);
-	// On next boot, the crashed session's log was rotated to ModernCore_prev.log by LogInit().
-	std::string logPath = LogPath();
-	if (args.fromNextBoot) {
-		char prevPath[MAX_PATH] = {};
-		_snprintf_s(prevPath, sizeof(prevPath), _TRUNCATE, "%s\\ModernCore_prev.log", PluginDir());
-		if (GetFileAttributesA(prevPath) != INVALID_FILE_ATTRIBUTES)
-			logPath = prevPath;
-	}
+	// On next boot, the previous session's log was preserved in %TEMP% (PrevLogPath()) by LogInit().
+	const std::string logPath = (args.fromNextBoot && hasPrevLog) ? std::string(PrevLogPath()) : std::string(LogPath());
 	const auto logData = ReadFileTail(logPath, 128u * 1024u);
 
 	const std::string boundary = "----ModernCoreCrashBoundary9B2E41";

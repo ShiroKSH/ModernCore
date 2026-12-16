@@ -382,18 +382,21 @@ constexpr UINT kMsgDeferResize   = WM_APP + 0x4D1u;
 constexpr UINT kMsgDeferRestore  = WM_APP + 0x4D2u;
 constexpr UINT kMsgDeferMinimize = WM_APP + 0x4D3u;
 
-bool IsGtaMainWindow(HWND hwnd)
+bool IsGtaMainWindow(HWND hwnd, const D3DPRESENT_PARAMETERS *pPP)
 {
-	if (!hwnd || !IsWindow(hwnd))
+	if (!hwnd || !IsWindow(hwnd)) return false;
+	DWORD wndPid = 0;
+	const DWORD wndTid = GetWindowThreadProcessId(hwnd, &wndPid);
+	if (wndPid != GetCurrentProcessId() || wndTid != GetCurrentThreadId()) return false;
+	if (pPP && ((pPP->BackBufferWidth > 0u && pPP->BackBufferWidth < 320u) ||
+	            (pPP->BackBufferHeight > 0u && pPP->BackBufferHeight < 240u)))
 		return false;
 	char cls[64] = {};
 	GetClassNameA(hwnd, cls, sizeof(cls));
-	// Arizona RP boots the real GTA HWND hidden at 0x0 — identify by class name so it's never mistaken for a probe.
-	if (_stricmp(cls, "Grand theft auto San Andreas") == 0)
-		return true;
-	RECT rc{};
-	GetClientRect(hwnd, &rc);
-	return (rc.right - rc.left) >= 64 && (rc.bottom - rc.top) >= 64;
+	if (_stricmp(cls, "Grand theft auto San Andreas") == 0) return true;
+	if (!IsWindowVisible(hwnd)) return false;
+	RECT rc{}; GetClientRect(hwnd, &rc);
+	return (rc.right - rc.left) >= 320 && (rc.bottom - rc.top) >= 240;
 }
 
 LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -503,14 +506,8 @@ void HookWindowOnce(HWND hwnd)
 
 class ProxyDirect3D9 final : public IDirect3D9 {
 public:
-	explicit ProxyDirect3D9(IDirect3D9 *real) : m_real(real)
-	{
-		if (m_real) m_real->AddRef();
-	}
-	~ProxyDirect3D9()
-	{
-		if (m_real) m_real->Release();
-	}
+	explicit ProxyDirect3D9(IDirect3D9 *real) : m_real(real) { if (m_real) m_real->AddRef(); }
+	~ProxyDirect3D9() { if (m_real) m_real->Release(); }
 
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override
 	{
@@ -568,8 +565,8 @@ public:
 		if (!pPP || !ppDev) return D3DERR_INVALIDCALL;
 		HWND targetWnd = focusWnd ? focusWnd : pPP->hDeviceWindow;
 
-		// Pass 1x1 hidden probe devices (SAMPFUNCS/MoonLoader/kiero) straight to native d3d9.dll.
-		if (g_mainDevice != nullptr || !IsGtaMainWindow(targetWnd) ||
+		// Pass hidden/background/tiny probe devices (SAMPFUNCS/MoonLoader/ModernFpsBoost/kiero) straight to native d3d9.dll.
+		if (g_mainDevice != nullptr || !IsGtaMainWindow(targetWnd, pPP) ||
 		    SentinelLevel() == DegradeLevel::kL1PassiveSafe) {
 			return m_real->CreateDevice(adapter, devType, focusWnd, behavior, pPP, ppDev);
 		}
@@ -604,7 +601,7 @@ private:
 
 IDirect3D9 *WINAPI hkDirect3DCreate9(UINT sdkVer)
 {
-	if (SentinelLevel() == DegradeLevel::kL1PassiveSafe)
+	if (SentinelLevel() == DegradeLevel::kL1PassiveSafe || (IsGta10US() && sdkVer != 31u))
 		return g_origDirect3DCreate9 ? g_origDirect3DCreate9(sdkVer) : nullptr;
 
 	IDirect3D9 *real = nullptr;

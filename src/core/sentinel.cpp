@@ -26,6 +26,7 @@ std::atomic<uint32_t>     g_level{static_cast<uint32_t>(DegradeLevel::kL2Passthr
 uint32_t                  g_consecutiveFails = 0;
 uint32_t                  g_healthyFrames    = 0;
 DWORD                     g_bootStartMs      = 0;
+bool                      g_bootArmed        = false;
 bool                      g_bootCleared      = false;
 DWORD                     g_lastTdrMs        = 0;
 uint32_t                  g_tdrCount         = 0;
@@ -174,7 +175,11 @@ void SentinelBootBegin()
 	}
 
 	g_level.store(target, std::memory_order_release);
-	WriteStateFile(target > static_cast<uint32_t>(DegradeLevel::kL1PassiveSafe));
+	// Do NOT arm BootInProgress=1 during DllMain before CreateDevice: third-party early crashes or
+	// cancelled launches would falsely blame ModernCore and lock it into L1 Safe-Mode.
+	// BootInProgress is armed when SentinelSetPhase("INIT_D3D11") actually initializes our D3D11 device.
+	if (prevBoot != 0)
+		WriteStateFile(false);
 
 	LogInfo("Env: 1.0US=%d LAA=%d FreeVA=%uMB LocalD3D9=%d Arizona=%d Amazing=%d FLA=%d ModLoader=%d SF=%d Moon=%d OBS=%d -> Level=L%u",
 	        g_env.isGta10US, g_env.isLAA, g_env.initFreeVaMB, g_env.hasLocalD3D9,
@@ -189,7 +194,14 @@ void SentinelSetPhase(const char *phase)
 	if (!phase)
 		return;
 	_snprintf_s(g_phase, sizeof(g_phase), _TRUNCATE, "%s", phase);
-	if (!g_bootCleared)
+	if (strcmp(phase, "INIT_D3D11") == 0 && !g_bootCleared &&
+	    g_level.load(std::memory_order_acquire) > static_cast<uint32_t>(DegradeLevel::kL1PassiveSafe)) {
+		g_bootArmed   = true;
+		g_bootStartMs = GetTickCount();
+		WriteStateFile(true);
+		return;
+	}
+	if (g_bootArmed && !g_bootCleared)
 		WriteStateFile(true);
 }
 
@@ -200,7 +212,8 @@ void SentinelOnHealthyFrame()
 		return;
 	++g_healthyFrames;
 	if (g_healthyFrames >= kHealthyFrameThreshold && (GetTickCount() - g_bootStartMs) >= kHealthyTimeMs) {
-		g_bootCleared = true;
+		g_bootCleared      = true;
+		g_bootArmed        = false;
 		g_consecutiveFails = 0;
 		_snprintf_s(g_phase, sizeof(g_phase), _TRUNCATE, "RUNNING");
 		WritePrivateProfileStringA(nullptr, nullptr, nullptr, StatePath());
@@ -225,7 +238,7 @@ void SentinelStepDown(const char *reason)
 	g_level.store(next, std::memory_order_release);
 	RecordLifecycle(LifecycleEvent::Degrade, cur, next);
 	LogWarn("Degrade L%u -> L%u: %s", cur, next, reason ? reason : "fault");
-	WriteStateFile(!g_bootCleared);
+	WriteStateFile(g_bootArmed && !g_bootCleared);
 	IssueReportNotifyBootOrDegradeAsync("[AUTO-DEGRADE]", reason ? reason : "stepdown");
 }
 
@@ -272,10 +285,11 @@ const EnvInfo &SentinelEnv()
 
 void SentinelShutdown()
 {
-	if (!g_bootCleared) {
+	if (g_bootArmed && !g_bootCleared) {
 		_snprintf_s(g_phase, sizeof(g_phase), _TRUNCATE, "EXIT");
 		WritePrivateProfileStringA(nullptr, nullptr, nullptr, StatePath());
 		DeleteFileA(StatePath());
+		g_bootArmed = false;
 	}
 }
 
