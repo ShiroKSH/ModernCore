@@ -70,7 +70,7 @@ void PackVertRange(uint32_t begin, uint32_t end, void *rawCtx)
 		v.pos[2] = c->verts[i].z;
 		v.packedNormal = c->normals
 			? PackSnorm10(c->normals[i].x, c->normals[i].y, c->normals[i].z)
-			: PackSnorm10(0.0f, 0.0f, 1.0f);
+			: 0u;
 		v.dayCol   = c->dayCols   ? PackRgba(c->dayCols[i])   : 0xFFFFFFFFu;
 		v.nightCol = c->nightCols
 			? PackRgba(c->nightCols[i])
@@ -380,7 +380,7 @@ const CachedGeometry *GeometryCache::PeekCached(const rw::RpGeometry *geom, uint
 	return &cg;
 }
 
-const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpGeometry *geom)
+const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpGeometry *geom, bool allowDayNight)
 {
 	if (!dev || !geom || geom->numVertices <= 0 || geom->numVertices > 65535 ||
 	    !geom->morphTarget || !geom->morphTarget[0].verts || !geom->mesh || geom->mesh->numMeshes == 0) {
@@ -423,7 +423,7 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 		int32_t off = 0;
 		s_extraOff = (SafeReadBytes(reinterpret_cast<const void *>(gta::kExtraVertColPluginOff), &off, 4) && off > 0) ? off : 0;
 	}
-	if (!dnExtMod && s_extraOff > 0) {
+	if (allowDayNight && !dnExtMod && s_extraOff > 0) {
 		const auto *ext = reinterpret_cast<const rw::CDNGeomExtension *>(
 			reinterpret_cast<const uint8_t *>(geom) + s_extraOff);
 		if (ext->dayColTable && ext->nightColTable) {

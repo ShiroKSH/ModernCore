@@ -43,7 +43,7 @@ public:
 	GeometryCache();
 
 	const CachedGeometry *PeekCached(const rw::RpGeometry *geom, uint64_t curFid);
-	const CachedGeometry *GetOrExtract(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpGeometry *geom);
+	const CachedGeometry *GetOrExtract(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpGeometry *geom, bool allowDayNight = true);
 	void                  Evict(const rw::RpGeometry *geom);
 	void                  Clear();
 

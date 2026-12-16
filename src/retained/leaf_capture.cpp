@@ -270,7 +270,7 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 		return false;
 	}
 
-	const CachedGeometry *cg = preCg ? preCg : g_geomCache->GetOrExtract(g_dev, geom);
+	const CachedGeometry *cg = preCg ? preCg : g_geomCache->GetOrExtract(g_dev, geom, isDnPipe);
 	if (!cg || cg->submeshes.size() != geom->mesh->numMeshes) {
 		if (IsDebugSessionActive()) DebugDeepRecordLeafReject(1u);
 		if (IsSimDumpActive())
@@ -320,8 +320,7 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 		FlushLeafCaptureBatch();
 
 	const bool atomicWillBeLit = ((geomFlags & rw::kRpGeomLight) != 0) &&
-	                             (!isBuildingPipe || (geomFlags & rw::kRpGeomPrelit) == 0) &&
-	                             cg->hasNormals;
+	                             (!isBuildingPipe || (geomFlags & rw::kRpGeomPrelit) == 0);
 	RwLightSnap curLights{};
 	uint32_t packedLight = 0u;
 	bool usePackedLight = false;
@@ -427,7 +426,7 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 		item.packedLight  = usePackedLight ? packedLight : 0u;
 
 		uint32_t flags = 0;
-		const bool isLit = useLighting && cg->hasNormals;
+		const bool isLit = useLighting;
 		if (isCarPipe && mat && !FillCarMaterialRetained(g_dev, carEnv, mat, geomFlags, isLit, mCol, flags, item)) {
 			if (IsDebugSessionActive()) DebugDeepRecordLeafReject(7u); draws.resize(startCount); g_dev->RestoreProxyTex0IfDirty(); return false;
 		}
@@ -779,13 +778,14 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 				else if (rcb == gta::kMatFxRenderCB && g_cfg.retainedDynamic && g_origMatFxCb) { matched = true; isMfx = true; }
 				else if (rcb == gta::kDefaultRenderCB && g_origDefaultCb) { matched = true; }
 			}
+			const bool prevFb = g_inAllInOneFallback;
 			if (matched) {
 				const rw::RpGeometry *geom = atomic ? atomic->geometry : nullptr;
 				if (geom && geom->numVertices > 0 && (geom->flags & 0x03000000u) == 0u &&
 				    (geom->flags & (rw::kRpGeomPrelit | rw::kRpGeomNormals)) != 0u &&
 				    geom->mesh && geom->mesh->numMeshes > 0 && (isBld || isCar || isMfx || !atomic->pipeline || atomic->pipeline->pluginId == 0u)) {
 					if (TryCaptureSeh(atomic, geom->flags, isDn, isBld, isCar, isMfx)) return 1;
-					const bool prevFb = g_inAllInOneFallback; g_inAllInOneFallback = true;
+					g_inAllInOneFallback = true;
 					const int32_t r = g_origAllInOneNode(self, params);
 					g_inAllInOneFallback = prevFb; return r;
 				}
@@ -793,8 +793,10 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 			} else {
 				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(3u);
 				FlushLeafCaptureIfTransparent(); ScopedPassthroughMotion pm; pm.TrackAtomicIf(atomic, !isCarPid);
-				return g_origAllInOneNode(self, params);
 			}
+			g_inAllInOneFallback = true;
+			const int32_t r = g_origAllInOneNode(self, params);
+			g_inAllInOneFallback = prevFb; return r;
 		}
 	}
 	return g_origAllInOneNode(self, params);

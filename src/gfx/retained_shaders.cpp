@@ -150,10 +150,9 @@ VsOut VsRetainedRigid(RigidVsIn inp)
 	bool needNorm = isLit || ((d.flags & (128u | 131072u)) != 0u);
 	if (needNorm) {
 		float3 nL = UnpackSnorm10(inp.packNorm);
-		nW = normalize(float3(
-			dot(nL, d.worldRow0.xyz),
-			dot(nL, d.worldRow1.xyz),
-			dot(nL, d.worldRow2.xyz)) + float3(0, 0, 1e-6f));
+		float3 nT = float3(dot(nL, d.worldRow0.xyz), dot(nL, d.worldRow1.xyz), dot(nL, d.worldRow2.xyz));
+		float n2 = dot(nT, nT);
+		nW = (n2 > 1e-8f) ? (nT * rsqrt(n2)) : float3(0.0f, 0.0f, 0.0f);
 	}
 	// Camera-relative position BEFORE matrix dot products: avoids float32 catastrophic cancellation
 	// at large GTA world coordinates (|posW| ~ 2500-4000m) -> ~0.002mm depth precision @ 10m!
@@ -188,8 +187,9 @@ VsOut VsRetainedRigid(RigidVsIn inp)
 		float dProp = (d.flags & 512u) ? f16tof32(d.envPack.w & 0xFFFFu) : 1.0f, aProp = (d.flags & 512u) ? f16tof32(d.envPack.w >> 16u) : 1.0f;
 		float3 aCol = ambientColor.rgb, sCol = sunColor.rgb;
 		if (d.flags & 262144u) { float4 pl = UnpackRgba8(d.sortOrder) * 2.0f; aCol = pl.rgb; sCol *= pl.a; }
-		float3 lit = aCol * aProp + sCol * (dProp * ndotl) + prelitAdd, extraPrelit = float3(0.0f, 0.0f, 0.0f);
+		float3 lit = aCol * aProp + sCol * (dProp * ndotl), extraPrelit = prelitAdd;
 		if (d.flags & 256u) {
+			lit += prelitAdd; extraPrelit = float3(0.0f, 0.0f, 0.0f);
 			float3 l1Dir = normalize(lDir + float3(0, 0, 1e-6f));
 			float ndotl1 = max(dot(nW, l1Dir), 0.0f);
 			lit += dProp * (0.25f * ndotl1);
@@ -285,7 +285,8 @@ VsOutOpaque VsRetainedMergedOpaque(MergedVsIn inp)
 	bool isLit = (d.flags & 4u) != 0u;
 	if (isLit) {
 		float3 nL = UnpackSnorm10(v0.w);
-		nW = normalize(float3(dot(nL, d.worldRow0.xyz), dot(nL, d.worldRow1.xyz), dot(nL, d.worldRow2.xyz)) + float3(0, 0, 1e-6f));
+		float3 nT = float3(dot(nL, d.worldRow0.xyz), dot(nL, d.worldRow1.xyz), dot(nL, d.worldRow2.xyz));
+		float n2 = dot(nT, nT); nW = (n2 > 1e-8f) ? (nT * rsqrt(n2)) : float3(0.0f, 0.0f, 0.0f);
 	}
 	float3 posL   = asfloat(v0.xyz);
 	float3 objRel = float3(d.worldRow0.w, d.worldRow1.w, d.worldRow2.w) - camPosDn.xyz;
@@ -303,7 +304,7 @@ VsOutOpaque VsRetainedMergedOpaque(MergedVsIn inp)
 		float3 prelitAdd = (d.flags & 32u) ? vCol.rgb : float3(0.0f, 0.0f, 0.0f);
 		float dProp = (d.flags & 512u) ? f16tof32(d.envPack.w & 0xFFFFu) : 1.0f, aProp = (d.flags & 512u) ? f16tof32(d.envPack.w >> 16u) : 1.0f;
 		float3 aCol = ambientColor.rgb, sCol = sunColor.rgb; if (d.flags & 262144u) { float4 pl = UnpackRgba8(d.sortOrder) * 2.0f; aCol = pl.rgb; sCol *= pl.a; }
-		o.color = float4(saturate(mCol.rgb * (aCol * aProp + sCol * (dProp * ndotl) + prelitAdd)), mCol.a);
+		o.color = float4(saturate(mCol.rgb * (aCol * aProp + sCol * (dProp * ndotl)) + prelitAdd), mCol.a);
 	} else {
 		o.color = float4(saturate(vCol.rgb * mCol.rgb), vCol.a * mCol.a);
 	}
