@@ -722,6 +722,7 @@ SRWLOCK           g_sampFontLock   = SRWLOCK_INIT;
 SampWorldFontSpec g_sampWorldFont{};
 int32_t           g_lastMainFontH  = 0;
 uint32_t          g_lastMainFontW  = 0;
+uint32_t          g_lastMainFontCnt = 0;
 wchar_t           g_lastMainFace[32] = {};
 thread_local int  g_sampFontCreateDepth = 0;
 
@@ -787,16 +788,18 @@ void ObserveSampFontCreate(int32_t height, uint32_t width, uint32_t weight, uint
                            BOOL italic, BYTE charSet, BYTE quality, BYTE pitchAndFamily,
                            const wchar_t *faceW, const char *faceAForLog)
 {
-	// SA-MP CFonts::Reset() (0.3.7-R1..R5, 0.3DL) creates 4 back-to-back fonts:
+	// SA-MP CFonts::Reset() (0.3.7-R1..R5, 0.3DL) creates 4 back-to-back ANTIALIASED_QUALITY fonts:
 	// m_pFont (H), m_pShadow (H), m_pLittleFont (H-2), m_pLittleShadow (H-2).
-	// Both CPlayerTags::DrawLabel (nametags) and CText3DLabels::Draw (3D labels) use m_pLittleFont!
+	// Requiring quality==ANTIALIASED_QUALITY and two H calls before H-2 prevents CreateObjectMaterialText
+	// (quality==DEFAULT_QUALITY, single font per billboard) from ever overwriting g_sampWorldFont.
 	if (width != 0u || height < 4 || height > 48 || mipLevels != 1u ||
-	    charSet == SYMBOL_CHARSET || !faceW || faceW[0] == L'\0' || _wcsnicmp(faceW, L"GTAWEAP", 7) == 0) {
+	    quality != ANTIALIASED_QUALITY || charSet == SYMBOL_CHARSET ||
+	    !faceW || faceW[0] == L'\0' || _wcsnicmp(faceW, L"GTAWEAP", 7) == 0) {
 		return;
 	}
 	bool captured = false;
 	AcquireSRWLockExclusive(&g_sampFontLock);
-	if (g_lastMainFontH == height + 2 && g_lastMainFontW == weight &&
+	if (g_lastMainFontCnt >= 2u && g_lastMainFontH == height + 2 && g_lastMainFontW == weight &&
 	    _wcsicmp(g_lastMainFace, faceW) == 0) {
 		g_sampWorldFont.lfHeight       = height;
 		g_sampWorldFont.weight         = weight;
@@ -806,11 +809,16 @@ void ObserveSampFontCreate(int32_t height, uint32_t width, uint32_t weight, uint
 		g_sampWorldFont.pitchAndFamily = pitchAndFamily;
 		wcsncpy_s(g_sampWorldFont.faceName, faceW, _TRUNCATE);
 		++g_sampWorldFont.generation;
-		g_lastMainFontH = 0; // ignore the 4th m_pLittleShadow call right after m_pLittleFont
+		g_lastMainFontH   = 0; // ignore the 4th m_pLittleShadow call right after m_pLittleFont
+		g_lastMainFontCnt = 0;
 		captured = true;
+	} else if (g_lastMainFontH == height && g_lastMainFontW == weight &&
+	           _wcsicmp(g_lastMainFace, faceW) == 0) {
+		++g_lastMainFontCnt;
 	} else {
-		g_lastMainFontH = height;
-		g_lastMainFontW = weight;
+		g_lastMainFontH   = height;
+		g_lastMainFontW   = weight;
+		g_lastMainFontCnt = 1u;
 		wcsncpy_s(g_lastMainFace, faceW, _TRUNCATE);
 	}
 	ReleaseSRWLockExclusive(&g_sampFontLock);
