@@ -167,10 +167,8 @@ private:
 	bool                    m_legacySwapChain     = false;
 	bool                    m_unsupportedHw       = false;
 	bool                    m_hasWaitableLatency  = false;
-	bool                    m_doNotWaitSupported  = true;
-	bool                    m_hasDeferredReplayBb = false;
 	bool                    m_lastPresentDirectBb = false;
-	HANDLE                  m_latencyEvent        = nullptr;
+	float                   m_presPaceDelayMs     = 0.0f;
 	ID3D11Texture2D        *m_rbStaging           = nullptr;
 	UINT                    m_rbW                 = 0;
 	UINT                    m_rbH                 = 0;
@@ -356,7 +354,6 @@ private:
 	mutable uint32_t          m_paceDepthState             = 0u;
 	mutable uint32_t          m_paceHoldFrames             = 0u;
 	mutable uint32_t          m_wsdCooldownFrames          = 0u;
-	uint8_t                   m_wsdStreak                  = 0u;
 	ID3D11Query              *m_gpuPaceEv[kGpuPaceSlots]   = {};
 	uint64_t                  m_gpuPaceIssuedSeq           = 0;
 	uint64_t                  m_gpuPaceCompletedSeq        = 0;

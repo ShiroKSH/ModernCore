@@ -199,24 +199,32 @@ bool D3D11Presenter::ExecuteDecoupledReplay(bool sleepIfIdle)
 	if (m_replaySlot < 0 || !m_replayColorSrv || !m_replayMainRtv)
 		return false;
 
-	if (m_hasDeferredReplayBb) {
-		PresentBackbuffer(nullptr, true);
-		return !m_hasDeferredReplayBb;
-	}
-
 	const uint32_t cap = GetMaxFps();
-	if (cap > 0u && !WaitForPresentSlot(cap, true))
-		return false;
+	if (cap > 0u) {
+		m_presPaceDelayMs = 0.0f;
+		if (!WaitForPresentSlot(cap, true))
+			return false;
+	} else if (sleepIfIdle && m_presPaceDelayMs >= 0.30f && m_lastPresentQpc > 0 && m_paceTimer) {
+		// Pre-render Present-cadence sleep on Optimus/Present-bound GPUs: wakes immediately on NEW_SIM,
+		// keeps RawInput camera fresh (<0.5ms before Present), and avoids blocking inside Present().
+		LARGE_INTEGER nowP{};
+		QueryPerformanceCounter(&nowP);
+		const int64_t targetQpc = m_lastPresentQpc + static_cast<int64_t>(static_cast<double>(m_presPaceDelayMs) * static_cast<double>(m_qpcFreq) / 1000.0);
+		const int64_t remQpc = targetQpc - nowP.QuadPart;
+		if (remQpc > (m_qpcFreq * 3LL) / 10000LL) {
+			const int64_t wait100ns = (remQpc * 10000000LL) / m_qpcFreq;
+			LARGE_INTEGER due{}; due.QuadPart = -wait100ns;
+			SetWaitableTimer(m_paceTimer, &due, 0, nullptr, nullptr, FALSE);
+			HANDLE hs[2] = { m_evWake, m_paceTimer };
+			if (WaitForMultipleObjects(2, hs, FALSE, 16) == WAIT_OBJECT_0 ||
+			    m_hasPendingWork.load(std::memory_order_acquire) || m_stop.load(std::memory_order_acquire))
+				return false;
+		}
+	}
 	// Adaptive GPU pipeline depth: 1-in-flight when GPU-bound (cuts queue lag 50% at 1440p/AO), 3-4 on >=1000-2000 FPS GPUs.
 	if (sleepIfIdle) {
 		const float fps = m_measuredRenderFps.load(std::memory_order_relaxed);
 		if (!ShouldBypassGpuPaceQuery(cap, fps) && !WaitForGpuPaceSlot(ComputeGpuPaceDepth(cap, fps), true))
-			return false;
-	}
-	if (m_latencyEvent) {
-		HANDLE hs[2] = { m_evWake, m_latencyEvent };
-		const DWORD wr = WaitForMultipleObjects(2, hs, FALSE, 8);
-		if (wr == WAIT_OBJECT_0 || wr == WAIT_TIMEOUT)
 			return false;
 	}
 	LARGE_INTEGER now{};
@@ -278,11 +286,8 @@ bool D3D11Presenter::ExecuteDecoupledReplay(bool sleepIfIdle)
 			m_localWsdBatch = 0u;
 		}
 	}
-	HANDLE savedLat = m_latencyEvent;
-	m_latencyEvent = nullptr;
 	const int64_t prevPresQpc = m_lastPresentQpc;
 	PresentBackbuffer(onBb ? nullptr : m_replayColorSrv, true, doRepTs);
-	m_latencyEvent = savedLat;
 	if (m_lastPresentQpc != prevPresQpc && m_lastPresentQpc > now.QuadPart) {
 		const float totMs = (std::min)(static_cast<float>(static_cast<double>(m_lastPresentQpc - now.QuadPart) * m_qpcToMs), 12.0f);
 		if (isFirstRep) m_localEmaRep1Ms   = (m_localEmaRep1Ms   <= 0.0f) ? totMs : (m_localEmaRep1Ms   * 0.8f + totMs * 0.2f);
@@ -311,32 +316,24 @@ HRESULT D3D11Presenter::PresentSwapChain(UINT flags, bool fromReplay, bool recor
 		}
 	}
 
-	// Skip DO_NOT_WAIT on virtual GPUs and in True Exclusive Fullscreen (FSE vblank ownership contention drops Replay frames into WSD lockstep).
 	const bool isFsPres = m_isExclusiveFs.load(std::memory_order_acquire);
-	const bool tryDoNotWait = fromReplay && m_doNotWaitSupported && !IsVirtualGpu() && !isFsPres;
 	LARGE_INTEGER tp0{}, tp1{};
 	QueryPerformanceCounter(&tp0);
 	m_inPresent.store(true, std::memory_order_release);
-	HRESULT hr = m_swapChain->Present((isFsPres && !g_cfg.allowTearing) ? 1u : 0u, tryDoNotWait ? (flags | DXGI_PRESENT_DO_NOT_WAIT) : flags);
+	HRESULT hr = m_swapChain->Present((isFsPres && !g_cfg.allowTearing) ? 1u : 0u, flags);
 	if (hr == DXGI_ERROR_INVALID_CALL) {
 		const bool isFs = m_isExclusiveFs.load(std::memory_order_acquire);
-		if (tryDoNotWait && !isFs && (flags & DXGI_PRESENT_ALLOW_TEARING) == 0u) {
-			m_doNotWaitSupported = false;
-			LogInfo("D3D11Presenter: DXGI_PRESENT_DO_NOT_WAIT unsupported with flags=0x%X -> standard Present", flags);
-			hr = m_swapChain->Present(0, flags);
-		} else {
-			if (isFs) m_fseSyncDue.store(true, std::memory_order_release);
-			if (flags & DXGI_PRESENT_ALLOW_TEARING) m_noTearFrames.store(3, std::memory_order_release);
-			Diag().dxgiErr.fetch_add(1u, std::memory_order_relaxed);
-			static uint32_t s_presWarn = 0u;
-			if (s_presWarn < 8u) {
-				++s_presWarn;
-				LogWarn("D3D11Presenter: Present(flags=0x%X, dnw=%d) INVALID_CALL%s",
-				        flags, tryDoNotWait ? 1 : 0, (flags != 0u || tryDoNotWait) ? " -> fallback Present(0,0)" : " -> sync FSE");
-			}
-			if (flags != 0u || tryDoNotWait)
-				hr = m_swapChain->Present(0, 0);
+		if (isFs) m_fseSyncDue.store(true, std::memory_order_release);
+		if (flags & DXGI_PRESENT_ALLOW_TEARING) m_noTearFrames.store(3, std::memory_order_release);
+		Diag().dxgiErr.fetch_add(1u, std::memory_order_relaxed);
+		static uint32_t s_presWarn = 0u;
+		if (s_presWarn < 8u) {
+			++s_presWarn;
+			LogWarn("D3D11Presenter: Present(flags=0x%X) INVALID_CALL%s",
+			        flags, (flags != 0u) ? " -> fallback Present(0,0)" : " -> sync FSE");
 		}
+		if (flags != 0u)
+			hr = m_swapChain->Present(0, 0);
 	}
 	if (m_isExclusiveFs.load(std::memory_order_acquire)) {
 		if (hr == DXGI_STATUS_OCCLUDED) {
@@ -351,24 +348,15 @@ HRESULT D3D11Presenter::PresentSwapChain(UINT flags, bool fromReplay, bool recor
 			}
 		}
 	}
-	const bool isWsd = (tryDoNotWait && hr == DXGI_ERROR_WAS_STILL_DRAWING);
-	if (isWsd) {
-		++m_localWsdBatch;
-		const bool hasCefWsd = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
-		if (hasCefWsd || ++m_wsdStreak >= 2u) { m_paceDepthState = 1u; m_paceHoldFrames = 0u; m_wsdCooldownFrames = 128u; }
-		if (IsDebugSessionActive())
-			DebugSessionRecordRenderFrame(fromReplay, 0.0f, 0.0f, -1.0f, 0.0f, true, m_lastCmdBytes);
-		// Flush the pre-Present pace fence so WaitForGpuPaceSlot never waits on an unflushed query after a WSD drop.
-		if (paceRecorded && m_ctx) m_ctx->Flush();
-	} else if (fromReplay) { m_wsdStreak = 0u; }
 	m_inPresent.store(false, std::memory_order_release);
-	if (isWsd) {
-		if (paceRecorded) WaitForGpuPaceSlot(1u, true);
-		else              SwitchToThread();
-	}
 	QueryPerformanceCounter(&tp1);
 	outEndQpc = tp1.QuadPart;
 	outPresMs = static_cast<float>(static_cast<double>(tp1.QuadPart - tp0.QuadPart) * m_qpcToMs);
+	const bool hasCefPres = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
+	if (hasCefPres && fromReplay && outPresMs >= 4.0f) {
+		m_paceDepthState = 1u; m_paceHoldFrames = 0u; m_wsdCooldownFrames = 128u;
+	}
+	(void)paceRecorded;
 	return hr;
 }
 

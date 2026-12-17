@@ -162,7 +162,6 @@ void D3D11Presenter::Shutdown()
 	ReleaseSRWLockExclusive(&m_cursorLock);
 	ReleaseBackbuffer();
 	if (m_rbStaging)    { m_rbStaging->Release(); m_rbStaging = nullptr; }
-	if (m_latencyEvent) { CloseHandle(m_latencyEvent); m_latencyEvent = nullptr; }
 	if (m_swapChain) {
 		BOOL fs = FALSE;
 		if (SUCCEEDED(m_swapChain->GetFullscreenState(&fs, nullptr)) && fs) m_swapChain->SetFullscreenState(FALSE, nullptr);
@@ -221,7 +220,6 @@ bool D3D11Presenter::CreateSwapChainAndBackbuffer(UINT w, UINT h)
 	}
 	m_swapChainHasTearing = (scFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
 	m_hasWaitableLatency  = false;
-	m_latencyEvent        = nullptr;
 
 	// Must be called AFTER CreateSwapChainForHwnd on both factories to block DXGI Alt+Enter hijack.
 	m_factory->MakeWindowAssociation(m_hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
@@ -410,7 +408,7 @@ void D3D11Presenter::AcquireBackbuffer()
 	if (SUCCEEDED(m_swapChain->GetBuffer(0, IID_PPV_ARGS(&m_bbTex))) && m_bbTex)
 		m_dev->CreateRenderTargetView(m_bbTex, nullptr, &m_bbRtv);
 	m_replayMatchSwap     = false;
-	m_hasDeferredReplayBb = false;
+	m_presPaceDelayMs     = 0.0f;
 	m_gpuPaceCompletedSeq = m_gpuPaceIssuedSeq;
 }
 
@@ -556,92 +554,90 @@ void D3D11Presenter::PresentBackbuffer(ID3D11ShaderResourceView *colorSrv, bool 
 		return;
 	}
 
-	const bool retryingDeferred = fromReplay && m_hasDeferredReplayBb;
-	if (!retryingDeferred) { m_lastPresentDirectBb = (colorSrv == nullptr);
-		// When colorSrv == nullptr, Execute() already rendered directly into m_bbRtv (zero 1080p CopyResource!).
-		if (colorSrv) {
-			if (ID3D11ShaderResourceView *resSrv = m_exec.LastResolvedMainSrv()) colorSrv = resSrv;
-			const bool gammaActive = m_gammaActive.load(std::memory_order_acquire);
-			if (gammaActive) SyncGammaLutOnRenderThread();
-			bool copied = false;
-			if (m_bbTex && colorSrv == m_replayColorSrv && m_replayColorTex && m_replayMatchSwap) {
-				if (gammaActive) m_exec.BlitToBackbuffer(m_bbRtv, m_swapW, m_swapH, colorSrv, true, true);
-				else             m_ctx->CopyResource(m_bbTex, m_replayColorTex);
-				copied = true;
-			} else if (m_bbTex) {
-				ID3D11Resource *srcRes = nullptr;
-				colorSrv->GetResource(&srcRes);
-				if (srcRes) {
-					ID3D11Texture2D *srcTex = nullptr;
-					if (SUCCEEDED(srcRes->QueryInterface(IID_PPV_ARGS(&srcTex))) && srcTex) {
-						D3D11_TEXTURE2D_DESC td{};
-						srcTex->GetDesc(&td);
-						const bool exact1to1 = (td.Width == m_swapW && td.Height == m_swapH && td.Format == DXGI_FORMAT_B8G8R8A8_UNORM && td.MipLevels == 1u && td.ArraySize == 1u);
-						if (!gammaActive && exact1to1) {
-							if (td.SampleDesc.Count > 1u) m_ctx->ResolveSubresource(m_bbTex, 0, srcTex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
-							else                          m_ctx->CopyResource(m_bbTex, srcTex);
-							copied = true;
-						} else if (td.SampleDesc.Count > 1u && td.Format == DXGI_FORMAT_B8G8R8A8_UNORM) {
-							if (!m_msaaResolveTex || m_msaaResolveW != td.Width || m_msaaResolveH != td.Height) {
-								if (m_msaaResolveSrv) { m_msaaResolveSrv->Release(); m_msaaResolveSrv = nullptr; }
-								if (m_msaaResolveTex) { m_msaaResolveTex->Release(); m_msaaResolveTex = nullptr; }
-								D3D11_TEXTURE2D_DESC rtd{ td.Width, td.Height, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-								if (SUCCEEDED(m_dev->CreateTexture2D(&rtd, nullptr, &m_msaaResolveTex)) && m_msaaResolveTex) {
-									m_dev->CreateShaderResourceView(m_msaaResolveTex, nullptr, &m_msaaResolveSrv);
-									m_msaaResolveW = td.Width; m_msaaResolveH = td.Height;
-								}
+	m_lastPresentDirectBb = (colorSrv == nullptr);
+	// When colorSrv == nullptr, Execute() already rendered directly into m_bbRtv (zero 1080p CopyResource!).
+	if (colorSrv) {
+		if (ID3D11ShaderResourceView *resSrv = m_exec.LastResolvedMainSrv()) colorSrv = resSrv;
+		const bool gammaActive = m_gammaActive.load(std::memory_order_acquire);
+		if (gammaActive) SyncGammaLutOnRenderThread();
+		bool copied = false;
+		if (m_bbTex && colorSrv == m_replayColorSrv && m_replayColorTex && m_replayMatchSwap) {
+			if (gammaActive) m_exec.BlitToBackbuffer(m_bbRtv, m_swapW, m_swapH, colorSrv, true, true);
+			else             m_ctx->CopyResource(m_bbTex, m_replayColorTex);
+			copied = true;
+		} else if (m_bbTex) {
+			ID3D11Resource *srcRes = nullptr;
+			colorSrv->GetResource(&srcRes);
+			if (srcRes) {
+				ID3D11Texture2D *srcTex = nullptr;
+				if (SUCCEEDED(srcRes->QueryInterface(IID_PPV_ARGS(&srcTex))) && srcTex) {
+					D3D11_TEXTURE2D_DESC td{};
+					srcTex->GetDesc(&td);
+					const bool exact1to1 = (td.Width == m_swapW && td.Height == m_swapH && td.Format == DXGI_FORMAT_B8G8R8A8_UNORM && td.MipLevels == 1u && td.ArraySize == 1u);
+					if (!gammaActive && exact1to1) {
+						if (td.SampleDesc.Count > 1u) m_ctx->ResolveSubresource(m_bbTex, 0, srcTex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+						else                          m_ctx->CopyResource(m_bbTex, srcTex);
+						copied = true;
+					} else if (td.SampleDesc.Count > 1u && td.Format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+						if (!m_msaaResolveTex || m_msaaResolveW != td.Width || m_msaaResolveH != td.Height) {
+							if (m_msaaResolveSrv) { m_msaaResolveSrv->Release(); m_msaaResolveSrv = nullptr; }
+							if (m_msaaResolveTex) { m_msaaResolveTex->Release(); m_msaaResolveTex = nullptr; }
+							D3D11_TEXTURE2D_DESC rtd{ td.Width, td.Height, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+							if (SUCCEEDED(m_dev->CreateTexture2D(&rtd, nullptr, &m_msaaResolveTex)) && m_msaaResolveTex) {
+								m_dev->CreateShaderResourceView(m_msaaResolveTex, nullptr, &m_msaaResolveSrv);
+								m_msaaResolveW = td.Width; m_msaaResolveH = td.Height;
 							}
-							if (m_msaaResolveTex && m_msaaResolveSrv) {
-								m_ctx->ResolveSubresource(m_msaaResolveTex, 0, srcTex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
-								m_exec.BlitToBackbuffer(m_bbRtv, m_swapW, m_swapH, m_msaaResolveSrv, gammaActive, td.Width == m_swapW && td.Height == m_swapH);
-								copied = true;
-							}
-						} else if (gammaActive && exact1to1 && td.SampleDesc.Count == 1u) {
-							m_exec.BlitToBackbuffer(m_bbRtv, m_swapW, m_swapH, colorSrv, true, true);
+						}
+						if (m_msaaResolveTex && m_msaaResolveSrv) {
+							m_ctx->ResolveSubresource(m_msaaResolveTex, 0, srcTex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+							m_exec.BlitToBackbuffer(m_bbRtv, m_swapW, m_swapH, m_msaaResolveSrv, gammaActive, td.Width == m_swapW && td.Height == m_swapH);
 							copied = true;
 						}
-						srcTex->Release();
+					} else if (gammaActive && exact1to1 && td.SampleDesc.Count == 1u) {
+						m_exec.BlitToBackbuffer(m_bbRtv, m_swapW, m_swapH, colorSrv, true, true);
+						copied = true;
 					}
-					srcRes->Release();
+					srcTex->Release();
 				}
+				srcRes->Release();
 			}
-			if (!copied)
-				m_exec.BlitToBackbuffer(m_bbRtv, m_swapW, m_swapH, colorSrv, gammaActive, false);
 		}
-		if (m_overlayFn && (UiIsHudVisible() || UiIsMenuOpen() || UiIsDebugHud()))
-			m_overlayFn(m_dev, m_ctx, m_bbRtv, m_swapW, m_swapH);
-		if (m_cursorVis.load(std::memory_order_acquire)) {
-			// In windowed/borderless Flip-Model, Windows already draws the native hardware OS cursor when
-			// CURSOR_SHOWING is set; throttle GetCursorInfo Win32 syscall to ~60 Hz on 1000 Hz RenderThread.
-			const uint64_t nowMs = GetTickCount64();
-			if (nowMs - m_lastCursorCheckMs >= 16ull) {
-				m_lastCursorCheckMs = nowMs;
-				CURSORINFO ci{};
-				ci.cbSize = sizeof(ci);
-				m_cachedOsCursor = GetCursorInfo(&ci) && ((ci.flags & CURSOR_SHOWING) != 0) && (ci.hCursor != nullptr);
-			}
-			if (!m_cachedOsCursor) {
-				ID3D11ShaderResourceView *cSrv = nullptr;
-				UINT cw = 0, ch = 0;
-				int hx = 0, hy = 0;
-				AcquireSRWLockShared(&m_cursorLock);
-				cSrv = m_cursorSrv;
-				if (cSrv) cSrv->AddRef();
-				cw = m_cursorW; ch = m_cursorH;
-				hx = m_cursorHotX; hy = m_cursorHotY;
-				ReleaseSRWLockShared(&m_cursorLock);
-				if (cSrv && cw > 0 && ch > 0) {
-					int cx = m_cursorX.load(std::memory_order_relaxed);
-					int cy = m_cursorY.load(std::memory_order_relaxed);
-					POINT pt{};
-					if (m_hwnd && GetCursorPos(&pt) && ScreenToClient(m_hwnd, &pt)) {
-						cx = pt.x;
-						cy = pt.y;
-					}
-					m_exec.BlitCursorOverlay(m_bbRtv, m_swapW, m_swapH, cSrv, cx - hx, cy - hy, cw, ch);
+		if (!copied)
+			m_exec.BlitToBackbuffer(m_bbRtv, m_swapW, m_swapH, colorSrv, gammaActive, false);
+	}
+	if (m_overlayFn && (UiIsHudVisible() || UiIsMenuOpen() || UiIsDebugHud()))
+		m_overlayFn(m_dev, m_ctx, m_bbRtv, m_swapW, m_swapH);
+	if (m_cursorVis.load(std::memory_order_acquire)) {
+		// In windowed/borderless Flip-Model, Windows already draws the native hardware OS cursor when
+		// CURSOR_SHOWING is set; throttle GetCursorInfo Win32 syscall to ~60 Hz on 1000 Hz RenderThread.
+		const uint64_t nowMs = GetTickCount64();
+		if (nowMs - m_lastCursorCheckMs >= 16ull) {
+			m_lastCursorCheckMs = nowMs;
+			CURSORINFO ci{};
+			ci.cbSize = sizeof(ci);
+			m_cachedOsCursor = GetCursorInfo(&ci) && ((ci.flags & CURSOR_SHOWING) != 0) && (ci.hCursor != nullptr);
+		}
+		if (!m_cachedOsCursor) {
+			ID3D11ShaderResourceView *cSrv = nullptr;
+			UINT cw = 0, ch = 0;
+			int hx = 0, hy = 0;
+			AcquireSRWLockShared(&m_cursorLock);
+			cSrv = m_cursorSrv;
+			if (cSrv) cSrv->AddRef();
+			cw = m_cursorW; ch = m_cursorH;
+			hx = m_cursorHotX; hy = m_cursorHotY;
+			ReleaseSRWLockShared(&m_cursorLock);
+			if (cSrv && cw > 0 && ch > 0) {
+				int cx = m_cursorX.load(std::memory_order_relaxed);
+				int cy = m_cursorY.load(std::memory_order_relaxed);
+				POINT pt{};
+				if (m_hwnd && GetCursorPos(&pt) && ScreenToClient(m_hwnd, &pt)) {
+					cx = pt.x;
+					cy = pt.y;
 				}
-				if (cSrv) cSrv->Release();
+				m_exec.BlitCursorOverlay(m_bbRtv, m_swapW, m_swapH, cSrv, cx - hx, cy - hy, cw, ch);
 			}
+			if (cSrv) cSrv->Release();
 		}
 	}
 	if (endRepTs && m_ctx && m_repTsEnd[m_repTsWriteIdx] && m_repTsDisjoint[m_repTsWriteIdx]) {
@@ -660,18 +656,17 @@ void D3D11Presenter::PresentBackbuffer(ID3D11ShaderResourceView *colorSrv, bool 
 	         m_cachedFocused && !m_focusInvalidated.load(std::memory_order_acquire) && needTear)
 		flags = DXGI_PRESENT_ALLOW_TEARING;
 
-	if (m_latencyEvent)
-		WaitForSingleObject(m_latencyEvent, 16);
-
 	float presMs = 0.0f;
 	int64_t endQpc = 0;
-	const HRESULT hr = PresentSwapChain(flags, fromReplay && (noTear == 0), !retryingDeferred, presMs, endQpc);
-	if (hr == DXGI_ERROR_WAS_STILL_DRAWING && fromReplay) {
-		// Never hold & re-present a stale camera backbuffer; drop and let next Replay sample fresh 1000 Hz RawInput.
-		m_hasDeferredReplayBb = false;
-		return;
+	const HRESULT hr = PresentSwapChain(flags, fromReplay && (noTear == 0), true, presMs, endQpc);
+	if (curCap != 0u) {
+		m_presPaceDelayMs = 0.0f;
+	} else if (fromReplay && noTear == 0) {
+		if (presMs > 0.65f)
+			m_presPaceDelayMs = (std::min)(15.0f, m_presPaceDelayMs + (std::min)(2.0f, (presMs - 0.40f) * 0.45f));
+		else if (presMs < 0.22f && m_presPaceDelayMs > 0.0f)
+			m_presPaceDelayMs = (m_presPaceDelayMs > 0.20f) ? (m_presPaceDelayMs * 0.85f - 0.05f) : 0.0f;
 	}
-	m_hasDeferredReplayBb = false;
 	m_localEmaPresMs = (m_localEmaPresMs <= 0.0f) ? presMs : (m_localEmaPresMs * 0.9f + presMs * 0.1f);
 	++m_localPresentBatch;
 	if (!fromReplay || m_localPresentBatch >= 64u) {
@@ -694,7 +689,6 @@ void D3D11Presenter::PresentBackbuffer(ID3D11ShaderResourceView *colorSrv, bool 
 
 void D3D11Presenter::ReleaseReplaySlot()
 {
-	m_hasDeferredReplayBb = false;
 	if (m_replaySlot < 0)
 		return;
 	// Clear cached replay SRV/buffer pointers BEFORE releasing retained COM refs (zero UAF).

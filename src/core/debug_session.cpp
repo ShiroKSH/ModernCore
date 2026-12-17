@@ -834,9 +834,13 @@ void DebugSessionRecordRenderFrame(bool isReplay, float frameDtMs, float execMs,
 		return;
 	AcquireSRWLockExclusive(&g_lock);
 	if (g_debugSessionActive.load(std::memory_order_relaxed)) {
+		if (wsd) {
+			++g_sess.wsdCount;
+			ReleaseSRWLockExclusive(&g_lock);
+			return;
+		}
 		if (isReplay) ++g_sess.repFrames;
 		else          ++g_sess.simFrames;
-		if (wsd)      ++g_sess.wsdCount;
 		if (frameDtMs > 0.0f) HistAdd(g_sess.hRenderDt, frameDtMs, kRenderDtEdges);
 		if (presMs >= 0.0f)   HistAdd(g_sess.hPresentMs, presMs, kPresentEdges);
 		if (isReplay) HistAdd(g_sess.hRepExecMs, execMs, kRepExecEdges);
