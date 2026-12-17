@@ -352,6 +352,7 @@ private:
 	mutable uint32_t          m_paceDepthState             = 0u;
 	mutable uint32_t          m_paceHoldFrames             = 0u;
 	mutable uint32_t          m_wsdCooldownFrames          = 0u;
+	uint8_t                   m_wsdStreak                  = 0u;
 	ID3D11Query              *m_gpuPaceEv[kGpuPaceSlots]   = {};
 	uint64_t                  m_gpuPaceIssuedSeq           = 0;
 	uint64_t                  m_gpuPaceCompletedSeq        = 0;

@@ -130,8 +130,7 @@ void __cdecl hkHudDraw()
 }
 
 rw::RwV3d g_corWorldPos{};
-float     g_corScaleX = 0.0f;
-float     g_corScaleY = 0.0f;
+float     g_corScaleX = 0.0f, g_corScaleY = 0.0f, g_corScreenZ = 0.0f;
 bool      g_corValid  = false;
 
 void __fastcall hkVehDoHeadLightBeam(void *veh, void *edx, int dummy, void *mat, uint8_t isRight)
@@ -223,10 +222,10 @@ uint32_t ResolveCoronaMotionIdSeh(const rw::RwV3d &worldPos)
 					base = reinterpret_cast<const uint8_t *>(ptrPlus38 - 0x38u);
 			}
 			if (code[5] == 0xC7u && code[6] == 0x44u && code[7] == 0x24u && code[8] == 0x58u) {
-				uint32_t cnt = 0;
-				memcpy(&cnt, code + 9, 4);
-				if (cnt >= 1u)
-					maxCoronas = (cnt <= 1024u) ? cnt : 1024u;
+				uint32_t cnt = 0; memcpy(&cnt, code + 9, 4);
+				if (cnt >= 1u) maxCoronas = (cnt <= 1024u) ? cnt : 1024u;
+			} else if (base != reinterpret_cast<const uint8_t *>(gta::kCoronasArray)) {
+				maxCoronas = 512u; // Limit adjuster relocated aCoronas with non-standard count opcode
 			}
 			s_corBase = base;
 			s_corMax  = maxCoronas;
@@ -266,7 +265,7 @@ uint32_t ResolveCoronaMotionIdSeh(const rw::RwV3d &worldPos)
 		const void *bestEnt = nullptr;
 		uint32_t bestId = 0u;
 		float bestPos[3]{};
-		float bestD2 = 4.0f; // <= 2.0 m radius (tight match to avoid stealing motion from passing cars)
+		float bestD2 = 0.09f; // <= 0.30 m radius (tight match to avoid stealing motion from neighboring cars)
 		bool foundAny = false;
 		// Fast O(1) sequential cursor check (CCoronas::Render iterates aCoronas in order).
 		for (uint32_t step = 0; step < 2u && (s_corCursor + step) < s_activeCnt; ++step) {
@@ -352,10 +351,9 @@ uint8_t __cdecl hkCoronaCalcScreenCoors(const rw::RwV3d *inPos, rw::RwV3d *outPo
                                         uint8_t checkFar, uint8_t checkNear)
 {
 	const uint8_t ok = g_origCoronaCalcCoors(inPos, outPos, outW, outH, checkFar, checkNear);
-	if (ok && inPos && outW && outH && *outW > 1e-4f && *outH > 1e-4f) {
-		g_corWorldPos = *inPos;
-		g_corScaleX   = *outW;
-		g_corScaleY   = *outH;
+	if (ok && inPos && outPos && outW && outH && *outW > 1e-4f && *outH > 1e-4f) {
+		g_corWorldPos = *inPos; g_corScreenZ = outPos->z;
+		g_corScaleX   = *outW; g_corScaleY = *outH;
 		g_corValid    = true;
 	} else {
 		g_corValid = false;
@@ -437,10 +435,8 @@ void __cdecl hkCoronaDrawSprite(float sx, float sy, float sz, float halfW, float
 	const uint32_t bi = static_cast<uint32_t>(g_indices.size());
 	static constexpr float uv[4][2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
 	for (int k = 0; k < 4; ++k) {
-		const float ux = uv[k][0] * 2.0f - 1.0f;
-		const float uy = uv[k][1] * 2.0f - 1.0f;
-		const float dx = (ux * ca + uy * sa) * worldRx;
-		const float dy = (-ux * sa + uy * ca) * worldRy;
+		const float rx = (uv[k][0] * 2.0f - 1.0f) * worldRx, ry = (uv[k][1] * 2.0f - 1.0f) * worldRy;
+		const float dx = rx * ca + ry * sa, dy = -rx * sa + ry * ca;
 		const uint32_t pk = static_cast<uint32_t>(FloatToHalfIm3D(dx)) | (static_cast<uint32_t>(FloatToHalfIm3D(dy)) << 16u);
 		mc::gfx::WorldIm3DVertex v{};
 		v.posW[0] = g_corWorldPos.x; v.posW[1] = g_corWorldPos.y; v.posW[2] = g_corWorldPos.z;
@@ -458,7 +454,11 @@ void __cdecl hkCoronaDrawSprite(float sx, float sy, float sz, float halfW, float
 	if (rs.alphaTest)            fl |= 8u;
 	if (rs.fogEnable)            fl |= 16u;
 	if (rs.stage0ClampUV)        fl |= 32u;
-	if (rs.zEnable)              fl |= 256u; // Z-tested corona camera pull (both parked & moving vehicles)
+	if (rs.zEnable) {
+		const float nc = (std::clamp)(g_corScreenZ - sz, 0.0f, 5.10f);
+		const uint32_t ncQ = (std::min)(255u, static_cast<uint32_t>(nc * 50.0f + 0.5f));
+		if (ncQ > 0u) fl |= 256u | (ncQ << 16u); // exact Z-only corona m_fNearClip bias (0.02m steps)
+	}
 	if (rs.alphaBlend && rs.dstBlend == D3DBLEND_ONE) fl |= 512u; // additive fog -> fade to black
 	d.flags      = fl;
 	d.alphaRef   = rs.alphaTest ? rs.alphaRefF : 0.0f;
@@ -712,7 +712,7 @@ int32_t __cdecl hkRwIm3DRenderIndexedPrimitive(uint32_t primType, uint16_t *indi
 		} else if (g_curAllowNearFx) {
 			if (g_curNumVerts >= 4u && (g_curNumVerts & 3u) == 0u && n == (g_curNumVerts >> 2u) * 6u)
 				ApplyVerifiedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, indices, n, g_dev->CurrentFrameId());
-			else if (n != g_curNumVerts || !ApplyUnindexedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId()))
+			else if (g_curNumVerts <= 16u && (n != g_curNumVerts || !ApplyUnindexedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId())))
 				ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
 		}
 		for (uint32_t i = 0; i + 2u < n; i += 3u) {

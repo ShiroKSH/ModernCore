@@ -565,15 +565,14 @@ Im3DVsOut VsRetainedIm3D(Im3DVsIn inp)
 			}
 		} else ApplySubTickMotionRel(inp.motionId, posRel, dummyN, false);
 	}
+	float3 corCtr = posRel;
 	if (d.flags & 64u) {
-		float cDist = length(posRel);
-		if ((d.flags & 256u) && cDist > 0.45f) posRel -= posRel * (min((inp.motionId != 0u) ? 0.28f : 0.15f, cDist - 0.35f) / cDist);
 		float2 corner = float2(f16tof32(inp.zBiasBits & 0xFFFFu), f16tof32(inp.zBiasBits >> 16u));
-		float3 camRight = float3(mView[0][0], mView[1][0], mView[2][0]);
-		float3 camUp    = float3(mView[0][1], mView[1][1], mView[2][1]);
+		float3 camRight = float3(mView[0][0], mView[1][0], mView[2][0]), camUp = float3(mView[0][1], mView[1][1], mView[2][1]);
 		posRel += camRight * corner.x - camUp * corner.y;
 	}
 	float4 clip = mul(float4(posRel, 1.0f), mViewProj);
+	if ((d.flags & 320u) == 320u && clip.w > 0.0f) { float nc = (float)((d.flags >> 16u) & 0xFFu) * 0.02f, cd = length(corCtr); if (nc > 0.0f && cd > 0.1f) { float4 cp = mul(float4(corCtr * (max(0.05f, cd - nc) / cd), 1.0f), mViewProj); if (cp.w > 0.0f) clip.z = (cp.z / cp.w) * clip.w; } }
 	if ((d.flags & 64u) == 0u) { float zb = asfloat(inp.zBiasBits); if (zb > 0.0f) { clip.z += zb * clip.w; if (clip.w > 0.0f) clip.z = min(clip.w, clip.z); } }
 	if ((d.flags & 128u) != 0u && clip.w > 0.0f) clip.z = min(clip.w, clip.z * 1.002f);
 	o.pos   = clip;

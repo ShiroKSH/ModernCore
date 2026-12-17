@@ -395,7 +395,7 @@ bool IsExternalCarHookTarget(uintptr_t target, uintptr_t selfBase, uintptr_t sel
 		if (GetModuleFileNameA(hm, path, MAX_PATH) > 0u) {
 			const char *base = path;
 			for (const char *c = path; *c; ++c) if (*c == '\\' || *c == '/') base = c + 1;
-			if (_stricmp(base, "d3d9.dll") == 0 || _stricmp(base, "SilentPatchSA.asi") == 0 || _stricmp(base, "samp.dll") == 0) return false;
+			if (_stricmp(base, "d3d9.dll") == 0 || _stricmp(base, "SilentPatchSA.asi") == 0 || _stricmp(base, "samp.dll") == 0 || _stricmp(base, "crashes.asi") == 0) return false;
 			strncpy_s(modBuf, base, _TRUNCATE);
 			modOff = target - reinterpret_cast<uintptr_t>(hm);
 			return true;
@@ -546,11 +546,15 @@ CarCustProbeSlot *FindCarProbeSlot(uintptr_t key, bool create)
 	if (create && oldest) { oldest->veh = key; oldest->lastProbeFrame = 0ull; oldest->usesCust = false; return oldest; }
 	return nullptr;
 }
+bool        g_carHookFfpOnly   = false;
+uint32_t    g_carZeroProbeCnt  = 0u;
+uint32_t    g_carFfpCustSeq    = 0u;
 } // namespace
 
 bool ShouldRouteCurCarToPassthrough(uint64_t frameId, uintptr_t expectedCarCbTarget)
 {
 	if (!HasExternalCarPipeHook(frameId, expectedCarCbTarget)) return false;
+	if (g_carHookFfpOnly) return false;
 	return (g_vehCarScopeDepth > 0) ? g_curCarPassthrough : true;
 }
 
@@ -561,6 +565,10 @@ ScopedExternalCarPipeProbe::ScopedExternalCarPipeProbe(mc::gfx::ProxyD3D11Device
 	if (!dev || !veh || !HasExternalCarPipeHook(frameId, expectedCarCbTarget)) {
 		g_curCarPassthrough = false;
 		return;
+	}
+	if (g_carHookFfpOnly) {
+		if (dev->CustomShaderBindSeq() != g_carFfpCustSeq) { g_carHookFfpOnly = false; g_carZeroProbeCnt = 0u; }
+		else { g_curCarPassthrough = false; return; }
 	}
 	const uintptr_t key = reinterpret_cast<uintptr_t>(veh);
 	CarCustProbeSlot *slot = FindCarProbeSlot(key, false);
@@ -580,6 +588,8 @@ ScopedExternalCarPipeProbe::~ScopedExternalCarPipeProbe()
 {
 	if (probing && dev && veh) {
 		const bool used = (dev->CustomShaderBindSeq() != startCustSeq) || dev->HasCustomShadersBound();
+		if (used) { g_carHookFfpOnly = false; g_carZeroProbeCnt = 0u; }
+		else if (++g_carZeroProbeCnt >= 16u) { g_carHookFfpOnly = true; g_carFfpCustSeq = dev->CustomShaderBindSeq(); }
 		if (CarCustProbeSlot *slot = FindCarProbeSlot(reinterpret_cast<uintptr_t>(veh), true)) {
 			slot->usesCust       = used;
 			slot->lastProbeFrame = frameId;

@@ -374,7 +374,8 @@ const CachedGeometry *GeometryCache::PeekCached(const rw::RpGeometry *geom, uint
 	if (!s) return nullptr;
 	CachedGeometry &cg = m_entries[s->entryIdx];
 	if (cg.isDynamicBypass || cg.meshSerial != geom->mesh->serialNum ||
-	    (cg.hasDayNight && mc::sim::IsBuildingDnExternalMod())) return nullptr;
+	    (cg.hasDayNight && mc::sim::IsBuildingDnExternalMod()) ||
+	    (cg.isDnLivePrelit && curFid >= cg.lastPrelitCheckFid + 4u)) return nullptr;
 	cg.lastUsedFid = curFid;
 	m_lastCurFid   = curFid;
 	return &cg;
@@ -406,7 +407,8 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 			cg.isDynamicBypass = false;
 			cg.relockStreak    = 0u;
 		} else if (cg.meshSerial == mh->serialNum && geom->lockedSinceLastInst == 0 &&
-		           !(cg.hasDayNight && dnExtMod)) {
+		           !(cg.hasDayNight && dnExtMod) &&
+		           !(cg.isDnLivePrelit && curFid >= cg.lastPrelitCheckFid + 4u)) {
 			cg.lastUsedFid = curFid;
 			return &cg;
 		}
@@ -453,9 +455,30 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 			curHash = ComputeFastGeomHash(geom->morphTarget[0].verts, dayCols, nightCols, geom->texCoords[0], nVerts);
 			haveCurHash = true;
 			if (!(cg.hasDayNight && dnExtMod) && curHash == cg.dataHash) {
-				cg.meshSerial  = mh->serialNum;
-				cg.lastUsedFid = curFid;
+				cg.meshSerial         = mh->serialNum;
+				cg.lastPrelitCheckFid = curFid;
+				cg.lastUsedFid        = curFid;
 				return &cg;
+			}
+			// In-place Mega-VB vertex refresh when external 0x5D6850 lighting mod (e.g. GameTweaker World Ambient) updates preLitLum.
+			if (cg.isDnLivePrelit && curHash != cg.dataHash) {
+				m_scratchVerts.resize(nVerts);
+				VertexPackCtx vctxInPlace{
+					geom->morphTarget[0].verts,
+					(geom->flags & rw::kRpGeomNormals) ? geom->morphTarget[0].normals : nullptr,
+					dayCols, nullptr, geom->texCoords[0],
+					(geom->flags & rw::kRpGeomTextured2) ? geom->texCoords[1] : nullptr,
+					m_scratchVerts.data()
+				};
+				JobSystem::Instance().ParallelFor(nVerts, 4096u, &PackVertRange, &vctxInPlace);
+				FlushLeafCaptureBatch();
+				if (dev->RecordRetainedUploadMesh(cg.baseVertex, m_scratchVerts.data(), nVerts, 0u, nullptr, 0u)) {
+					cg.dataHash           = curHash;
+					cg.meshSerial         = mh->serialNum;
+					cg.lastPrelitCheckFid = curFid;
+					cg.lastUsedFid        = curFid;
+					return &cg;
+				}
 			}
 		}
 		prevStreak = (cg.lastRelockFid != 0u && curFid <= cg.lastRelockFid + 2u)
@@ -538,8 +561,10 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 	entry.meshSerial    = mh->serialNum;
 	entry.numMeshes     = mh->numMeshes;
 	entry.relockStreak  = prevStreak;
-	entry.hasDayNight   = (dayCols != nullptr && nightCols != nullptr);
-	entry.hasNormals    = (vctx.normals != nullptr);
+	entry.hasDayNight        = (dayCols != nullptr && nightCols != nullptr);
+	entry.isDnLivePrelit     = (allowDayNight && dnExtMod && geom->preLitLum != nullptr);
+	entry.lastPrelitCheckFid = curFid;
+	entry.hasNormals         = (vctx.normals != nullptr);
 	entry.submeshes.resize(mh->numMeshes);
 
 	for (uint16_t m = 0; m < mh->numMeshes; ++m) {

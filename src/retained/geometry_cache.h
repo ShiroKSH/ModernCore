@@ -28,11 +28,13 @@ struct CachedGeometry {
 	uint64_t                   dataHash         = 0;
 	uint64_t                   lastRelockFid    = 0;
 	uint64_t                   lastUsedFid      = 0;
+	uint64_t                   lastPrelitCheckFid = 0;
 	uint16_t                   meshSerial       = 0;
 	uint16_t                   numMeshes        = 0;
 	uint8_t                    relockStreak     = 0;
 	bool                       isDynamicBypass  = false;
 	bool                       hasDayNight      = false;
+	bool                       isDnLivePrelit   = false;
 	bool                       hasNormals       = false;
 	std::vector<CachedSubmesh> submeshes;
 };

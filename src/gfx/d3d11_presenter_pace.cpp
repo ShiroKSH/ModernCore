@@ -311,9 +311,9 @@ HRESULT D3D11Presenter::PresentSwapChain(UINT flags, bool fromReplay, bool recor
 		}
 	}
 
-	// On virtual WDDM GPUs (Parallels/VMware), DO_NOT_WAIT drops 85%+ of replay frames as WAS_STILL_DRAWING
-	// and spin-storms RenderThread (starving GTA Sim); let Present wait cleanly on the swapchain instead.
-	const bool tryDoNotWait = fromReplay && m_doNotWaitSupported && !IsVirtualGpu();
+	// Skip DO_NOT_WAIT on virtual GPUs and in True Exclusive Fullscreen (FSE vblank ownership contention drops Replay frames into WSD lockstep).
+	const bool isFsPres = m_isExclusiveFs.load(std::memory_order_acquire);
+	const bool tryDoNotWait = fromReplay && m_doNotWaitSupported && !IsVirtualGpu() && !isFsPres;
 	LARGE_INTEGER tp0{}, tp1{};
 	QueryPerformanceCounter(&tp0);
 	m_inPresent.store(true, std::memory_order_release);
@@ -354,12 +354,13 @@ HRESULT D3D11Presenter::PresentSwapChain(UINT flags, bool fromReplay, bool recor
 	const bool isWsd = (tryDoNotWait && hr == DXGI_ERROR_WAS_STILL_DRAWING);
 	if (isWsd) {
 		++m_localWsdBatch;
-		m_paceDepthState = 1u; m_paceHoldFrames = 0u; m_wsdCooldownFrames = 128u;
+		const bool hasCefWsd = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
+		if (hasCefWsd || ++m_wsdStreak >= 2u) { m_paceDepthState = 1u; m_paceHoldFrames = 0u; m_wsdCooldownFrames = 128u; }
 		if (IsDebugSessionActive())
 			DebugSessionRecordRenderFrame(fromReplay, 0.0f, 0.0f, -1.0f, 0.0f, true, m_lastCmdBytes);
 		// Flush the pre-Present pace fence so WaitForGpuPaceSlot never waits on an unflushed query after a WSD drop.
 		if (paceRecorded && m_ctx) m_ctx->Flush();
-	}
+	} else if (fromReplay) { m_wsdStreak = 0u; }
 	m_inPresent.store(false, std::memory_order_release);
 	if (isWsd) {
 		if (paceRecorded) WaitForGpuPaceSlot(1u, true);

@@ -287,7 +287,7 @@ uint32_t ParticleMotionTracker::TrackQuad(uint64_t frameId, float cx, float cy, 
 			}
 		}
 		if (mid == 0u && MotionTracker::Instance().HasMovingEntities())
-			mid = MotionTracker::Instance().FindNearestMovingMotionId(cx, cy, cz, 6.25f);
+			mid = MotionTracker::Instance().FindNearestVehicleMotionId(cx, cy, cz, 6.25f);
 	}
 
 	if (m_cnt[m_curIdx] < kMaxParticles) {
