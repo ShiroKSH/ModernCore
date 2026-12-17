@@ -297,17 +297,22 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 	if (inVOnlyStrip && blockSpatialHud)
 		return 0u;
 
-	// Small ImGui badge/pill/icon (e.g. "Новичок") directly touching an already-matched nametag/text rect
-	// inherits that badge's exact anchor instead of accidentally binding to a nearby background ped.
-	if (bestId == 0u && !isRhw && !isVertsOnly && !strictStaticHud && !inRadarCorner && c.primCount <= 6u) {
-		float bestAdj = 14.0f * 14.0f;
-		for (const auto &mr : m_matchedRects) {
+	// Small ImGui badge/pill/icon directly touching an already-matched rect, OR vertically stacked centered line
+	// of the same multi-line 3D label (e.g. Arizona house info #47874), inherits that rect's exact anchor.
+	if (bestId == 0u && !isRhw && !isVertsOnly && !strictStaticHud && !inRadarCorner) {
+		for (size_t ri = m_matchedRects.size(); ri > 0u; --ri) {
+			const auto &mr = m_matchedRects[ri - 1u];
 			if ((mr.flags & 1u) != 0u) continue;
-			const float gx = (c.maxX < mr.minX) ? (mr.minX - c.maxX) : ((c.minX > mr.maxX) ? (c.minX - mr.maxX) : 0.0f);
-			const float gy = (c.maxY < mr.minY) ? (mr.minY - c.maxY) : ((c.minY > mr.maxY) ? (c.minY - mr.maxY) : 0.0f);
-			if (gx <= 14.0f && gy <= 8.0f) {
-				const float d2 = gx * gx + gy * gy;
-				if (d2 <= bestAdj) { bestAdj = d2; bestId = mr.anchorId; }
+			const float mrCx = 0.5f * (mr.minX + mr.maxX);
+			if (fabsf(cx - mrCx) <= 8.0f && c.minY >= mr.maxY - 6.0f && c.minY <= mr.maxY + 36.0f) { bestId = mr.anchorId; break; }
+		}
+		if (bestId == 0u && c.primCount <= 6u) {
+			float bestAdj = 14.0f * 14.0f;
+			for (const auto &mr : m_matchedRects) {
+				if ((mr.flags & 1u) != 0u) continue;
+				const float gx = (c.maxX < mr.minX) ? (mr.minX - c.maxX) : ((c.minX > mr.maxX) ? (c.minX - mr.maxX) : 0.0f);
+				const float gy = (c.maxY < mr.minY) ? (mr.minY - c.maxY) : ((c.minY > mr.maxY) ? (c.minY - mr.maxY) : 0.0f);
+				if (gx <= 14.0f && gy <= 8.0f && gx * gx + gy * gy <= bestAdj) { bestAdj = gx * gx + gy * gy; bestId = mr.anchorId; }
 			}
 		}
 	}
@@ -355,8 +360,8 @@ uint16_t World2DReproj::MatchClusterToAnchor(const Cluster2D &c, bool isRhw, boo
 		// Strongly prefer exact CSprite::CalcScreenCoors anchors over generic Ped/Vehicle fallback anchors;
 		// for RHW, weight horizontal centering strongly since nametags/bars center on ax.
 		const float kindBias = (kind == kW2DKindCalcScreen) ? 0.0f : ((kind == kW2DKindPed) ? 10000.0f : 16000.0f);
-		const float cxW = isRhw ? 0.25f : 0.05f;
-		const float cost = dxBox * dxBox + dyBox * dyBox + cxW * dxC * dxC + 0.05f * dyC * dyC + kindBias;
+		const float cxW = (isRhw || !isVertsOnly) ? 0.25f : 0.05f;
+		const float cost = (isRhw ? 1.0f : 2.0f) * dxBox * dxBox + dyBox * dyBox + cxW * dxC * dxC + 0.05f * dyC * dyC + kindBias;
 		if (cost < bestCost) {
 			bestCost = cost;
 			bestId   = static_cast<uint16_t>(i);

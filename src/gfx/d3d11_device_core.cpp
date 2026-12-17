@@ -951,8 +951,8 @@ void STDMETHODCALLTYPE ProxyD3D11Device9::SetGammaRamp(UINT, DWORD, CONST D3DGAM
 
 void ProxyD3D11Device9::OnWindowDeactivated()
 {
-	ResetGammaRampToIdentity();
-	m_presenter.NotifyDeactivated();
+	ResetGammaRampToIdentity(); m_presenter.NotifyDeactivated();
+	if (m_displayModeChanged) ChangeDisplaySettingsExA(m_dispDevice[0] ? m_dispDevice : nullptr, nullptr, nullptr, 0, nullptr);
 }
 
 void ProxyD3D11Device9::OnFullscreenDeactivated()
