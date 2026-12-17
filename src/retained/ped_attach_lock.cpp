@@ -973,21 +973,17 @@ void PedAttachLock::AdvanceBoneCarry(float &ndX, float &ndY, float &ndZ, float b
 
 void PedAttachLock::PatchHandoffUPrev(float uPrev)
 {
+	const bool spikeClear = (uPrev < 0.0f);
+	const float effU = spikeClear ? 0.0f : ((uPrev > 0.98f) ? 0.98f : uPrev);
 	for (uint32_t i = 0; i < g_activeCount; ++i) {
 		RemotePedEntry &pe = g_peds[g_activeSlots[i]];
 		for (uint32_t b = 0; b < pe.boneCount; ++b) {
 			BoneCarry &pc = pe.prevCarry[b];
-			if (!pe.rawValid[b]) {
-				pc.hasPrev = 0u;
-				continue;
-			}
-			float ndX = pe.rawNegDelta[b][0];
-			float ndY = pe.rawNegDelta[b][1];
-			float ndZ = pe.rawNegDelta[b][2];
-			float bq[4];
-			memcpy(bq, pe.rawBackQuat[b], 16u);
+			if (!pe.rawValid[b] || spikeClear) { pc.hasPrev = 0u; continue; }
+			float ndX = pe.rawNegDelta[b][0], ndY = pe.rawNegDelta[b][1], ndZ = pe.rawNegDelta[b][2];
+			float bq[4]; memcpy(bq, pe.rawBackQuat[b], 16u);
 			bool hasCarry = (pc.hasPrev != 0u);
-			AdvanceBoneCarry(ndX, ndY, ndZ, bq, hasCarry, pc.negDelta, pc.backQuat, uPrev);
+			AdvanceBoneCarry(ndX, ndY, ndZ, bq, hasCarry, pc.negDelta, pc.backQuat, effU);
 			pc.hasPrev = hasCarry ? 1u : 0u;
 		}
 	}

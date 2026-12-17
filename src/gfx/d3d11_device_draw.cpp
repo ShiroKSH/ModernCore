@@ -469,6 +469,8 @@ void ProxyD3D11Device9::RestoreProxyTex0IfDirty()
 void ProxyD3D11Device9::RetainTextureInCmd(D11Texture9 *tex)
 {
 	if (!tex) return;
+	if (!m_savedMainCmd)
+		tex->m_mainCmdReadFrame = m_frameId.load(std::memory_order_relaxed);
 	if (tex->m_lastRetainFrame == Cmd().FrameSeq())
 		return;
 	Cmd().Retain(tex);

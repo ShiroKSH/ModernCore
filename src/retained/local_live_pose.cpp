@@ -208,10 +208,7 @@ inline void RigidPoseToMatrix(const RigidPose &p, rw::RwMatrix &m) { RigidPoseTo
 inline float MapSmoothAlphaPose(float rawA)
 {
 	if (rawA <= 0.0f) return 0.0f;
-	if (rawA <= 1.0f) return rawA;
-	constexpr float kMaxExtrap = 0.35f;
-	const float ex = (rawA - 1.0f < 6.0f) ? (rawA - 1.0f) : 6.0f;
-	return 1.0f + kMaxExtrap * (1.0f - expf(-ex / kMaxExtrap));
+	return (rawA <= 1.0f) ? rawA : 1.0f;
 }
 inline void InterpRigidPose(const RigidPose &a, const RigidPose &b, float t, RigidPose &out, float maxD2 = 16.0f)
 {

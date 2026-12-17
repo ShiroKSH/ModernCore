@@ -560,7 +560,7 @@ Im3DVsOut VsRetainedIm3D(Im3DVsIn inp)
 	float4 clip = mul(float4(posRel, 1.0f), mViewProj);
 	if ((d.flags & 320u) == 320u && clip.w > 0.0f) { float nc = (float)((d.flags >> 16u) & 0xFFu) * 0.02f, cd = length(corCtr); if (nc > 0.0f && cd > 0.1f) { float4 cp = mul(float4(corCtr * (max(0.05f, cd - nc) / cd), 1.0f), mViewProj); if (cp.w > 0.0f) clip.z = (cp.z / cp.w) * clip.w; } }
 	if ((d.flags & 64u) == 0u) { float zb = asfloat(inp.zBiasBits); if (zb > 0.0f) { clip.z += zb * clip.w; if (clip.w > 0.0f) clip.z = min(clip.w, clip.z); } }
-	if ((d.flags & 128u) != 0u && clip.w > 0.0f) clip.z = min(clip.w, clip.z * 1.006f);
+	if ((d.flags & 128u) != 0u && clip.w > 0.0f) clip.z = min(clip.w, clip.z * ((inp.motionId != 0u) ? 1.012f : 1.006f));
 	o.pos   = clip;
 	o.color = inp.color;
 	o.uv    = inp.uv;
@@ -580,7 +580,7 @@ float4 PsRetainedIm3D(Im3DVsOut inp) : SV_TARGET
 	float4 col = (inp.flags & 1u) ? (g_texSingle.Sample(g_smpLinear, inp.uv) * inp.color) : inp.color;
 	if (inp.flags & 8u) { if (col.a <= inp.alphaRef) discard; }
 	if (inp.flags & 16u) col.rgb = (inp.flags & 512u) ? (col.rgb * saturate(inp.fog)) : lerp(fogColor.rgb, col.rgb, saturate(inp.fog));
-	col.rgb = saturate(col.rgb) * motionParams.yzw;
+	col.rgb = saturate(col.rgb) * ((inp.flags & 1024u) ? float3(1.0f, 1.0f, 1.0f) : motionParams.yzw);
 	return col;
 }
 

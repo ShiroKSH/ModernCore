@@ -940,15 +940,17 @@ void MotionTracker::PatchHandoffUPrev(mc::gfx::ProxyD3D11Device9 *dev, float uPr
 {
 	const uint32_t cnt = static_cast<uint32_t>(m_deltas.size());
 	float maxCarryCm = 0.0f, maxCarryDeg = 0.0f;
-	const bool applyCarry = (fabsf(uPrev) > 1e-4f);
+	const bool spikeClear = (uPrev < 0.0f);
+	const float effU      = spikeClear ? 0.0f : ((uPrev > 0.98f) ? 0.98f : uPrev);
+	const bool applyCarry = (effU > 1e-4f);
 	bool anyPatched = false;
 	for (uint32_t i = 1u; i < cnt; ++i) {
 		Entry *e = (i < m_deltaEntries.size()) ? m_deltaEntries[i] : nullptr;
 		auto &gd = m_deltas[i];
 		if (e && e->hasPrevDelta && applyCarry) {
-			const float cx = uPrev * e->prevNegDelta[0];
-			const float cy = uPrev * e->prevNegDelta[1];
-			const float cz = uPrev * e->prevNegDelta[2];
+			const float cx = effU * e->prevNegDelta[0];
+			const float cy = effU * e->prevNegDelta[1];
+			const float cz = effU * e->prevNegDelta[2];
 			const float nx = gd.negDeltaPos[0] + cx, ny = gd.negDeltaPos[1] + cy, nz = gd.negDeltaPos[2] + cz;
 			const float nd2 = nx * nx + ny * ny + nz * nz;
 			const float maxCarryD2 = (std::max)(400.0f, m_frameMaxDistSq * 2.25f);
@@ -960,10 +962,10 @@ void MotionTracker::PatchHandoffUPrev(mc::gfx::ProxyD3D11Device9 *dev, float uPr
 			}
 
 			float qc[4] = {
-				e->prevBackQuat[0] * uPrev,
-				e->prevBackQuat[1] * uPrev,
-				e->prevBackQuat[2] * uPrev,
-				(1.0f - uPrev) + e->prevBackQuat[3] * uPrev
+				e->prevBackQuat[0] * effU,
+				e->prevBackQuat[1] * effU,
+				e->prevBackQuat[2] * effU,
+				(1.0f - effU) + e->prevBackQuat[3] * effU
 			};
 			const float qn = sqrtf(qc[0] * qc[0] + qc[1] * qc[1] + qc[2] * qc[2] + qc[3] * qc[3]);
 			if (qn > 1e-6f) { const float inv = 1.0f / qn; qc[0] *= inv; qc[1] *= inv; qc[2] *= inv; qc[3] *= inv; }
@@ -977,17 +979,15 @@ void MotionTracker::PatchHandoffUPrev(mc::gfx::ProxyD3D11Device9 *dev, float uPr
 			anyPatched = true;
 		}
 		if (e) {
-			e->prevNegDelta[0] = gd.negDeltaPos[0];
-			e->prevNegDelta[1] = gd.negDeltaPos[1];
-			e->prevNegDelta[2] = gd.negDeltaPos[2];
+			e->prevNegDelta[0] = gd.negDeltaPos[0]; e->prevNegDelta[1] = gd.negDeltaPos[1]; e->prevNegDelta[2] = gd.negDeltaPos[2];
 			memcpy(e->prevBackQuat, gd.backQuat, sizeof(e->prevBackQuat));
-			e->hasPrevDelta = true;
+			e->hasPrevDelta = !spikeClear;
 		}
 	}
 	if (dev && cnt > 1u)
 		dev->PatchSubmittedMotionDeltas(m_deltas.data(), cnt);
 	if (IsDebugSessionActive())
-		DebugSessionRecordMotionFrame((cnt > 1u) ? (cnt - 1u) : 0u, m_frameWheelFb, m_frameSnaps, uPrev, maxCarryCm, maxCarryDeg);
+		DebugSessionRecordMotionFrame((cnt > 1u) ? (cnt - 1u) : 0u, m_frameWheelFb, m_frameSnaps, effU, maxCarryCm, maxCarryDeg);
 }
 
 } // namespace mc::retained

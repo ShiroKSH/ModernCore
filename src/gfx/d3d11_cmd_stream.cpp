@@ -59,7 +59,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 	m_preserveReplayActive = keepReplay; m_inReplayExec = isReplay;
 	m_curRepMapCnt = 0u; m_curRepExtraDraws = 0u;
 	m_replayLiveView = liveViewOverride; m_replayProjScale = projScale; m_replayRadarDYaw = radarDYaw;
-	m_subTickBackAlpha = (subTickAlpha < 0.0f) ? 1.0f : ((subTickAlpha > 1.35f) ? -0.35f : (1.0f - subTickAlpha));
+	m_subTickBackAlpha = (subTickAlpha < 0.0f) ? 1.0f : ((subTickAlpha > 1.0f) ? 0.0f : (1.0f - subTickAlpha));
 	m_curPassthroughMotionId = 0; m_passBoundFlags = 0; m_radarMode = 0; m_radarScissorActive = false; m_w2dSuppress = false;
 	if (!keepReplay) { m_curFrameSeq = buf.FrameSeq(); m_lastResolvedMainSrv = nullptr; }
 	m_simFrustumDirty = m_liveFrustumDirty = m_vsFrame3dDirty = m_vsFrameRhwDirty = true;

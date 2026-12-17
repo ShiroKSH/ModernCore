@@ -426,7 +426,7 @@ void RetainedGpuRenderer::BeginFrame(uint32_t frameSeq, bool isReplay, float sub
 	if (!isReplay) { m_frameCbUsed = 0u; m_frameCbNext = 0u; }
 	m_hasPendingRawEnv  = false;
 	m_cfMul[0] = m_cfMul[1] = m_cfMul[2] = 1.0f;
-	m_subTickBackAlpha  = (subTickAlpha < 0.0f) ? 1.0f : ((subTickAlpha > 1.35f) ? -0.35f : (1.0f - subTickAlpha));
+	m_subTickBackAlpha  = (subTickAlpha < 0.0f) ? 1.0f : ((subTickAlpha > 1.0f) ? 0.0f : (1.0f - subTickAlpha));
 	m_hiZBuiltThisFrame = false; m_hiZCamCheckedThisFrame = false; m_fastCamThisFrame = false;
 	if (isReplay && m_curHasLiveView && !m_recordingReplayCl) ApplyLiveLocalMotionOverrides();
 	if (!isReplay) {

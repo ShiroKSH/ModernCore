@@ -824,7 +824,7 @@ bool D3D11Executor::TryExecuteReplayCl(const FrameCmdBuffer &buf, bool isReplay,
 		}
 	}
 
-	const float backAlpha = (subTickAlpha < 0.0f) ? 1.0f : ((subTickAlpha > 1.35f) ? -0.35f : (1.0f - subTickAlpha));
+	const float backAlpha = (subTickAlpha < 0.0f) ? 1.0f : ((subTickAlpha > 1.0f) ? 0.0f : (1.0f - subTickAlpha));
 	if (!m_replayClDirectBb && !m_replayClOverwritesMain && m_hasSimSnaps && m_simStartColor && mainRtv) {
 		ID3D11Resource *mr = nullptr;
 		mainRtv->GetResource(&mr);

@@ -947,7 +947,9 @@ void PedSkinBatcher::PatchHandoffUPrev(mc::gfx::ProxyD3D11Device9 *dev, float uP
 {
 	if (!dev || m_framePatchId != dev->CurrentFrameId() || m_framePatchJobs.empty())
 		return;
-	const bool applyCarry = (fabsf(uPrev) > 1e-4f);
+	const bool spikeClear = (uPrev < 0.0f);
+	const float effU = spikeClear ? 0.0f : ((uPrev > 0.98f) ? 0.98f : uPrev);
+	const bool applyCarry = (effU > 1e-4f);
 	for (const auto &pj : m_framePatchJobs) {
 		auto it = m_prevBones.find(pj.atomicKey);
 		if (it == m_prevBones.end() || it->second.boneCount != pj.boneCount)
@@ -964,15 +966,8 @@ void PedSkinBatcher::PatchHandoffUPrev(mc::gfx::ProxyD3D11Device9 *dev, float uP
 			const bool boneMoved = (bd2 > 1e-12f || dst[11] < 0.9999999f);
 			if (boneMoved) {
 				if (pd.hasPrev && applyCarry) {
-					dst[4] += uPrev * pd.negDelta[0];
-					dst[5] += uPrev * pd.negDelta[1];
-					dst[6] += uPrev * pd.negDelta[2];
-					float qc[4] = {
-						pd.backQuat[0] * uPrev,
-						pd.backQuat[1] * uPrev,
-						pd.backQuat[2] * uPrev,
-						(1.0f - uPrev) + pd.backQuat[3] * uPrev
-					};
+					dst[4] += effU * pd.negDelta[0]; dst[5] += effU * pd.negDelta[1]; dst[6] += effU * pd.negDelta[2];
+					float qc[4] = { pd.backQuat[0] * effU, pd.backQuat[1] * effU, pd.backQuat[2] * effU, (1.0f - effU) + pd.backQuat[3] * effU };
 					const float qn = sqrtf(qc[0] * qc[0] + qc[1] * qc[1] + qc[2] * qc[2] + qc[3] * qc[3]);
 					if (qn > 1e-6f) { const float inv = 1.0f / qn; qc[0] *= inv; qc[1] *= inv; qc[2] *= inv; qc[3] *= inv; }
 					else            { qc[0] = qc[1] = qc[2] = 0.0f; qc[3] = 1.0f; }
@@ -980,11 +975,9 @@ void PedSkinBatcher::PatchHandoffUPrev(mc::gfx::ProxyD3D11Device9 *dev, float uP
 					QuatMulSk(qc, rawQ, dst + 8);
 					jobPatched = true;
 				}
-				pd.negDelta[0] = dst[4];
-				pd.negDelta[1] = dst[5];
-				pd.negDelta[2] = dst[6];
+				pd.negDelta[0] = dst[4]; pd.negDelta[1] = dst[5]; pd.negDelta[2] = dst[6];
 				memcpy(pd.backQuat, dst + 8, 16);
-				pd.hasPrev = 1u;
+				pd.hasPrev = spikeClear ? 0u : 1u;
 			} else {
 				pd.hasPrev = 0u;
 			}

@@ -158,10 +158,33 @@ bool D3D11Executor::ExecuteRetainedOp(CmdOp op, const void *pay, const FrameCmdB
 					              d.zEnable, d.zWrite, d.zFunc, d.cullMode, static_cast<void *>(d.srv), col0);
 				}
 			}
+			const Im3DDrawSubmit *effDraws = imDraws;
+			std::vector<Im3DDrawSubmit> patchedImDraws;
+			if (!isReplay && m_smallOffEvCnt > 0u && imDraws) {
+				for (uint32_t di = 0; di < c.drawCount; ++di) {
+					if (!imDraws[di].srv) continue;
+					ID3D11Resource *sRes = nullptr;
+					imDraws[di].srv->GetResource(&sRes);
+					if (!sRes) continue;
+					ID3D11ShaderResourceView *repSrv = nullptr;
+					for (int ei = static_cast<int>(m_smallOffEvCnt) - 1; ei >= 0; --ei) {
+						if (m_smallOffEvs[ei].cmdOff <= cmdOff && m_smallOffEvs[ei].origRes == sRes) {
+							repSrv = m_smallOffEvs[ei].snapSrv;
+							break;
+						}
+					}
+					sRes->Release();
+					if (repSrv && repSrv != imDraws[di].srv) {
+						if (patchedImDraws.empty()) patchedImDraws.assign(imDraws, imDraws + c.drawCount);
+						patchedImDraws[di].srv = repSrv;
+					}
+				}
+				if (!patchedImDraws.empty()) effDraws = patchedImDraws.data();
+			}
 			RetainedFrameEnv env = c.env;
 			m_retained.SetNextBatchRawEnv(c.env, liveViewOverride != nullptr);
 			if (liveViewOverride) PatchEnvView(env, liveViewOverride, m_replayProjScale);
-			m_retained.ExecuteIm3DBatch(env, imVerts, c.vertCount, imIdx, c.idxCount, imDraws, c.drawCount, isReplay, cmdOff);
+			m_retained.ExecuteIm3DBatch(env, imVerts, c.vertCount, imIdx, c.idxCount, effDraws, c.drawCount, isReplay, cmdOff);
 			if (!m_prepSkipDraw) InvalidateAfterRetained();
 		}
 		return true;

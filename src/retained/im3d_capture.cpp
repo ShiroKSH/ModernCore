@@ -396,7 +396,9 @@ mc::gfx::D11Texture9 *ExtractStage0RwTexture()
 
 	IDirect3DDevice9 *rwDev = *reinterpret_cast<IDirect3DDevice9 * const *>(gta::kRwD3D9Device);
 	bool swapped = false;
-	return g_dev->ResolveExternalTexture(static_cast<IDirect3DTexture9 *>(ext->texture), rwDev, swapped);
+	mc::gfx::D11Texture9 *res = g_dev->ResolveExternalTexture(static_cast<IDirect3DTexture9 *>(ext->texture), rwDev, swapped);
+	if (swapped) g_dev->RestoreProxyTex0IfDirty();
+	return res;
 }
 
 void AppendDrawRecord(const mc::gfx::ProxyD3D11Device9::RetainedRenderStates &rs,
@@ -422,6 +424,8 @@ void AppendDrawRecord(const mc::gfx::ProxyD3D11Device9::RetainedRenderStates &rs
 	if (g_inRenderStoredShadows)                  fl |= 128u;
 	if (wantBlend && (rs.dstBlend == D3DBLEND_ONE || (rs.srcBlend == D3DBLEND_ZERO && rs.dstBlend == D3DBLEND_INVSRCCOLOR)))
 		fl |= 512u; // additive / subtractive dark-shadow blend -> fog fades src.rgb to 0 (no-op), never fogColor
+	if (wantBlend && rs.srcBlend == D3DBLEND_ZERO && rs.dstBlend == D3DBLEND_INVSRCCOLOR)
+		fl |= 1024u; // dark-shadow (ZERO, INVSRCCOLOR): skip ColourFilter multiply on src.rgb
 	d.flags      = fl;
 	d.alphaRef   = rs.alphaRefF;
 	d.zEnable    = rs.zEnable ? 1u : 0u;
@@ -557,6 +561,12 @@ int32_t __cdecl hkRwIm3DRenderIndexedPrimitive(uint32_t primType, uint16_t *indi
 	}
 
 	const uint32_t idxStart = static_cast<uint32_t>(g_indices.size());
+	if (g_inRenderStoredShadows && primType == kRwPrimTriList && HasActiveShadowMotionBoxes() && g_curNumVerts <= 4096u) {
+		static std::vector<uint16_t> s_seqIdx;
+		s_seqIdx.resize(g_curNumVerts);
+		for (uint32_t i = 0; i < g_curNumVerts; ++i) s_seqIdx[i] = static_cast<uint16_t>(i);
+		ApplyStoredShadowMotionToMesh(g_verts.data() + g_curBaseVert, g_curNumVerts, s_seqIdx.data(), g_curNumVerts);
+	}
 	if (primType == kRwPrimTriList) {
 		if (g_inRenderStoredShadows && g_activeIm3DMotionId == 0u && HasActiveShadowMotionBoxes()) {
 			ApplyStoredShadowMotionToMesh(g_verts.data() + g_curBaseVert, g_curNumVerts, indices, n);
@@ -636,6 +646,12 @@ int32_t __cdecl hkRwIm3DRenderPrimitive(uint32_t primType)
 	const uint32_t idxStart = static_cast<uint32_t>(g_indices.size());
 	if (g_curAllowNearFx && (primType != kRwPrimTriList || !ApplyUnindexedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId())))
 		ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
+	if (g_inRenderStoredShadows && primType == kRwPrimTriList && HasActiveShadowMotionBoxes() && g_curNumVerts <= 4096u) {
+		static std::vector<uint16_t> s_seqIdx;
+		s_seqIdx.resize(g_curNumVerts);
+		for (uint32_t i = 0; i < g_curNumVerts; ++i) s_seqIdx[i] = static_cast<uint16_t>(i);
+		ApplyStoredShadowMotionToMesh(g_verts.data() + g_curBaseVert, g_curNumVerts, s_seqIdx.data(), g_curNumVerts);
+	}
 	if (primType == kRwPrimTriList) {
 		for (uint32_t i = 0; i + 2u < g_curNumVerts; i += 3u) {
 			g_indices.push_back(g_curBaseVert + i + 0u);

@@ -765,7 +765,8 @@ void __cdecl HookedIdle(void *param)
 	const bool canSubPed   = !streamGrace && CanRunSubtickNow(true);
 	if (!canSubPed) { g_slowIdleLatch = false; g_slowIdleStreak = 0u; g_cpuBoundPed = false; }
 	const bool forcedLowTick = (effPedHz > 0u) && (simHz > 0u) && (simHz < effPedHz);
-	const bool worldSlow = forcedLowTick || (effPedHz > effBaseHz) || g_cpuBoundPed || WasWorldBudgetClampedRecently() || g_slowIdleLatch;
+	const bool wantSubForCpu = (measHz > 1.0f) ? (measHz < static_cast<float>(effPedHz) * 0.90f) : (effPedHz >= effBaseHz);
+	const bool worldSlow = forcedLowTick || (effPedHz > effBaseHz) || (wantSubForCpu && (g_cpuBoundPed || WasWorldBudgetClampedRecently() || g_slowIdleLatch));
 	const bool modeDown    = wantDown && canSubDown;
 	const bool modePedTick = !modeDown && g_cfg.cameraInterp && (param != nullptr) && (effPedHz > 0u) && worldSlow && canSubPed;
 	if (!modeDown && !modePedTick) {
