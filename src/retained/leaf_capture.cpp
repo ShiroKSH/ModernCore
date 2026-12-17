@@ -676,7 +676,7 @@ void __cdecl hkCarEnvMapRenderCB(void *repEntry, void *object, uint8_t type, uin
 {
 	// Vehicles (_ok/_dam/_vlo, paint/remap/lights/plates/dirt + crash deformation via lockedSinceLastInst).
 	auto *atomic = static_cast<rw::RpAtomic *>(object);
-	const bool extCar = ShouldRouteCurCarToPassthrough(g_dev ? g_dev->CurrentFrameId() : 0ull, reinterpret_cast<uintptr_t>(&hkCarEnvMapRenderCB));
+	const bool extCar = ShouldRouteCurCarToPassthrough(g_dev ? g_dev->CurrentFrameId() : 0ull, reinterpret_cast<uintptr_t>(&hkCarEnvMapRenderCB), atomic);
 	if (!extCar && !g_inAllInOneFallback && g_cfg.retainedDynamic && type == 1u && TryCaptureSeh(atomic, flags, false, false, true))
 		return;
 	FlushLeafCaptureIfTransparent();
@@ -770,7 +770,7 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 				if (rcb == gta::kBuildingDnRenderCB && g_origBuildingDnCb) { matched = true; isDn = true; isBld = true; }
 				else if (rcb == gta::kBuildingRenderCB && g_origBuildingCb) { matched = true; isBld = true; }
 				else if (rcb == gta::kCarEnvMapRenderCB && g_cfg.retainedDynamic && g_origCarEnvMapCb &&
-				         !ShouldRouteCurCarToPassthrough(g_dev->CurrentFrameId(), reinterpret_cast<uintptr_t>(&hkCarEnvMapRenderCB))) { matched = true; isCar = true; }
+				         !ShouldRouteCurCarToPassthrough(g_dev->CurrentFrameId(), reinterpret_cast<uintptr_t>(&hkCarEnvMapRenderCB), atomic)) { matched = true; isCar = true; }
 				else if (rcb == gta::kMatFxRenderCB && g_cfg.retainedDynamic && g_origMatFxCb) { matched = true; isMfx = true; }
 				else if (rcb == gta::kDefaultRenderCB && g_origDefaultCb) { matched = true; }
 			}

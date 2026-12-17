@@ -47,12 +47,12 @@ bool FillMatFxMaterialRetained(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpMate
 
 // Detects early or late external hooks on CCustomCarEnvMapPipeline (0x5D9900), its callees, RW D3D9 set/draw, or D3D9 vtable.
 bool HasExternalCarPipeHook(uint64_t frameId, uintptr_t expectedCarCbTarget);
-bool ShouldRouteCurCarToPassthrough(uint64_t frameId, uintptr_t expectedCarCbTarget);
+bool ShouldRouteCurCarToPassthrough(uint64_t frameId, uintptr_t expectedCarCbTarget, const rw::RpAtomic *atomic = nullptr);
 
-// Per-vehicle staggered 1-in-64 probe: routes only custom-shader (e.g. gradient paint) cars to passthrough while keeping normal cars in RetainedGpu.
+// Per-vehicle probe for generic D3D9/RW hooks (direct car-pipe hooks route all car atomics to passthrough unconditionally).
 struct ScopedExternalCarPipeProbe {
 	mc::gfx::ProxyD3D11Device9 *dev;
-	void     *veh;
+	uintptr_t clumpKey;
 	uint64_t  frameId;
 	uint32_t  startCustSeq;
 	bool      prevRoute;

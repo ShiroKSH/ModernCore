@@ -395,7 +395,9 @@ bool IsExternalCarHookTarget(uintptr_t target, uintptr_t selfBase, uintptr_t sel
 		if (GetModuleFileNameA(hm, path, MAX_PATH) > 0u) {
 			const char *base = path;
 			for (const char *c = path; *c; ++c) if (*c == '\\' || *c == '/') base = c + 1;
-			if (_stricmp(base, "d3d9.dll") == 0 || _stricmp(base, "SilentPatchSA.asi") == 0 || _stricmp(base, "samp.dll") == 0 || _stricmp(base, "crashes.asi") == 0) return false;
+			if (_stricmp(base, "d3d9.dll") == 0 || _stricmp(base, "SilentPatchSA.asi") == 0 ||
+			    _stricmp(base, "samp.dll") == 0 || _stricmp(base, "crashes.asi") == 0 ||
+			    _stricmp(base, "SAMPGraphicRestore.asi") == 0) return false;
 			strncpy_s(modBuf, base, _TRUNCATE);
 			modOff = target - reinterpret_cast<uintptr_t>(hm);
 			return true;
@@ -427,36 +429,37 @@ bool CheckPrologueHooked(uintptr_t fnAddr, uintptr_t selfBase, uintptr_t selfEnd
 	return false;
 }
 
-bool ProbeExternalCarPipeSeh(uintptr_t expectedCarCbTarget, uintptr_t selfBase, uintptr_t selfEnd,
-                             uintptr_t &outSite, char (&modBuf)[64], uintptr_t &modOff)
+enum class ExtCarHookKind : uint8_t { None = 0, DirectCarPipe = 1, GenericDevice = 2 };
+
+ExtCarHookKind ProbeExternalCarPipeSeh(uintptr_t expectedCarCbTarget, uintptr_t selfBase, uintptr_t selfEnd,
+                                       uintptr_t &outSite, char (&modBuf)[64], uintptr_t &modOff)
 {
 	__try {
 		uintptr_t tgt = 0u;
-		// 1) Check if CustomPipeRenderCB (0x005D9900) entry trampoline was overwritten late by an external mod.
+		// 1) Direct hook on CustomPipeRenderCB (0x005D9900) entry trampoline.
 		if (expectedCarCbTarget != 0u) {
 			const auto *p = reinterpret_cast<const uint8_t *>(gta::kCarEnvMapRenderCB);
 			if (p[0] == 0xE9u) {
 				int32_t rel = 0; memcpy(&rel, p + 1, 4);
 				tgt = static_cast<uintptr_t>(static_cast<intptr_t>(gta::kCarEnvMapRenderCB + 5u) + rel);
 				if (tgt != expectedCarCbTarget && IsExternalCarHookTarget(tgt, selfBase, selfEnd, modBuf, modOff)) {
-					outSite = gta::kCarEnvMapRenderCB; return true;
+					outSite = gta::kCarEnvMapRenderCB; return ExtCarHookKind::DirectCarPipe;
 				}
 			} else if (CheckPrologueHooked(gta::kCarEnvMapRenderCB, selfBase, selfEnd, tgt, modBuf, modOff)) {
-				outSite = gta::kCarEnvMapRenderCB; return true;
+				outSite = gta::kCarEnvMapRenderCB; return ExtCarHookKind::DirectCarPipe;
 			}
 		}
-		// 2) Check direct CustomPipeRenderCB callees and RW D3D9 material/texture/draw entry points.
-		static constexpr uintptr_t kWatchFns[] = {
+		// 2) Direct car-only CustomPipeRenderCB callees (e.g. SkyGfx, VehFuncs, ImVehFt, aggmain.asi).
+		static constexpr uintptr_t kCarWatchFns[] = {
 			0x005DA640u, 0x005DA6A0u, 0x005DA790u, 0x005DAAC0u,
-			0x005D84C0u, 0x005D8590u, 0x005D9260u,
-			0x007FDE70u, 0x007FE0A0u, 0x007FA1C0u
+			0x005D84C0u, 0x005D8590u, 0x005D9260u
 		};
-		for (uintptr_t fn : kWatchFns) {
+		for (uintptr_t fn : kCarWatchFns) {
 			if (CheckPrologueHooked(fn, selfBase, selfEnd, tgt, modBuf, modOff)) {
-				outSite = fn; return true;
+				outSite = fn; return ExtCarHookKind::DirectCarPipe;
 			}
 		}
-		// 3) Check mid-function patches inside CustomPipeRenderCB body (0x005D9909..0x005DA038).
+		// 3) Mid-function patches inside CustomPipeRenderCB body (0x005D9909..0x005DA038).
 		const auto *body = reinterpret_cast<const uint8_t *>(gta::kCarEnvMapRenderCB);
 		for (uintptr_t off = 9u; off + 5u <= 0x740u; ++off) {
 			const uint8_t op = body[off];
@@ -465,10 +468,16 @@ bool ProbeExternalCarPipeSeh(uintptr_t expectedCarCbTarget, uintptr_t selfBase, 
 			const uintptr_t site = gta::kCarEnvMapRenderCB + off;
 			const uintptr_t dst  = static_cast<uintptr_t>(static_cast<intptr_t>(site + 5u) + rel);
 			if (IsExternalCarHookTarget(dst, selfBase, selfEnd, modBuf, modOff)) {
-				outSite = site; return true;
+				outSite = site; return ExtCarHookKind::DirectCarPipe;
 			}
 		}
-		// 4) Check RwD3D9Device vtable slots (SetMaterial=49, SetTexture=65, DrawIndexedPrimitive=82, SetVS=92, SetPS=107).
+		// 4) Generic RW D3D9 material/texture/draw helpers and D3D9 device vtable slots.
+		static constexpr uintptr_t kGenericRwFns[] = { 0x007FDE70u, 0x007FE0A0u, 0x007FA1C0u };
+		for (uintptr_t fn : kGenericRwFns) {
+			if (CheckPrologueHooked(fn, selfBase, selfEnd, tgt, modBuf, modOff)) {
+				outSite = fn; return ExtCarHookKind::GenericDevice;
+			}
+		}
 		void *rwDev = *reinterpret_cast<void *const *>(gta::kRwD3D9Device);
 		if (rwDev && reinterpret_cast<uintptr_t>(rwDev) >= 0x10000u) {
 			const auto *vt = *reinterpret_cast<const uintptr_t *const *>(rwDev);
@@ -477,28 +486,26 @@ bool ProbeExternalCarPipeSeh(uintptr_t expectedCarCbTarget, uintptr_t selfBase, 
 				for (uint32_t sl : kSlots) {
 					const uintptr_t entry = vt[sl];
 					if (IsExternalCarHookTarget(entry, selfBase, selfEnd, modBuf, modOff)) {
-						outSite = entry; return true;
+						outSite = entry; return ExtCarHookKind::GenericDevice;
 					}
 					if (entry >= 0x10000u && CheckPrologueHooked(entry, selfBase, selfEnd, tgt, modBuf, modOff)) {
-						outSite = entry; return true;
+						outSite = entry; return ExtCarHookKind::GenericDevice;
 					}
 				}
 			}
 		}
 	} __except (EXCEPTION_EXECUTE_HANDLER) {}
-	return false;
+	return ExtCarHookKind::None;
 }
 
-} // namespace
-
-bool HasExternalCarPipeHook(uint64_t frameId, uintptr_t expectedCarCbTarget)
+ExtCarHookKind DetectExternalCarPipeHook(uint64_t frameId, uintptr_t expectedCarCbTarget)
 {
-	static bool s_detected = false;
+	static ExtCarHookKind s_kind = ExtCarHookKind::None;
 	static uint64_t s_lastCheckFrame = 0xFFFFFFFFFFFFFFFFull;
 	static uintptr_t s_selfBase = 0u, s_selfEnd = 0u;
-	if (s_detected) return true;
+	if (s_kind == ExtCarHookKind::DirectCarPipe) return s_kind;
 	if (s_lastCheckFrame != 0xFFFFFFFFFFFFFFFFull && (frameId == s_lastCheckFrame || (frameId & 31u) != 0u))
-		return false;
+		return s_kind;
 	s_lastCheckFrame = frameId;
 	if (s_selfBase == 0u) {
 		HMODULE hm = nullptr;
@@ -511,18 +518,27 @@ bool HasExternalCarPipeHook(uint64_t frameId, uintptr_t expectedCarCbTarget)
 		}
 	}
 	uintptr_t site = 0u, modOff = 0u; char modBuf[64]{};
-	if (ProbeExternalCarPipeSeh(expectedCarCbTarget, s_selfBase, s_selfEnd, site, modBuf, modOff)) {
-		s_detected = true;
-		LogInfo("LeafCapture: external car-pipe hook at 0x%08X -> %s+0x%X -> per-vehicle shader probe active",
-		        static_cast<unsigned>(site), modBuf, static_cast<unsigned>(modOff));
-		return true;
+	const ExtCarHookKind k = ProbeExternalCarPipeSeh(expectedCarCbTarget, s_selfBase, s_selfEnd, site, modBuf, modOff);
+	if (k != ExtCarHookKind::None && k != s_kind) {
+		s_kind = k;
+		LogInfo("LeafCapture: external %s car-pipe hook at 0x%08X -> %s+0x%X -> %s",
+		        (k == ExtCarHookKind::DirectCarPipe) ? "direct" : "device",
+		        static_cast<unsigned>(site), modBuf, static_cast<unsigned>(modOff),
+		        (k == ExtCarHookKind::DirectCarPipe) ? "full car passthrough active" : "per-vehicle shader probe active");
 	}
-	return false;
+	return s_kind;
+}
+
+} // namespace
+
+bool HasExternalCarPipeHook(uint64_t frameId, uintptr_t expectedCarCbTarget)
+{
+	return DetectExternalCarPipeHook(frameId, expectedCarCbTarget) != ExtCarHookKind::None;
 }
 
 namespace {
 struct CarCustProbeSlot {
-	uintptr_t veh;
+	uintptr_t clump;
 	uint64_t  lastProbeFrame;
 	bool      usesCust;
 };
@@ -531,49 +547,67 @@ CarCustProbeSlot g_carProbe[kCarProbeCap]{};
 int              g_vehCarScopeDepth  = 0;
 bool             g_curCarPassthrough = false;
 
+uintptr_t ResolveVehClumpKeySeh(const void *veh)
+{
+	if (!veh || reinterpret_cast<uintptr_t>(veh) < 0x10000u) return 0u;
+	__try {
+		const uintptr_t rwObj = *reinterpret_cast<const uintptr_t *>(reinterpret_cast<const uint8_t *>(veh) + 0x18u);
+		return (rwObj >= 0x10000u) ? rwObj : reinterpret_cast<uintptr_t>(veh);
+	} __except (EXCEPTION_EXECUTE_HANDLER) { return reinterpret_cast<uintptr_t>(veh); }
+}
+
 CarCustProbeSlot *FindCarProbeSlot(uintptr_t key, bool create)
 {
+	if (key == 0u) return nullptr;
 	uint32_t h = static_cast<uint32_t>((key >> 4u) ^ (key >> 16u));
 	h *= 2654435761u;
 	uint32_t idx = h & (kCarProbeCap - 1u);
 	CarCustProbeSlot *oldest = nullptr;
 	for (uint32_t i = 0; i < 16u; ++i) {
 		CarCustProbeSlot &s = g_carProbe[(idx + i) & (kCarProbeCap - 1u)];
-		if (s.veh == key) return &s;
-		if (s.veh == 0u) { if (create) { s.veh = key; s.lastProbeFrame = 0ull; s.usesCust = false; return &s; } return nullptr; }
+		if (s.clump == key) return &s;
+		if (s.clump == 0u) { if (create) { s.clump = key; s.lastProbeFrame = 0ull; s.usesCust = false; return &s; } return nullptr; }
 		if (!oldest || s.lastProbeFrame < oldest->lastProbeFrame) oldest = &s;
 	}
-	if (create && oldest) { oldest->veh = key; oldest->lastProbeFrame = 0ull; oldest->usesCust = false; return oldest; }
+	if (create && oldest) { oldest->clump = key; oldest->lastProbeFrame = 0ull; oldest->usesCust = false; return oldest; }
 	return nullptr;
 }
-bool        g_carHookFfpOnly   = false;
-uint32_t    g_carZeroProbeCnt  = 0u;
-uint32_t    g_carFfpCustSeq    = 0u;
+bool     g_carHookFfpOnly  = false;
+uint32_t g_carZeroProbeCnt = 0u;
 } // namespace
 
-bool ShouldRouteCurCarToPassthrough(uint64_t frameId, uintptr_t expectedCarCbTarget)
+bool ShouldRouteCurCarToPassthrough(uint64_t frameId, uintptr_t expectedCarCbTarget, const rw::RpAtomic *atomic)
 {
-	if (!HasExternalCarPipeHook(frameId, expectedCarCbTarget)) return false;
+	const ExtCarHookKind kind = DetectExternalCarPipeHook(frameId, expectedCarCbTarget);
+	if (kind == ExtCarHookKind::None) return false;
+	if (kind == ExtCarHookKind::DirectCarPipe) return true;
 	if (g_carHookFfpOnly) return false;
-	return (g_vehCarScopeDepth > 0) ? g_curCarPassthrough : true;
+	if (g_vehCarScopeDepth > 0) return g_curCarPassthrough;
+	// RenderAlphaAtomics (doors/glass) outside CVehicle::Render: match the exact same clump route so panels never split.
+	if (atomic && atomic->clump) {
+		if (const CarCustProbeSlot *slot = FindCarProbeSlot(reinterpret_cast<uintptr_t>(atomic->clump), false))
+			return slot->usesCust;
+	}
+	return false;
 }
 
 ScopedExternalCarPipeProbe::ScopedExternalCarPipeProbe(mc::gfx::ProxyD3D11Device9 *d, void *v, uintptr_t expectedCarCbTarget)
-	: dev(d), veh(v), frameId(d ? d->CurrentFrameId() : 0ull), startCustSeq(0u), prevRoute(g_curCarPassthrough), probing(false)
+	: dev(d), clumpKey(0u), frameId(d ? d->CurrentFrameId() : 0ull), startCustSeq(0u), prevRoute(g_curCarPassthrough), probing(false)
 {
 	++g_vehCarScopeDepth;
-	if (!dev || !veh || !HasExternalCarPipeHook(frameId, expectedCarCbTarget)) {
-		g_curCarPassthrough = false;
+	const ExtCarHookKind kind = (dev && v) ? DetectExternalCarPipeHook(frameId, expectedCarCbTarget) : ExtCarHookKind::None;
+	if (kind != ExtCarHookKind::GenericDevice) {
+		g_curCarPassthrough = (kind == ExtCarHookKind::DirectCarPipe);
 		return;
 	}
 	if (g_carHookFfpOnly) {
-		if (dev->CustomShaderBindSeq() != g_carFfpCustSeq) { g_carHookFfpOnly = false; g_carZeroProbeCnt = 0u; }
+		if (dev->HasCustomShadersBound()) { g_carHookFfpOnly = false; g_carZeroProbeCnt = 0u; }
 		else { g_curCarPassthrough = false; return; }
 	}
-	const uintptr_t key = reinterpret_cast<uintptr_t>(veh);
-	CarCustProbeSlot *slot = FindCarProbeSlot(key, false);
+	clumpKey = ResolveVehClumpKeySeh(v);
+	CarCustProbeSlot *slot = FindCarProbeSlot(clumpKey, false);
 	const bool mainRt = dev->IsRenderingToMainTarget();
-	const uint64_t stagger = static_cast<uint64_t>((key >> 4u) & 255u);
+	const uint64_t stagger = static_cast<uint64_t>((clumpKey >> 4u) & 255u);
 	const bool dueReprobe = !slot || (frameId >= slot->lastProbeFrame + 600ull && ((frameId + stagger) & 255ull) == 0ull);
 	if (mainRt && dueReprobe) {
 		probing             = true;
@@ -586,11 +620,11 @@ ScopedExternalCarPipeProbe::ScopedExternalCarPipeProbe(mc::gfx::ProxyD3D11Device
 
 ScopedExternalCarPipeProbe::~ScopedExternalCarPipeProbe()
 {
-	if (probing && dev && veh) {
+	if (probing && dev && clumpKey != 0u) {
 		const bool used = (dev->CustomShaderBindSeq() != startCustSeq) || dev->HasCustomShadersBound();
 		if (used) { g_carHookFfpOnly = false; g_carZeroProbeCnt = 0u; }
-		else if (++g_carZeroProbeCnt >= 16u) { g_carHookFfpOnly = true; g_carFfpCustSeq = dev->CustomShaderBindSeq(); }
-		if (CarCustProbeSlot *slot = FindCarProbeSlot(reinterpret_cast<uintptr_t>(veh), true)) {
+		else if (++g_carZeroProbeCnt >= 16u) { g_carHookFfpOnly = true; }
+		if (CarCustProbeSlot *slot = FindCarProbeSlot(clumpKey, true)) {
 			slot->usesCust       = used;
 			slot->lastProbeFrame = frameId;
 		}
