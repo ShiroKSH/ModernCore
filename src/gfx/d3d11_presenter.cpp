@@ -65,8 +65,8 @@ bool D3D11Presenter::Init(HWND hwnd, UINT width, UINT height)
 	if (SUCCEEDED(m_dev->QueryInterface(IID_PPV_ARGS(&m_dxgiDev))) && m_dxgiDev) {
 		m_curMaxLatency = SwapBufferCount();
 		m_dxgiDev->SetMaximumFrameLatency(m_curMaxLatency);
-		if (m_exec.IsDiscreteGpu() && (SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi))
-			m_dxgiDev->SetGPUThreadPriority(-1); // Let co-resident Chromium CEF / Coherent UI GPU process preempt cleanly under WDDM.
+		if (m_exec.IsDiscreteGpu() && (SentinelEnv().hasAmazing || SentinelEnv().hasArizona))
+			m_dxgiDev->SetGPUThreadPriority(-1); // Let out-of-process Chromium CEF GPU process preempt cleanly under WDDM.
 	}
 
 	if (!CreateSwapChainAndBackbuffer(m_swapW, m_swapH))

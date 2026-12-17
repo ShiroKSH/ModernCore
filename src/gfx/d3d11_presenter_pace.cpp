@@ -30,7 +30,7 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 	// runs 10x less often than 0.7 ms Replay frames and must NOT crush Replay into 1-in-flight lockstep!
 	const float rGpu = m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
-	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
+	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
 	const bool directBb = m_exec.LastSimDirectBb();
 	uint32_t maxAllowed = 4u;
 	if (cap > 0u && cap < 120u) maxAllowed = 1u;
@@ -82,7 +82,7 @@ void D3D11Presenter::UpdateDynamicMaxFrameLatency(uint32_t cap, float fps)
 	if (!m_dxgiDev) return;
 	const float rGpu = m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
-	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
+	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
 	const bool directBb = m_exec.LastSimDirectBb();
 	UINT want = 2u;
 	if ((m_replaySlot < 0 && !m_lastCanPinReplay) || IsAppleMetal()) want = 2u;
@@ -129,21 +129,24 @@ bool D3D11Presenter::WaitForGpuPaceSlot(uint32_t maxInFlight, bool yieldOnWork)
 
 	LARGE_INTEGER t0{}, now{};
 	QueryPerformanceCounter(&t0);
-	// 35 ms safety cap: must exceed single-frame GPU time on 1080p iGPUs (e.g. Vega 8 / UHD at 8-12 ms)
-	// so WaitForGpuPaceSlot never expires early and floods the driver queue into WSD/Present stalls!
-	const int64_t safetyLimit = (m_qpcFreq * 35LL) / 1000LL;
+	const float rGpu        = m_repGpuMs.load(std::memory_order_relaxed);
+	const float effGpu      = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
+	const bool hasCefGpu    = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
+	// 35 ms safety cap on slow/unknown GPUs; on fast discrete GPUs (<4 ms, >=4 swap buffers) bound NEW_SIM wait so
+	// a transient WDDM preemption never stalls the screen for 35 ms (#49996).
+	const int64_t safetyMs  = (!yieldOnWork && effGpu > 0.0f && effGpu < 4.0f && SwapBufferCount() >= 4u)
+		? (std::max)(8LL, static_cast<int64_t>(effGpu * 4.0f + 4.0f)) : 35LL;
+	const int64_t safetyLimit = (m_qpcFreq * safetyMs) / 1000LL;
 	auto recordSpinWait = [&](bool haveNow) {
 		if (!haveNow) QueryPerformanceCounter(&now);
 		if (now.QuadPart > t0.QuadPart)
 			m_localWaitQpcSum += (now.QuadPart - t0.QuadPart);
 	};
-	const float rGpu        = m_repGpuMs.load(std::memory_order_relaxed);
-	const float effGpu      = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
-	const bool hasCefGpu    = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
 	const bool gpuBound     = hasCefGpu || (effGpu <= 0.0f || effGpu >= 1.2f);
 	const int64_t parkAfter = (std::max)(1LL, hasCefGpu ? (m_qpcFreq / 4000LL) : ((m_qpcFreq * 4LL) / 10000LL));
 	const uint32_t maxParks = (maxInFlight <= 1u && effGpu > 0.0f && effGpu < 1.5f) ? 1u : (hasCefGpu ? 8u : 2u);
 	uint32_t parkCount = 0u, staleWakeTries = 0u, spins = 0u;
+	bool kickedFlush = false;
 	for (;;) {
 		// Back off between GetData calls so RenderThread doesn't hammer d3d11/nvwgf2um every 10ns.
 		const uint32_t pauses = (spins < 8u) ? 8u : ((spins < 32u) ? 32u : 64u);
@@ -180,6 +183,7 @@ bool D3D11Presenter::WaitForGpuPaceSlot(uint32_t maxInFlight, bool yieldOnWork)
 					if (++staleWakeTries >= 2u) ++parkCount;
 				} else { ++parkCount; }
 			} else if (elapsed >= (m_qpcFreq * 2LL) / 1000LL) {
+				if (!kickedFlush) { kickedFlush = true; m_ctx->Flush(); }
 				// Never busy-spin 100% CPU for 30+ ms when GPU/CEF is stalled: yield cleanly in 1 ms slices.
 				if (yieldOnWork && m_evWake) {
 					if (WaitForSingleObject(m_evWake, 1) == WAIT_OBJECT_0 &&
@@ -352,7 +356,7 @@ HRESULT D3D11Presenter::PresentSwapChain(UINT flags, bool fromReplay, bool recor
 	QueryPerformanceCounter(&tp1);
 	outEndQpc = tp1.QuadPart;
 	outPresMs = static_cast<float>(static_cast<double>(tp1.QuadPart - tp0.QuadPart) * m_qpcToMs);
-	const bool hasCefPres = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
+	const bool hasCefPres = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
 	if (hasCefPres && fromReplay && outPresMs >= 4.0f) {
 		m_paceDepthState = 1u; m_paceHoldFrames = 0u; m_wsdCooldownFrames = 128u;
 	}
