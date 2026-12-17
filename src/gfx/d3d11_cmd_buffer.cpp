@@ -383,7 +383,7 @@ ID3D11RasterizerState *D3D11Executor::GetRasterizerState()
 	memcpy(&slopeBiasF, &m_rs[D3DRS_SLOPESCALEDEPTHBIAS], 4);
 	// D32_FLOAT RevZ DepthBias is in float32 ULPs (not 1/2^24); scale explicit D3D9 bias and nudge coplanar
 	// non-zwrite LESSEQUAL overlays (+64 ULPs ~ 0.07mm@10m) so FFP/Retained vs custom-VS road passes never Z-fight.
-	const bool coplanarOv = (depthBiasF == 0.0f && m_rs[D3DRS_ZENABLE] != 0u && m_rs[D3DRS_ZWRITEENABLE] == 0u && m_rs[D3DRS_ZFUNC] == D3DCMP_LESSEQUAL);
+	const bool coplanarOv = (!m_vs && depthBiasF == 0.0f && m_rs[D3DRS_ZENABLE] != 0u && m_rs[D3DRS_ZWRITEENABLE] == 0u && m_rs[D3DRS_ZFUNC] == D3DCMP_LESSEQUAL);
 	const int32_t qDepthBias = (depthBiasF != 0.0f)
 		? (std::max)(-16384, (std::min)(16384, static_cast<int32_t>(depthBiasF * 268435456.0f))) : (coplanarOv ? -64 : 0);
 	const int32_t qSlopeBias = (slopeBiasF != 0.0f)

@@ -272,12 +272,12 @@ inline bool IsSphereVisibleMatSse2(const uint8_t *cam, float ox, float oy, float
 	}
 
 	const uint16_t curScan = *reinterpret_cast<const uint16_t *>(kScanCode);
+	const auto *fn = reinterpret_cast<const float *>(cam + 0xB24);
 	__m128 nA, nY;
-	if (curScan == g_frustumCacheScan && cam == g_frustumCacheCam) {
+	if (curScan == g_frustumCacheScan && cam == g_frustumCacheCam && fn[0] == g_frustumNA[0] && fn[1] == g_frustumNY[0]) {
 		nA = _mm_load_ps(g_frustumNA);
 		nY = _mm_load_ps(g_frustumNY);
 	} else {
-		const auto *fn = reinterpret_cast<const float *>(cam + 0xB24);
 		const __m128 n01  = _mm_loadu_ps(fn + 0);
 		const __m128 n12  = _mm_loadu_ps(fn + 4);
 		const __m128 n23  = _mm_loadu_ps(fn + 8);

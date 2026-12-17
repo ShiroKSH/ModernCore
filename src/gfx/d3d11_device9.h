@@ -559,6 +559,12 @@ private:
 			if (rt == m_mainColor) m_mainColorDirtyThisFrame = true;
 		}
 	}
+	void MarkDsWritten(D11Surface9 *ds) {
+		if (!ds) return;
+		const uint64_t fid = m_frameId.load(std::memory_order_relaxed);
+		if (m_savedMainCmd) ds->m_offCmdWriteFrame = fid;
+		else { ds->m_mainCmdWriteFrame = fid; if (ds->OwnerTex()) ds->OwnerTex()->m_mainCmdWriteFrame = fid; }
+	}
 	bool                      m_suppressReplayThisFrame  = false;
 	bool                      m_mainColorDirtyThisFrame  = false;
 	bool                      m_emittedRetainedThisFrame = false;

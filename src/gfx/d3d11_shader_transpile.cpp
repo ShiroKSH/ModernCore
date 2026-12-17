@@ -14,7 +14,7 @@ namespace {
 
 // Persistent disk DXBC shader cache (eliminates 25-50ms D3DCompile hitches on Amazing/Arizona).
 constexpr uint32_t kShaderCacheMagic = 0x4353434Du; // "MCSC"
-constexpr uint32_t kShaderCacheVer   = 10u; // v10: INTZ/depth-SRV Reversed-Z un-reverse + broadcast & oDepth SV_Depth
+constexpr uint32_t kShaderCacheVer   = 11u; // v11: vPos.z un-reversed from Reversed-Z to D3D9 Z convention
 
 struct DiskShaderRecHdr {
 	uint64_t hash;
@@ -286,7 +286,7 @@ std::string FormatSrc(DWORD tok, bool isPs, bool hasRel, DWORD relTok,
 		_snprintf_s(buf, sizeof(buf), _TRUNCATE, "float4(i%u)", idx & 15u);
 	} else if (rt == D3DSPR_MISCTYPE && isPs) {
 		if (idx == 0u) {
-			_snprintf_s(buf, sizeof(buf), _TRUNCATE, "float4(inp.pos.x - 0.5f, inp.pos.y - 0.5f, inp.pos.z, inp.pos.w)");
+			_snprintf_s(buf, sizeof(buf), _TRUNCATE, "float4(inp.pos.x - 0.5f, inp.pos.y - 0.5f, 1.0f - inp.pos.z, inp.pos.w)");
 		} else {
 			usesVFace = true;
 			_snprintf_s(buf, sizeof(buf), _TRUNCATE, "float4(isFrontFace ? 1.0f : -1.0f, 0.0f, 0.0f, 1.0f)");

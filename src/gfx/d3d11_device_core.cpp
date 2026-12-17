@@ -793,7 +793,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::Clear(DWORD count, CONST D3DRECT *r
 		return D3D_OK;
 
 	D11Surface9 *effClearDs = ResolveEffectiveDsv();
-	if (effClearDs) cmd.Retain(effClearDs);
+	if (effClearDs) { cmd.Retain(effClearDs); if (flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) MarkDsWritten(effClearDs); }
 	auto emitClearRect = [&](const RECT &rc) {
 		if (rc.right <= rc.left || rc.bottom <= rc.top) return;
 		const bool fullRt = (rc.left == 0 && rc.top == 0 && rc.right == rtW && rc.bottom == rtH);

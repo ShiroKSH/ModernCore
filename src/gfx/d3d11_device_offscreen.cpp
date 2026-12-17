@@ -17,7 +17,9 @@ bool ProxyD3D11Device9::OnSetRenderTargetOffscreen(D11Surface9 *newRt)
 	if (newRt && newRt != m_mainColor) {
 		const bool noIso = newRt->m_noOffscreenIso ||
 		                   (newRt->OwnerTex() && newRt->OwnerTex()->m_noOffscreenIso);
-		const bool haz = noIso || (newRt->m_mainCmdWriteFrame == fid) ||
+		const bool dsHaz = m_curDS && (m_curDS->m_mainCmdWriteFrame == fid ||
+		                   (m_curDS->OwnerTex() && m_curDS->OwnerTex()->m_mainCmdWriteFrame == fid));
+		const bool haz = noIso || dsHaz || (newRt->m_mainCmdWriteFrame == fid) ||
 		                 (newRt->OwnerTex() && (newRt->OwnerTex()->m_mainCmdWriteFrame == fid ||
 		                                        newRt->OwnerTex()->m_mainCmdReadFrame == fid));
 		if (!m_savedMainCmd) {
@@ -106,6 +108,10 @@ void ProxyD3D11Device9::CheckOffscreenDrawHazard(bool usesVb, bool usesIb)
 	if (!m_savedMainCmd)
 		return;
 	const uint64_t fid = m_frameId.load(std::memory_order_relaxed);
+	if (m_curDS && (m_curDS->m_mainCmdWriteFrame == fid || (m_curDS->OwnerTex() && m_curDS->OwnerTex()->m_mainCmdWriteFrame == fid))) {
+		AbortOffscreenIsoToMain();
+		return;
+	}
 	const void *const tex2dVt = D11Texture9::StaticVtbl();
 	for (int i = 0; i < 8; ++i) {
 		if (!m_tex[i]) continue;

@@ -316,6 +316,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::SetDepthStencilSurface(IDirect3DSur
 	if (s) s->AddRefPrivate();
 	if (m_curDS) m_curDS->ReleasePrivate();
 	m_curDS = s;
+	if (m_savedMainCmd && s) { const uint64_t fid = m_frameId.load(std::memory_order_relaxed); if (s->m_mainCmdWriteFrame == fid || (s->OwnerTex() && s->OwnerTex()->m_mainCmdWriteFrame == fid)) { AbortOffscreenIsoToMain(); return D3D_OK; } }
 	EmitTargets();
 	return D3D_OK;
 }
