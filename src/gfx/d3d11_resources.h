@@ -219,6 +219,14 @@ public:
 	ID3D11DepthStencilView   *Dsv() const { return m_dsv; }
 	ID3D11DepthStencilView   *RoDsv() const { return m_roDsv; }
 	ID3D11ShaderResourceView *Srv() const { return m_srv; }
+	void                      SwapTexAndSrv(ID3D11Texture2D *newTex, ID3D11ShaderResourceView *newSrv)
+	{
+		if (newTex) newTex->AddRef();
+		if (newSrv) newSrv->AddRef();
+		if (m_tex)  m_tex->Release();
+		if (m_srv)  m_srv->Release();
+		m_tex = newTex; m_srv = newSrv;
+	}
 	UINT                      SampleCount() const { return m_sampleCount; }
 	UINT                      Subresource() const { return m_subresource; }
 	const D3DSURFACE_DESC    &Desc() const { return m_desc; }
@@ -359,12 +367,26 @@ public:
 		m_miscFlags  = miscFlags;
 		if (recycled) for (auto *s : m_surfs) if (s) s->MarkNeedsFullInit();
 	}
+	bool                      IsPoolable() const { return m_poolable; }
+	DXGI_FORMAT               DxgiTexFmt() const { return m_dxgiTexFmt; }
+	DXGI_FORMAT               DxgiSrvFmt() const { return m_dxgiSrvFmt; }
+	UINT                      BindFlags() const { return m_bindFlags; }
+	UINT                      MiscFlags() const { return m_miscFlags; }
+	bool                      HasSrvMip0() const { return m_srvMip0 != nullptr; }
+	void                      SwapBacking(ID3D11Texture2D *newTex, ID3D11ShaderResourceView *newSrv, ID3D11ShaderResourceView *newSrvMip0,
+	                                      ID3D11Texture2D *&oldTex, ID3D11ShaderResourceView *&oldSrv, ID3D11ShaderResourceView *&oldSrvMip0)
+	{
+		oldTex = m_tex; oldSrv = m_srv; oldSrvMip0 = m_srvMip0;
+		m_tex = newTex; m_srv = newSrv; m_srvMip0 = newSrvMip0;
+		for (auto *s : m_surfs) if (s) s->SwapTexAndSrv(newTex, newSrv);
+	}
 	static const void        *StaticVtbl() { return s_vtbl; }
 
 	uint32_t m_lastRetainFrame   = 0;
 	uint64_t m_mainCmdWriteFrame = 0;
 	uint64_t m_mainCmdReadFrame  = 0;
 	bool     m_noOffscreenIso    = false;
+	bool     m_noArrayPool       = false;
 
 private:
 	static const void        *s_vtbl;
@@ -429,6 +451,14 @@ public:
 
 	ID3D11Texture2D          *D3DTex() const { return m_tex; }
 	ID3D11ShaderResourceView *Srv() const { return m_srv; }
+	void                      SwapTexAndSrv(ID3D11Texture2D *newTex, ID3D11ShaderResourceView *newSrv)
+	{
+		if (newTex) newTex->AddRef();
+		if (newSrv) newSrv->AddRef();
+		if (m_tex)  m_tex->Release();
+		if (m_srv)  m_srv->Release();
+		m_tex = newTex; m_srv = newSrv;
+	}
 	uint64_t                  UniqueId() const { return m_uniqueId; }
 	uint32_t m_lastRetainFrame = 0;
 

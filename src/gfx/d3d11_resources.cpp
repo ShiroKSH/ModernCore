@@ -452,7 +452,7 @@ void ProxyD3D11Device9::RecyclePooledTex(const Tex2DPoolKey &key, ID3D11Texture2
 		DeferRelease(tex);
 		return;
 	}
-	const uint64_t retire = m_frameId.load(std::memory_order_relaxed) + 2ull;
+	const uint64_t retire = m_frameId.load(std::memory_order_relaxed) + 5ull;
 	std::vector<Tex2DPoolEntry> evicted;
 	AcquireSRWLockExclusive(&m_texPoolLock);
 	while (!m_tex2dPool.empty() &&

@@ -463,7 +463,7 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 
 		if (pTex) {
 			g_dev->RetainTextureInCmd(pTex);
-			item.srcTex = pTex->D3DTex(); item.srcSrv = pTex->Srv();
+			item.srcTex = pTex->m_noArrayPool ? nullptr : pTex->D3DTex(); item.srcSrv = pTex->Srv();
 			item.texKey = pTex->UniqueId(); item.texRev = pTex->ContentRevision();
 			item.texValidMips = static_cast<uint8_t>(pTex->ValidMipCount());
 		} else {

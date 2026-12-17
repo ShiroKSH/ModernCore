@@ -603,4 +603,59 @@ bool ProxyD3D11Device9::ReadbackBufferToCpu(ID3D11Buffer *buf, uint32_t size, co
 	return rctx.ok;
 }
 
+bool ProxyD3D11Device9::TryRenameTexForMidFrameOverwrite(D11Surface9 *owner, ID3D11Texture2D *&tex, uint32_t subres,
+                                                         uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+	ApiLockGuard lock(&m_apiLock);
+	if (!owner || !owner->OwnerTex() || !m_curCmd || m_savedMainCmd || subres != 0u) return false;
+	D11Texture9 *const t = owner->OwnerTex();
+	if (t->D3DTex() != tex || !t->IsPoolable() || t->IsDepth() || t->ValidMipCount() != 1u ||
+	    (t->Usage() & D3DUSAGE_RENDERTARGET) != 0u || owner->Rtv() != nullptr || owner->Dsv() != nullptr)
+		return false;
+	ID3D11Device *const d3dDev = m_presenter.Device();
+	if (!d3dDev) return false;
+	const Tex2DPoolKey pk{ t->Width(), t->Height(), t->Levels(), t->DxgiTexFmt(), t->DxgiSrvFmt(),
+	                       t->BindFlags(), t->MiscFlags(), t->HasSrvMip0() };
+	ID3D11Texture2D *newTex = nullptr;
+	ID3D11ShaderResourceView *newSrv = nullptr, *newSrvMip0 = nullptr;
+	if (!AcquirePooledTex(pk, newTex, newSrv, newSrvMip0)) {
+		D3D11_TEXTURE2D_DESC td{};
+		td.Width = pk.w; td.Height = pk.h; td.MipLevels = pk.mips; td.ArraySize = 1u; td.Format = pk.texFmt;
+		td.SampleDesc = { 1u, 0u }; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = pk.bindFlags; td.MiscFlags = pk.miscFlags;
+		if (FAILED(d3dDev->CreateTexture2D(&td, nullptr, &newTex)) || !newTex) return false;
+		D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+		sd.Format = pk.srvFmt; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = pk.mips;
+		if (FAILED(d3dDev->CreateShaderResourceView(newTex, &sd, &newSrv)) || !newSrv) { newTex->Release(); return false; }
+		if (pk.hasMip0) {
+			sd.Texture2D.MipLevels = 1u;
+			if (FAILED(d3dDev->CreateShaderResourceView(newTex, &sd, &newSrvMip0)) || !newSrvMip0) {
+				newSrv->Release(); newTex->Release(); return false;
+			}
+		}
+	}
+	ID3D11Texture2D *oldTex = nullptr;
+	ID3D11ShaderResourceView *oldSrv = nullptr, *oldSrvMip0 = nullptr;
+	t->SwapBacking(newTex, newSrv, newSrvMip0, oldTex, oldSrv, oldSrvMip0);
+	auto relUnk = [](void *p) { static_cast<IUnknown *>(p)->Release(); };
+	auto &cmd = Cmd();
+	if (oldTex)     { oldTex->AddRef();     cmd.RetainCustom(oldTex, relUnk); }
+	if (oldSrv)     { oldSrv->AddRef();     cmd.RetainCustom(oldSrv, relUnk); }
+	if (oldSrvMip0) { oldSrvMip0->AddRef(); cmd.RetainCustom(oldSrvMip0, relUnk); }
+	if (!(x == 0u && y == 0u && w == owner->Desc().Width && h == owner->Desc().Height) && oldTex) {
+		CmdStretchRect sr{};
+		sr.srcTex = oldTex; sr.srcSrv = oldSrv; sr.srcSubres = 0u; sr.srcW = pk.w; sr.srcH = pk.h;
+		sr.dstTex = newTex; sr.dstSubres = 0u; sr.dstW = pk.w; sr.dstH = pk.h;
+		cmd.Emit(CmdOp::StretchRect, sr);
+	}
+	RecyclePooledTex(pk, oldTex, oldSrv, oldSrvMip0);
+	t->m_noArrayPool = true;
+	t->m_lastRetainFrame = 0u;
+	ID3D11ShaderResourceView *const curSrv = t->Srv();
+	for (uint32_t s = 0u; s < 8u; ++s) {
+		if (m_tex[s] == t) cmd.Emit(CmdOp::SetTexture, CmdSetTexture{ s, curSrv, newTex, 0u });
+	}
+	tex = newTex;
+	return true;
+}
+
 } // namespace mc::gfx

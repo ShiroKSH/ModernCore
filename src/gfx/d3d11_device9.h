@@ -342,6 +342,8 @@ public:
 	                                      ID3D11ShaderResourceView *&outSrv, ID3D11ShaderResourceView *&outSrvMip0);
 	void                 RecyclePooledTex(const Tex2DPoolKey &key, ID3D11Texture2D *tex,
 	                                      ID3D11ShaderResourceView *srv, ID3D11ShaderResourceView *srvMip0);
+	bool                 TryRenameTexForMidFrameOverwrite(D11Surface9 *owner, ID3D11Texture2D *&tex, uint32_t subres,
+	                                                      uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 
 	// Exact per-state recorded snapshot for D3D9-conformant D11StateBlock9.
 	struct StateSnapshot {
