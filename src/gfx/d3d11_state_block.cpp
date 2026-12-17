@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Softik Inquisitor (@softik_inquisitor) - All Rights Reserved. Proprietary. No copy/mod/redistribution/bundling/AI training (see LICENSE).
 #include "d3d11_state_block.h"
+#include "../core/gta_addrs.h"
+#include "../core/sentinel.h"
 
+#include <intrin.h>
 #include <string.h>
 
 namespace mc::gfx {
@@ -171,9 +174,20 @@ void D11StateBlock9::ReleaseRefs()
 	if (m_snap.ps)    { m_snap.ps->ReleasePrivate();    m_snap.ps    = nullptr; }
 }
 
+void ProxyD3D11Device9::FlushRwDirtyStatesIfPending()
+{
+	if (!SentinelEnv().isGta10US || m_recordingSb || m_inRwFlush || __readfsdword(0x24u) != m_simThreadId) return;
+	if ((*reinterpret_cast<const uint32_t *>(gta::kRwD3D9DirtyRsCount) |
+	     *reinterpret_cast<const uint32_t *>(gta::kRwD3D9DirtyTssCount)) == 0u) return;
+	m_inRwFlush = true;
+	reinterpret_cast<void(__cdecl *)()>(gta::kRwD3D9RenderStateFlush)();
+	m_inRwFlush = false;
+}
+
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateStateBlock(D3DSTATEBLOCKTYPE type, IDirect3DStateBlock9 **pp)
 {
 	if (!pp) return D3DERR_INVALIDCALL;
+	FlushRwDirtyStatesIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	auto *sb = new D11StateBlock9(this);
 	sb->InitStandardMask(type);
@@ -203,6 +217,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::EndStateBlock(IDirect3DStateBlock9 
 
 void ProxyD3D11Device9::CaptureState(StateSnapshot &out)
 {
+	FlushRwDirtyStatesIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	for (uint32_t s = 0; s < 256u; ++s) {
 		if (HasStateBit256(out.rsMask, s))

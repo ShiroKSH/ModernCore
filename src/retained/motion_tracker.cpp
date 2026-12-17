@@ -525,13 +525,15 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 					e->attachedBoneIdx = static_cast<int16_t>(bestB);
 					boundBone = bestB;
 				} else if (rdx * rdx + rdy * rdy + rdz * rdz < 2.25f) {
-					// Soft root-lock fallback for animated/bobbing/spinning Arizona local ped accessories (keeps them on LocalLivePose).
+					// Soft root-lock fallback for animated/bobbing/spinning local ped accessories (reject stationary rotating pickups!).
 					const float bdx = m_localBones[0].pos[0] - m_prevLocalBones[0].pos[0];
 					const float bdy = m_localBones[0].pos[1] - m_prevLocalBones[0].pos[1];
 					const float bdz = m_localBones[0].pos[2] - m_prevLocalBones[0].pos[2];
 					const float odx = currPos[0] - e->pos[0], ody = currPos[1] - e->pos[1], odz = currPos[2] - e->pos[2];
+					const float bd2 = bdx * bdx + bdy * bdy + bdz * bdz, od2 = odx * odx + ody * ody + odz * odz;
 					const float ex = odx - bdx, ey = ody - bdy, ez = odz - bdz;
-					if ((bdx * bdx + bdy * bdy + bdz * bdz > 2.5e-5f) && (ex * ex + ey * ey + ez * ez < 0.0225f))
+					const float dotOB = odx * bdx + ody * bdy + odz * bdz;
+					if (od2 > 2.5e-5f && bd2 > 2.5e-5f && dotOB > 0.5f * bd2 && (ex * ex + ey * ey + ez * ez) < (std::min)(0.0225f, 0.25f * bd2))
 						boundBone = 0;
 				}
 			}

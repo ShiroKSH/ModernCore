@@ -31,12 +31,13 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 	const float rGpu = m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
 	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
+	const bool directBb = m_exec.LastSimDirectBb();
 	uint32_t maxAllowed = 4u;
 	if (cap > 0u && cap < 120u) maxAllowed = 1u;
 	else if (cap > 0u && cap < 500u) maxAllowed = 2u;
 	else if (cap > 0u && cap < 2000u) maxAllowed = 3u;
 	if (IsVirtualGpu() && maxAllowed > 3u) maxAllowed = 3u;
-	if (hasCef && maxAllowed > 3u) maxAllowed = 3u;
+	if (hasCef && maxAllowed > (directBb ? 3u : 2u)) maxAllowed = directBb ? 3u : 2u;
 
 	const bool wsdCool = (m_wsdCooldownFrames > 0u);
 	if (wsdCool) --m_wsdCooldownFrames;
@@ -92,8 +93,10 @@ void D3D11Presenter::UpdateDynamicMaxFrameLatency(uint32_t cap, float fps)
 	const UINT maxSwap = SwapBufferCount();
 	if (want > maxSwap) want = maxSwap;
 	if (want != m_curMaxLatency) {
-		if (SUCCEEDED(m_dxgiDev->SetMaximumFrameLatency(want)))
+		if (SUCCEEDED(m_dxgiDev->SetMaximumFrameLatency(want))) {
 			m_curMaxLatency = want;
+			DebugSessionRecordSwapMeta(m_swapW, m_swapH, SwapBufferCount(), m_curMaxLatency, m_swapChainHasTearing, m_isExclusiveFs.load(std::memory_order_relaxed), m_hasWaitableLatency, IsVirtualGpu(), !IsVirtualGpu());
+		}
 	}
 }
 
@@ -137,7 +140,7 @@ bool D3D11Presenter::WaitForGpuPaceSlot(uint32_t maxInFlight, bool yieldOnWork)
 	const float rGpu        = m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu      = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
 	const bool hasCefGpu    = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
-	const bool gpuBound     = (effGpu <= 0.0f || effGpu >= (hasCefGpu ? 0.75f : 1.2f));
+	const bool gpuBound     = hasCefGpu || (effGpu <= 0.0f || effGpu >= 1.2f);
 	const int64_t parkAfter = (std::max)(1LL, hasCefGpu ? (m_qpcFreq / 4000LL) : ((m_qpcFreq * 4LL) / 10000LL));
 	const uint32_t maxParks = (maxInFlight <= 1u && effGpu > 0.0f && effGpu < 1.5f) ? 1u : (hasCefGpu ? 8u : 2u);
 	uint32_t parkCount = 0u, staleWakeTries = 0u, spins = 0u;
@@ -160,11 +163,11 @@ bool D3D11Presenter::WaitForGpuPaceSlot(uint32_t maxInFlight, bool yieldOnWork)
 			if (elapsed >= safetyLimit) { recordSpinWait(true); return false; }
 			const int64_t elapsedUs = (elapsed * 1000000LL) / (std::max)(1LL, m_qpcFreq);
 			const int64_t remUs     = (effGpu > 0.0f) ? (static_cast<int64_t>(effGpu * 1000.0f) - elapsedUs) : 1000LL;
-			if (gpuBound && parkCount < maxParks && elapsed >= parkAfter && (effGpu <= 0.0f || remUs > 450LL)) {
+			if (gpuBound && parkCount < maxParks && elapsed >= parkAfter && (hasCefGpu || effGpu <= 0.0f || remUs > 450LL)) {
 				DWORD wr = WAIT_TIMEOUT;
 				if (m_paceTimer) {
 					const int64_t capUs = (maxInFlight >= 2u && effGpu > 0.0f && effGpu < 5.0f) ? 250LL : 500LL;
-					const int64_t pkUs  = (effGpu <= 0.0f) ? 500LL : (std::min)(capUs, (std::max)(150LL, remUs - 300LL));
+					const int64_t pkUs  = (effGpu <= 0.0f) ? 500LL : (std::min)(capUs, (std::max)(150LL, (remUs > 450LL) ? (remUs - 300LL) : 150LL));
 					LARGE_INTEGER due{}; due.QuadPart = -pkUs * 10LL;
 					SetWaitableTimer(m_paceTimer, &due, 0, nullptr, nullptr, FALSE);
 					if (yieldOnWork && m_evWake) { HANDLE hs[2] = { m_evWake, m_paceTimer }; wr = WaitForMultipleObjects(2, hs, FALSE, 2); }

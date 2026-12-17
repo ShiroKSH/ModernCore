@@ -118,9 +118,11 @@ bool ProxyD3D11Device9::CreateMainTargets(UINT w, UINT h)
 	if (!dev) return false;
 
 	const bool virtGpu   = m_presenter.IsVirtualGpu();
+	const D3DFORMAT dsFmt = m_pp.AutoDepthStencilFormat;
+	const bool noStencil = (m_pp.EnableAutoDepthStencil == FALSE) || dsFmt == D3DFMT_D24X8 || dsFmt == D3DFMT_D16 || dsFmt == D3DFMT_D32 || dsFmt == D3DFMT_D16_LOCKABLE || dsFmt == D3DFMT_D32F_LOCKABLE;
+	m_mainHasStencil     = !virtGpu && !noStencil;
 	const bool needDsSrv = !virtGpu || (g_cfg.ambientOcclusion > 0u);
-	const DXGI_FORMAT dFmt = virtGpu ? (needDsSrv ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_D32_FLOAT)
-	                                 : DXGI_FORMAT_R32G8X24_TYPELESS;
+	const DXGI_FORMAT dFmt = m_mainHasStencil ? DXGI_FORMAT_R32G8X24_TYPELESS : (needDsSrv ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_D32_FLOAT);
 
 	const UINT msaaCount = ResolveMsaaSampleCount(m_pp.MultiSampleType, m_pp.MultiSampleQuality, DXGI_FORMAT_B8G8R8A8_UNORM, dFmt);
 	const bool isMsaa = (msaaCount > 1u);
@@ -144,12 +146,12 @@ bool ProxyD3D11Device9::CreateMainTargets(UINT w, UINT h)
 	ID3D11Texture2D *dTex = nullptr; ID3D11DepthStencilView *dDsv = nullptr; ID3D11ShaderResourceView *dSrv = nullptr;
 	if (FAILED(dev->CreateTexture2D(&dd, nullptr, &dTex)) || !dTex) { cRtv->Release(); cSrv->Release(); cTex->Release(); return false; }
 	D3D11_DEPTH_STENCIL_VIEW_DESC dsvd{};
-	dsvd.Format        = virtGpu ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+	dsvd.Format        = m_mainHasStencil ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT : DXGI_FORMAT_D32_FLOAT;
 	dsvd.ViewDimension = isMsaa ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
 	dev->CreateDepthStencilView(dTex, &dsvd, &dDsv);
 	if (needDsSrv) {
 		D3D11_SHADER_RESOURCE_VIEW_DESC dsrvd{};
-		dsrvd.Format        = virtGpu ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+		dsrvd.Format        = m_mainHasStencil ? DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS : DXGI_FORMAT_R32_FLOAT;
 		dsrvd.ViewDimension = isMsaa ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
 		if (!isMsaa) dsrvd.Texture2D.MipLevels = 1;
 		dev->CreateShaderResourceView(dTex, &dsrvd, &dSrv);
@@ -568,7 +570,7 @@ HRESULT ProxyD3D11Device9::ResetInternal(D3DPRESENT_PARAMETERS *pPP)
 		if (m_presenter.IsExclusiveFullscreen()) m_presenter.SyncExclusiveFullscreenMain(true, true);
 		if (pPP->BackBufferWidth  >= 64u) m_pp.BackBufferWidth  = pPP->BackBufferWidth;
 		if (pPP->BackBufferHeight >= 64u) m_pp.BackBufferHeight = pPP->BackBufferHeight;
-		m_pp.Windowed           = pPP->Windowed;
+		m_pp.Windowed = pPP->Windowed; m_pp.EnableAutoDepthStencil = pPP->EnableAutoDepthStencil; m_pp.AutoDepthStencilFormat = pPP->AutoDepthStencilFormat;
 		m_pp.MultiSampleType    = pPP->MultiSampleType;
 		m_pp.MultiSampleQuality = pPP->MultiSampleQuality;
 		ApplyWindowModeForPP(m_pp);
@@ -609,7 +611,7 @@ HRESULT ProxyD3D11Device9::ResetInternal(D3DPRESENT_PARAMETERS *pPP)
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::EndScene()
 {
-	FlushRetainedIfPending();
+	FlushRetainedIfPending(); FlushRwDirtyStatesIfPending();
 	static thread_local bool t_inEndScene = false;
 	if (m_detourEndScene && !t_inEndScene && !IsExternalCaptureD3D9Detour(m_detourEndScene)) {
 		t_inEndScene = true;
@@ -648,7 +650,7 @@ HRESULT ProxyD3D11Device9::PresentInternal()
 	++m_presentInternalSeq; LARGE_INTEGER tp0{}, tp1{};
 	QueryPerformanceCounter(&tp0); SetSimCpuPhase(kSimPhasePresent);
 	mc::sim::SetRendererOptWidePhase(false);
-	FlushRetainedIfPending();
+	FlushRetainedIfPending(); FlushRwDirtyStatesIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	DrainAsyncUploads(); FlushOffscreenCmdIfDirty(); m_mainColorCopied = false;
 	if (m_presenter.IsDeviceRemoved()) return D3DERR_DEVICELOST;
@@ -765,7 +767,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetBackBuffer(UINT, UINT, D3DBACKBU
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::Clear(DWORD count, CONST D3DRECT *rects, DWORD flags, D3DCOLOR color, float z, DWORD stencil)
 {
-	FlushRetainedIfPending();
+	FlushRetainedIfPending(); FlushRwDirtyStatesIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	auto &cmd = Cmd();
 	if (m_curRT) { cmd.Retain(m_curRT); MarkRtWritten(m_curRT); }
@@ -797,7 +799,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::Clear(DWORD count, CONST D3DRECT *r
 		const bool fullRt = (rc.left == 0 && rc.top == 0 && rc.right == rtW && rc.bottom == rtH);
 		// m_mainDepth always has an S8 stencil plane on non-virtual GPUs; if a mod (e.g. RefreshRateFix) leaves
 		// _RwD3D9HasStencilBuffer==0 so Clear passes ZBUFFER only, still zero stencil to prevent CStencilShadows burn-in.
-		const bool autoClearSt = (effClearDs == m_mainDepth) && fullRt && !m_presenter.IsVirtualGpu() &&
+		const bool autoClearSt = (effClearDs == m_mainDepth) && fullRt && m_mainHasStencil &&
 		                         ((flags & D3DCLEAR_ZBUFFER) != 0u) && ((flags & D3DCLEAR_STENCIL) == 0u);
 		const DWORD effFlags = autoClearSt ? (flags | D3DCLEAR_STENCIL) : flags;
 		const DWORD effSt    = autoClearSt ? 0u : stencil;
@@ -825,7 +827,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::StretchRect(IDirect3DSurface9 *src,
                                                          IDirect3DSurface9 *dst, CONST RECT *dstR,
                                                          D3DTEXTUREFILTERTYPE filter)
 {
-	FlushRetainedIfPending();
+	FlushRetainedIfPending(); FlushRwDirtyStatesIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	auto *s = static_cast<D11Surface9 *>(src);
 	auto *d = static_cast<D11Surface9 *>(dst);
@@ -871,7 +873,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::StretchRect(IDirect3DSurface9 *src,
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::ColorFill(IDirect3DSurface9 *surf, CONST RECT *rc, D3DCOLOR col)
 {
-	FlushRetainedIfPending();
+	FlushRetainedIfPending(); FlushRwDirtyStatesIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	auto *s = static_cast<D11Surface9 *>(surf);
 	if (!s || !s->Rtv()) return D3D_OK;

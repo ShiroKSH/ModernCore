@@ -605,10 +605,11 @@ bool PedSkinBatcher::CaptureSkinnedAtomic(mc::gfx::ProxyD3D11Device9 *dev, rw::R
 		const rw::RwRGBA mCol = (mat && modMatCol) ? mat->color : rw::RwRGBA{ 255, 255, 255, 255 };
 		if (modMatCol && mCol.a == 0) continue;
 
-		bool texHasAlpha = false;
-		bool swapped = false;
-		mc::gfx::D11Texture9 *pTex = (mat && mat->texture) ? ExtractSkinTex(dev, mat->texture, texHasAlpha, swapped) : nullptr;
-		if ((mat && mat->texture && (!pTex || !pTex->Srv())) || (swapped && dev->HasCustomPixelShaderBound())) {
+		bool texHasAlpha = false, swapped = false;
+		const bool hasSkinUv = (atomic->geometry->flags & (rw::kRpGeomTextured | rw::kRpGeomTextured2)) != 0;
+		const rw::RwTexture *skinTex = (hasSkinUv && mat) ? mat->texture : nullptr;
+		mc::gfx::D11Texture9 *pTex = skinTex ? ExtractSkinTex(dev, skinTex, texHasAlpha, swapped) : nullptr;
+		if ((skinTex && (!pTex || !pTex->Srv())) || (swapped && dev->HasCustomPixelShaderBound())) {
 			m_draws.resize(drawStart);
 			m_snapMats.resize(srcMatOff);
 			return false;

@@ -188,6 +188,7 @@ public:
 	void OnFullscreenDeactivated();
 	void EnsureTaskbarTab(HWND hwnd, const char *reason, bool logDiag);
 	void ResetGammaRampToIdentity();
+	void FlushRwDirtyStatesIfPending();
 	LPARAM ScaleClientMouseLParam(HWND hwnd, LPARAM lParam) const;
 	void FlushArenaIfNearFull(uint32_t incomingBytes);
 	const D3DPRESENT_PARAMETERS &PresentParams() const { return m_pp; }
@@ -561,6 +562,8 @@ private:
 	bool                      m_suppressReplayThisFrame  = false;
 	bool                      m_mainColorDirtyThisFrame  = false;
 	bool                      m_emittedRetainedThisFrame = false;
+	bool                      m_inRwFlush                = false;
+	bool                      m_mainHasStencil           = true;
 	uint32_t                  m_curPassthroughMotionId   = 0u;
 	struct SkinnedArenaSlice { uint64_t cmdSeq = 0; uint32_t off = 0; uint32_t float4Count = 0; };
 	std::vector<SkinnedArenaSlice> m_skinnedArenaSlices;

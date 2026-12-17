@@ -356,6 +356,7 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 
 	const uint32_t passMaskBits = isBuildingPipe ? 0x1u : 0u;
 	const bool modMatCol = (geomFlags & rw::kRpGeomModulateMatCol) != 0;
+	const bool hasTexCoords = (geomFlags & (rw::kRpGeomTextured | rw::kRpGeomTextured2)) != 0;
 	const bool hasPrelit = (geomFlags & rw::kRpGeomPrelit) != 0;
 	const bool useLighting = ((geomFlags & rw::kRpGeomLight) != 0) && (!isBuildingPipe || !hasPrelit);
 	const uint8_t cullCode = (rs.cullMode <= D3DCULL_NONE) ? 1u : ((rs.cullMode == D3DCULL_CW) ? 2u : 0u);
@@ -389,9 +390,9 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 		if (modMatCol && mCol.a == 0) continue;
 
 		bool texHasAlpha = false, swapped = false;
-		const rw::RwTexture *rwTex = (mat && reinterpret_cast<uintptr_t>(mat->texture) >= 0x10000u) ? mat->texture : nullptr;
+		const rw::RwTexture *rwTex = (hasTexCoords && mat && reinterpret_cast<uintptr_t>(mat->texture) >= 0x10000u) ? mat->texture : nullptr;
 		mc::gfx::D11Texture9 *pTex = rwTex ? ExtractProxyTexture(rwTex, texHasAlpha, swapped, !isCarPipe) : nullptr;
-		if ((mat && mat->texture && (!pTex || !pTex->Srv())) || (swapped && g_dev->HasCustomPixelShaderBound())) {
+		if ((rwTex && (!pTex || !pTex->Srv())) || (swapped && g_dev->HasCustomPixelShaderBound())) {
 			if (IsDebugSessionActive()) DebugDeepRecordLeafReject(6u);
 			if (IsSimDumpActive())
 				DebugDumpLine("  LEAF_REJ tex pipe=%d bld=%d swapped=%d pTex=%p meshes=%u",
