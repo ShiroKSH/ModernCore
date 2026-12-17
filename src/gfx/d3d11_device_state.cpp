@@ -688,8 +688,6 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::SetFVF(DWORD fvf)
 	// Per D3D9 spec (relied upon by ID3DXSprite/SAMPFUNCS/ImGui), SetFVF(0) is a no-op.
 	if (fvf == 0) return D3D_OK;
 	ApiLockGuard lock(&m_apiLock);
-	if (!m_recordingSb && m_fvf == fvf && m_vdecl != nullptr)
-		return D3D_OK;
 	D11VertexDecl9 *d = GetOrCreateFvfDecl(fvf);
 	if (m_recordingSb) {
 		auto &sn = m_recordingSb->Snap();

@@ -302,7 +302,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		if (offTrackCnt < 32u) offTracks[offTrackCnt++] = { rtv, w, h, 1u, false };
 		else { info.reusesOffscreenRt = true; offOverflow = true; }
 	};
-	ID3D11Resource *scanTexRes[8] = {};
+	ID3D11Resource *scanTexRes[8]; memcpy(scanTexRes, m_texRes, sizeof(scanTexRes));
 	struct ScanStretch {
 		uint32_t cmdOff = 0, srcW = 0, srcH = 0, dstW = 0, dstH = 0, cfQuadOffs[2] = {}, cfQuadCount = 0;
 		ID3D11Texture2D *srcTex = nullptr, *dstTex = nullptr;

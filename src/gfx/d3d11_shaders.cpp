@@ -275,6 +275,15 @@ VsToPs VsFfp3D(FfpVsIn inp)
 	return o;
 }
 
+float4 PickRhwTex(uint st, FfpVsIn inp)
+{
+	uint srcIdx = (flags.z >> (st * 8u)) & 7u;
+	if (srcIdx == 0u)      return (flags.x & kAttrTex0) ? inp.tex0 : float4(0, 0, 0, 1);
+	else if (srcIdx == 1u) return (flags.x & kAttrTex1) ? inp.tex1 : float4(0, 0, 0, 1);
+	else if (srcIdx == 2u) return (flags.x & kAttrTex2) ? inp.tex2 : float4(0, 0, 0, 1);
+	return (flags.x & kAttrTex3) ? inp.tex3 : float4(0, 0, 0, 1);
+}
+
 VsToPs VsFfpRHW(FfpVsIn inp)
 {
 	VsToPs o = (VsToPs)0;
@@ -317,10 +326,10 @@ VsToPs VsFfpRHW(FfpVsIn inp)
 	}
 	o.col0 = (flags.x & kAttrDiffuse)  ? inp.diffuse  : float4(1, 1, 1, 1);
 	o.col1 = (flags.x & kAttrSpecular) ? inp.specular : float4(0, 0, 0, 1);
-	o.tex0 = EvalTexCoord(0u, inp, float3(0, 0, 0), float3(0, 0, 1));
-	o.tex1 = EvalTexCoord(1u, inp, float3(0, 0, 0), float3(0, 0, 1));
-	o.tex2 = EvalTexCoord(2u, inp, float3(0, 0, 0), float3(0, 0, 1));
-	o.tex3 = EvalTexCoord(3u, inp, float3(0, 0, 0), float3(0, 0, 1));
+	o.tex0 = PickRhwTex(0u, inp);
+	o.tex1 = PickRhwTex(1u, inp);
+	o.tex2 = PickRhwTex(2u, inp);
+	o.tex3 = PickRhwTex(3u, inp);
 	o.fog  = 1.0f;
 	return o;
 }

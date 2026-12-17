@@ -512,7 +512,8 @@ void ProxyD3D11Device9::RecordUploadTex2D(D11Surface9 *owner, ID3D11Texture2D *t
 		if (!owner || !tex || !data || bytes == 0) return;
 		AsyncUploadOp op{};
 		op.kind = AsyncUploadKind::Tex2D; op.owner = owner; op.tex = tex;
-		op.a = subres; op.b = x; op.c = y; op.d = (w & 0xFFFFu) | (h << 16u); op.e = rowPitch; op.f0 = isBC ? 1u : 0u;
+		op.a = subres; op.b = x; op.c = y; op.d = (w & 0xFFFFu) | (h << 16u); op.e = rowPitch;
+		op.f0 = (isBC ? 1u : 0u) | ((x == 0u && y == 0u && w == owner->Desc().Width && h == owner->Desc().Height) ? 2u : 0u) | ((!isBC && owner->Desc().Format == D3DFMT_A8R8G8B8) ? 4u : 0u);
 		op.data.assign(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + bytes);
 		owner->AddRefPrivate();
 		AcquireSRWLockExclusive(&m_asyncLock); m_asyncUploads.push_back(std::move(op)); m_hasAsyncUploads.store(true, std::memory_order_release); ReleaseSRWLockExclusive(&m_asyncLock);

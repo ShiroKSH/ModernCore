@@ -66,6 +66,8 @@ public:
 		if (!nb) { if (p) RawByteBufRecycle(p, n); return; }
 		if (preserveContents && m_blk->ptr)
 			memcpy(p, m_blk->ptr, n);
+		else if (p)
+			memset(p, 0, n);
 		m_blk->Release();
 		m_blk = nb;
 	}

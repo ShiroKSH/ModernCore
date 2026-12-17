@@ -30,7 +30,7 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 	// runs 10x less often than 0.7 ms Replay frames and must NOT crush Replay into 1-in-flight lockstep!
 	const float rGpu = m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
-	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
+	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
 	uint32_t maxAllowed = 4u;
 	if (cap > 0u && cap < 120u) maxAllowed = 1u;
 	else if (cap > 0u && cap < 500u) maxAllowed = 2u;
@@ -81,20 +81,14 @@ void D3D11Presenter::UpdateDynamicMaxFrameLatency(uint32_t cap, float fps)
 	if (!m_dxgiDev) return;
 	const float rGpu = m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
-	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
+	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
+	const bool directBb = m_exec.LastSimDirectBb();
 	UINT want = 2u;
-	if ((m_replaySlot < 0 && !m_lastCanPinReplay) || IsAppleMetal()) {
-		want = 2u;
-	} else if (IsVirtualGpu()) {
-		want = (cap == 0u || cap > 240u) ? 6u : 2u;
-	} else if ((cap == 0u || cap >= 500u) && effGpu < 1.6f && fps >= 450.0f) {
-		want = 8u;
-	} else if ((cap == 0u || cap > 240u) && effGpu < (hasCef ? 6.0f : 10.0f)) {
-		want = 4u;
-	}
-	if (hasCef) {
-		if (want > 4u) want = 4u;
-	}
+	if ((m_replaySlot < 0 && !m_lastCanPinReplay) || IsAppleMetal()) want = 2u;
+	else if (IsVirtualGpu()) want = (cap == 0u || cap > 240u) ? 6u : 2u;
+	else if (directBb && (cap == 0u || cap >= 500u) && effGpu < 1.6f && fps >= 450.0f) want = 8u;
+	else if ((cap == 0u || cap > 240u) && effGpu < (hasCef ? 6.0f : 10.0f)) want = 4u;
+	if (hasCef && want > (directBb ? 4u : 3u)) want = directBb ? 4u : 3u;
 	const UINT maxSwap = SwapBufferCount();
 	if (want > maxSwap) want = maxSwap;
 	if (want != m_curMaxLatency) {
@@ -142,7 +136,7 @@ bool D3D11Presenter::WaitForGpuPaceSlot(uint32_t maxInFlight, bool yieldOnWork)
 	};
 	const float rGpu        = m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu      = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
-	const bool hasCefGpu    = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
+	const bool hasCefGpu    = SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi;
 	const bool gpuBound     = (effGpu <= 0.0f || effGpu >= (hasCefGpu ? 0.75f : 1.2f));
 	const int64_t parkAfter = (std::max)(1LL, hasCefGpu ? (m_qpcFreq / 4000LL) : ((m_qpcFreq * 4LL) / 10000LL));
 	const uint32_t maxParks = (maxInFlight <= 1u && effGpu > 0.0f && effGpu < 1.5f) ? 1u : (hasCefGpu ? 8u : 2u);

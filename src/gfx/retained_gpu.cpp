@@ -882,8 +882,7 @@ void RetainedGpuRenderer::ExecuteBatch(const RetainedFrameEnv &env, const Retain
 		const float stepSq = dx * dx + dy * dy + dz * dz;
 		const float fx = env.view._13, fy = env.view._23, fz = env.view._33;
 		const float fwdDot = fx * m_lastHiZCamFwd[0] + fy * m_lastHiZCamFwd[1] + fz * m_lastHiZCamFwd[2];
-		m_fastCamThisFrame = g_cfg.decoupledTick && g_cfg.cameraInterp && (g_cfg.simHz > 0u) && m_hasLastHiZCam &&
-		                     (stepSq > 0.15f * 0.15f || fwdDot < 0.96f);
+		m_fastCamThisFrame = m_hasLastHiZCam && (stepSq > 0.15f * 0.15f || fwdDot < 0.96f);
 		m_hiZCamCheckedThisFrame = true;
 		if (m_fastCamThisFrame) m_hiZValid = false;
 		if (doHiZBase && m_visPrevUav && (!m_hasLastHiZCam || m_fastCamThisFrame || stepSq > 25.0f * 25.0f || fwdDot < 0.90f)) {

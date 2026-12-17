@@ -104,14 +104,13 @@ HRESULT STDMETHODCALLTYPE D11VertexBuffer9::Unlock()
 	if (IsDynamic()) {
 		m_cpuDirty = true;
 		const bool isDisc = (lFlags & D3DLOCK_DISCARD) != 0;
-		const bool isNoOw = (lFlags & D3DLOCK_NOOVERWRITE) != 0;
 		const UINT lEnd   = lOff + lSz;
 		if (isDisc) {
 			m_pendingDiscard = true;
 			m_hasOverwrite   = false;
 			m_gpuStart       = 0;
 			m_gpuEnd         = 0;
-		} else if (!isNoOw && m_gpuEnd > m_gpuStart) {
+		} else if (m_gpuEnd > m_gpuStart) {
 			const UINT ovS = (std::max)(lOff, m_gpuStart);
 			const UINT ovE = (std::min)(lEnd, m_gpuEnd);
 			if (ovE > ovS) {
@@ -326,14 +325,13 @@ HRESULT STDMETHODCALLTYPE D11IndexBuffer9::Unlock()
 	if (IsDynamic()) {
 		m_cpuDirty = true;
 		const bool isDisc = (lFlags & D3DLOCK_DISCARD) != 0;
-		const bool isNoOw = (lFlags & D3DLOCK_NOOVERWRITE) != 0;
 		const UINT lEnd   = lOff + lSz;
 		if (isDisc) {
 			m_pendingDiscard = true;
 			m_hasOverwrite   = false;
 			m_gpuStart       = 0;
 			m_gpuEnd         = 0;
-		} else if (!isNoOw && m_gpuEnd > m_gpuStart) {
+		} else if (m_gpuEnd > m_gpuStart) {
 			const UINT ovS = (std::max)(lOff, m_gpuStart);
 			const UINT ovE = (std::min)(lEnd, m_gpuEnd);
 			if (ovE > ovS) {

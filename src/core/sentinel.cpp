@@ -110,6 +110,9 @@ void SentinelBootBegin()
 	g_env.hasAmazing    = GetModuleHandleA("aggmain.asi") != nullptr || GetModuleHandleA("azmp.dll") != nullptr ||
 	                      GetModuleHandleA("_agghandling.asi") != nullptr || FileExistsInExeDir("aggmain.asi") ||
 	                      FileExistsInExeDir("azmp.dll");
+	g_env.hasCoherentUi = GetModuleHandleA("cohtml.WindowsDesktop.dll") != nullptr ||
+	                      GetModuleHandleA("radmir-hudloader.asi") != nullptr ||
+	                      FileExistsInExeDir("cohtml.WindowsDesktop.dll") || FileExistsInExeDir("radmir-hudloader.asi");
 	g_env.hasFLA        = GetModuleHandleA("$fastman92limitAdjuster.asi") != nullptr ||
 	                      GetModuleHandleA("fastman92limitAdjuster.asi") != nullptr ||
 	                      FileExistsInExeDir("$fastman92limitAdjuster.asi") ||

@@ -485,7 +485,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 					}
 					if (!isLive) break;
 				}
-				if (!liveViewOverride || !mainColorRes || c.srcTex != mainColorRes) break;
+				if (!mainColorRes || c.srcTex != mainColorRes) break;
 			}
 			if (!isReplay && !keepReplay) {
 				if (c.srcTex) NoteDeadStretchSrvRead(c.srcTex);

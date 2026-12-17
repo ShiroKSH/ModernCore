@@ -395,7 +395,7 @@ bool IsExternalCarHookTarget(uintptr_t target, uintptr_t selfBase, uintptr_t sel
 		if (GetModuleFileNameA(hm, path, MAX_PATH) > 0u) {
 			const char *base = path;
 			for (const char *c = path; *c; ++c) if (*c == '\\' || *c == '/') base = c + 1;
-			if (_stricmp(base, "d3d9.dll") == 0 || _stricmp(base, "SilentPatchSA.asi") == 0) return false;
+			if (_stricmp(base, "d3d9.dll") == 0 || _stricmp(base, "SilentPatchSA.asi") == 0 || _stricmp(base, "samp.dll") == 0) return false;
 			strncpy_s(modBuf, base, _TRUNCATE);
 			modOff = target - reinterpret_cast<uintptr_t>(hm);
 			return true;
@@ -565,8 +565,8 @@ ScopedExternalCarPipeProbe::ScopedExternalCarPipeProbe(mc::gfx::ProxyD3D11Device
 	const uintptr_t key = reinterpret_cast<uintptr_t>(veh);
 	CarCustProbeSlot *slot = FindCarProbeSlot(key, false);
 	const bool mainRt = dev->IsRenderingToMainTarget();
-	const uint64_t stagger = static_cast<uint64_t>((key >> 4u) & 63u);
-	const bool dueReprobe = !slot || (frameId >= slot->lastProbeFrame + 64ull && ((frameId + stagger) & 63ull) == 0ull);
+	const uint64_t stagger = static_cast<uint64_t>((key >> 4u) & 255u);
+	const bool dueReprobe = !slot || (frameId >= slot->lastProbeFrame + 600ull && ((frameId + stagger) & 255ull) == 0ull);
 	if (mainRt && dueReprobe) {
 		probing             = true;
 		startCustSeq        = dev->CustomShaderBindSeq();
