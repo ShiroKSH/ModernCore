@@ -403,11 +403,19 @@ struct ModelInfoHashIndex {
 
 	void SyncLiveTableMeta()
 	{
-		const auto *pMov = reinterpret_cast<const uint8_t *>(0x004C5A40u);
-		if (pMov[0] == 0x8Bu && pMov[1] == 0x04u && pMov[2] == 0x8Du) {
-			uintptr_t arrAddr = 0; memcpy(&arrAddr, pMov + 3, 4);
+		const auto *pGet = reinterpret_cast<const uint8_t *>(0x00403DA4u);
+		if (pGet[0] == 0x8Bu && pGet[1] == 0x04u && pGet[2] == 0x85u) {
+			uintptr_t arrAddr = 0; memcpy(&arrAddr, pGet + 3, 4);
 			if (arrAddr >= 0x10000u && reinterpret_cast<void *const *>(arrAddr) != ptrs) {
 				ptrs = reinterpret_cast<void *const *>(arrAddr); built = false;
+			}
+		} else {
+			const auto *pMov = reinterpret_cast<const uint8_t *>(0x004C5A40u);
+			if (pMov[0] == 0x8Bu && pMov[1] == 0x04u && pMov[2] == 0x8Du) {
+				uintptr_t arrAddr = 0; memcpy(&arrAddr, pMov + 3, 4);
+				if (arrAddr >= 0x10000u && reinterpret_cast<void *const *>(arrAddr) != ptrs) {
+					ptrs = reinterpret_cast<void *const *>(arrAddr); built = false;
+				}
 			}
 		}
 		const auto *pCmp = reinterpret_cast<const uint8_t *>(0x004C59D1u);
@@ -426,7 +434,7 @@ struct ModelInfoHashIndex {
 		nextInBkt.assign(static_cast<size_t>(cap), kEmpty);
 		for (int32_t i = cap - 1; i >= 0; --i) {
 			const void *mi = ptrs[i];
-			if (!mi) continue;
+			if (reinterpret_cast<uintptr_t>(mi) < 0x10000u) continue;
 			const uint32_t b = HashKey(ReadKey(mi));
 			nextInBkt[static_cast<size_t>(i)] = head[b];
 			head[b] = i;
@@ -436,6 +444,7 @@ struct ModelInfoHashIndex {
 
 	void *LookupRange(uint32_t key, int32_t minIdx, int32_t maxIdx, int32_t *outIdx)
 	{
+		SyncLiveTableMeta();
 		if (!built) Rebuild();
 		if (!ptrs || limit <= 0) return nullptr;
 		if (minIdx < 0) minIdx = 0;
@@ -445,7 +454,7 @@ struct ModelInfoHashIndex {
 			for (int32_t idx = head[HashKey(key)]; idx != kEmpty; idx = nextInBkt[static_cast<size_t>(idx)]) {
 				if (idx >= minIdx && idx <= hi) {
 					void *mi = ptrs[idx];
-					if (mi && ReadKey(mi) == key) { if (outIdx) *outIdx = idx; return mi; }
+					if (reinterpret_cast<uintptr_t>(mi) >= 0x10000u && ReadKey(mi) == key) { if (outIdx) *outIdx = idx; return mi; }
 				}
 				if (idx > hi) break;
 			}
@@ -455,7 +464,7 @@ struct ModelInfoHashIndex {
 		const int32_t liveHi = (std::min)(maxIdx, limit - 1);
 		for (int32_t i = minIdx; i <= liveHi; ++i) {
 			void *mi = ptrs[i];
-			if (mi && ReadKey(mi) == key) { Rebuild(); if (outIdx) *outIdx = i; return mi; }
+			if (reinterpret_cast<uintptr_t>(mi) >= 0x10000u && ReadKey(mi) == key) { Rebuild(); if (outIdx) *outIdx = i; return mi; }
 		}
 		return nullptr;
 	}

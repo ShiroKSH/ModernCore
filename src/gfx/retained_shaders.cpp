@@ -230,9 +230,9 @@ VsOut VsRetainedRigid(RigidVsIn inp)
 	o.uv0 = inp.uv0;
 
 	float fogF = 1.0f;
-	if ((d.flags & 16u) && fogParams.y > 0.0f) {
-		float viewZ = dot(posRel, float3(mView[0][2], mView[1][2], mView[2][2]));
-		fogF = saturate((fogParams.x - abs(viewZ)) * fogParams.y);
+	if ((d.flags & 16u) && fogParams.y != 0.0f) {
+		float viewZ = abs(dot(posRel, float3(mView[0][2], mView[1][2], mView[2][2])));
+		fogF = (fogParams.y > 0.0f) ? saturate((fogParams.x - viewZ) * fogParams.y) : ((viewZ < fogParams.x) ? 1.0f : 0.0f);
 	}
 	o.fog      = fogF;
 	o.texSlice = d.texSlice;
@@ -309,9 +309,9 @@ VsOutOpaque VsRetainedMergedOpaque(MergedVsIn inp)
 		o.color = float4(saturate(vCol.rgb * mCol.rgb), vCol.a * mCol.a);
 	}
 	float fogF = 1.0f;
-	if ((d.flags & 16u) && fogParams.y > 0.0f) {
-		float viewZ = dot(posRel, float3(mView[0][2], mView[1][2], mView[2][2]));
-		fogF = saturate((fogParams.x - abs(viewZ)) * fogParams.y);
+	if ((d.flags & 16u) && fogParams.y != 0.0f) {
+		float viewZ = abs(dot(posRel, float3(mView[0][2], mView[1][2], mView[2][2])));
+		fogF = (fogParams.y > 0.0f) ? saturate((fogParams.x - viewZ) * fogParams.y) : ((viewZ < fogParams.x) ? 1.0f : 0.0f);
 	}
 	o.uvFog = float3(asfloat(v1.zw), fogF);
 	o.texSlice = d.texSlice;
@@ -515,9 +515,9 @@ VsOut VsRetainedSkinned(SkinnedVsIn inp)
 
 	o.uv0 = inp.uv0;
 	float fogF = 1.0f;
-	if ((d.flags & 16u) && fogParams.y > 0.0f) {
-		float viewZ = dot(posRel, float3(mView[0][2], mView[1][2], mView[2][2]));
-		fogF = saturate((fogParams.x - abs(viewZ)) * fogParams.y);
+	if ((d.flags & 16u) && fogParams.y != 0.0f) {
+		float viewZ = abs(dot(posRel, float3(mView[0][2], mView[1][2], mView[2][2])));
+		fogF = (fogParams.y > 0.0f) ? saturate((fogParams.x - viewZ) * fogParams.y) : ((viewZ < fogParams.x) ? 1.0f : 0.0f);
 	}
 	o.fog      = fogF;
 	o.texSlice = d.texSlice;
@@ -580,9 +580,9 @@ Im3DVsOut VsRetainedIm3D(Im3DVsIn inp)
 	o.color = inp.color;
 	o.uv    = inp.uv;
 	float fogF = 1.0f;
-	if ((d.flags & 16u) && fogParams.y > 0.0f) {
-		float viewZ = dot(posRel, float3(mView[0][2], mView[1][2], mView[2][2]));
-		fogF = saturate((fogParams.x - abs(viewZ)) * fogParams.y);
+	if ((d.flags & 16u) && fogParams.y != 0.0f) {
+		float viewZ = abs(dot(posRel, float3(mView[0][2], mView[1][2], mView[2][2])));
+		fogF = (fogParams.y > 0.0f) ? saturate((fogParams.x - viewZ) * fogParams.y) : ((viewZ < fogParams.x) ? 1.0f : 0.0f);
 	}
 	o.fog      = fogF;
 	o.flags    = d.flags;

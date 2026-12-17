@@ -476,8 +476,9 @@ void D3D11Executor::FillVsFrameCb(FfpVsFrameCB &fcb, const D3DMATRIX &activeView
 	memcpy(&fStart, &fogStart,   4);
 	memcpy(&fEnd,   &fogEnd,     4);
 	memcpy(&fDens,  &fogDensity, 4);
+	const float fSpan = fEnd - fStart;
 	fcb.fogParams[0] = fStart; fcb.fogParams[1] = fEnd; fcb.fogParams[2] = fDens;
-	fcb.fogParams[3] = (fabsf(fEnd - fStart) > 1e-4f) ? (1.0f / (fEnd - fStart)) : 0.0f;
+	fcb.fogParams[3] = (fSpan > 1e-4f) ? (1.0f / fSpan) : ((fEnd > 5.0f) ? -1.0f : 0.0f);
 	uint32_t activeLights = 0;
 	for (int i = 0; i < 8; ++i) {
 		if (!lightEn[i]) continue;

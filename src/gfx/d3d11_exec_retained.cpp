@@ -104,7 +104,8 @@ bool D3D11Executor::ExecuteRetainedOp(CmdOp op, const void *pay, const FrameCmdB
 		if (m_retainedReady && c.itemCount > 0) {
 			if (m_preserveReplayActive) InvalidateReplayCl();
 			if (!isReplay) Diag().retainedDraws.fetch_add(c.itemCount, std::memory_order_relaxed);
-			if (dumping) DebugDumpLine("  RetainedBatch items=%u liveCam=%d", c.itemCount, liveViewOverride ? 1 : 0);
+			if (dumping) DebugDumpLine("  RetainedBatch items=%u liveCam=%d fog=(%.2f,%.2f,%.2f %.1f..%.1f)",
+				c.itemCount, liveViewOverride ? 1 : 0, c.env.fogColor[0], c.env.fogColor[1], c.env.fogColor[2], c.env.fogStart, c.env.fogEnd);
 			RetainedFrameEnv env = c.env;
 			m_retained.SetNextBatchRawEnv(c.env, liveViewOverride != nullptr);
 			if (liveViewOverride) PatchEnvView(env, liveViewOverride, m_replayProjScale);

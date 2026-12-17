@@ -267,7 +267,7 @@ VsToPs VsFfp3D(FfpVsIn inp)
 	if (flags.x & kStateFogEn) {
 		uint fMode = (flags.y >> 8u) & 3u;
 		float fd = abs(posV.z);
-		if (fMode == 3u)      fogF = saturate((fogParams.y - fd) * fogParams.w);
+		if (fMode == 3u)      fogF = (fogParams.w > 0.0f) ? saturate((fogParams.y - fd) * fogParams.w) : ((fogParams.w < 0.0f && fd >= fogParams.y) ? 0.0f : 1.0f);
 		else if (fMode == 1u) fogF = exp(-fd * fogParams.z);
 		else if (fMode == 2u) fogF = exp(-fd * fd * fogParams.z * fogParams.z);
 	}

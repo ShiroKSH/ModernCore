@@ -676,7 +676,8 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 			uint32_t mCode = (ftm != 0u) ? ((ftm == D3DFOG_EXP) ? 2u : ((ftm == D3DFOG_EXP2) ? 3u : 1u))
 			               : ((!useCustomVs || m_vs->Compiled().wroteFog) ? 4u : ((fvm != 0u) ? ((fvm == D3DFOG_EXP) ? 2u : ((fvm == D3DFOG_EXP2) ? 3u : 1u)) : 0u));
 			const float span = fEnd - fStart;
-			const bool fogOn = g_cfg.shaderFog && (mCode != 0u) && (m_rs[D3DRS_FOGENABLE] != 0u) && !isRhw && (m_rs[D3DRS_ZENABLE] != 0u) && IsPerspective3DProj(m_proj) && ((mCode != 1u) || (fEnd > 5.0f && span > 1.0f));
+			const float invSpan = (span > 1e-4f) ? (1.0f / span) : ((fEnd > 5.0f) ? 1e6f : 0.0f);
+			const bool fogOn = g_cfg.shaderFog && (mCode != 0u) && (m_rs[D3DRS_FOGENABLE] != 0u) && !isRhw && (m_rs[D3DRS_ZENABLE] != 0u) && IsPerspective3DProj(m_proj) && ((mCode != 1u) || (fEnd > 5.0f));
 			if (!fogOn) {
 				if (!prepSkip && m_cbPsFogOff && m_boundPsFogObj != m_cbPsFogOff) { m_ctx->PSSetConstantBuffers(3, 1, &m_cbPsFogOff); m_boundPsFogObj = m_cbPsFogOff; m_boundPsFogRingFirst = 0xFFFFFFFFu; }
 			} else if (cbHit && cbHit->psFogFirst != 0xFFFFFFFFu) {
@@ -689,7 +690,7 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 						if (m_recordingReplayCl) { AbortReplayCl("cbPsFog"); return false; }
 						if (m_preserveReplayActive) InvalidateReplayCl();
 						float fg[8]{}; ColorToFloat4(m_rs[D3DRS_FOGCOLOR], fg);
-						fg[4] = fEnd; fg[5] = (fabsf(span) > 1e-4f) ? (1.0f / span) : 0.0f; fg[6] = fDens; fg[7] = static_cast<float>(mCode);
+						fg[4] = fEnd; fg[5] = invSpan; fg[6] = fDens; fg[7] = static_cast<float>(mCode);
 						UpdateCB(m_ctx, m_cbPsFog, fg, sizeof(fg), isReplay ? &m_curRepMapCnt : nullptr);
 						memcpy(m_boundPsFogKey, fk, sizeof(fk)); m_cbPsFogKeyValid = true;
 					}
@@ -699,7 +700,7 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 				if (!isReplay && !m_preserveReplayActive) {
 					if (m_curPsFogRingFirst == 0xFFFFFFFFu || memcmp(fk, m_ringPsFogKey, sizeof(fk)) != 0) {
 						float fg[8]{}; ColorToFloat4(m_rs[D3DRS_FOGCOLOR], fg);
-						fg[4] = fEnd; fg[5] = (fabsf(span) > 1e-4f) ? (1.0f / span) : 0.0f; fg[6] = fDens; fg[7] = static_cast<float>(mCode);
+						fg[4] = fEnd; fg[5] = invSpan; fg[6] = fDens; fg[7] = static_cast<float>(mCode);
 						uint32_t f0 = 0, fc = 0;
 						if (uploadRingStruct(fg, sizeof(fg), f0, fc)) {
 							if (cpuSh) { if (!bindFallbackFog()) return; }

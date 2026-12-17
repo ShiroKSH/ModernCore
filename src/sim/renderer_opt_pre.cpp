@@ -70,7 +70,7 @@ __forceinline void PreRenderEntityFiltered(uint8_t *ent, uint8_t *const *miPtrs,
 			? static_cast<int32_t>(*reinterpret_cast<const uint16_t *>(ent + 0x22u))
 			: static_cast<int32_t>(*reinterpret_cast<const int16_t *>(ent + 0x22u));
 		uint8_t *mi = (id >= 0 && static_cast<uint32_t>(id) < g_miCountPre) ? miPtrs[id] : nullptr;
-		if (mi && *reinterpret_cast<const uint8_t *>(mi + 0x0Du) == 0u) {
+		if (reinterpret_cast<uintptr_t>(mi) >= 0x10000u && *reinterpret_cast<const uint8_t *>(mi + 0x0Du) == 0u) {
 			const auto *miVt = *reinterpret_cast<const uintptr_t *const *>(mi);
 			const uint16_t mFlags = *reinterpret_cast<const uint16_t *>(mi + 0x12u);
 			if ((mFlags & 1u) != 0u) {
@@ -99,6 +99,11 @@ __forceinline void PreRenderEntityFiltered(uint8_t *ent, uint8_t *const *miPtrs,
 void __cdecl FastPreRenderAll()
 {
 	static constexpr uintptr_t kCntAddrs[4] = { 0x00B76840u, 0x00B76844u, 0x00B76838u, 0x00B7683Cu };
+	const auto *pGet = reinterpret_cast<const uint8_t *>(0x00403DA4u);
+	if (pGet[0] == 0x8Bu && pGet[1] == 0x04u && pGet[2] == 0x85u) {
+		uintptr_t liveArr = 0; memcpy(&liveArr, pGet + 3, 4);
+		if (liveArr >= 0x10000u) g_miPtrsPre = liveArr;
+	}
 	uint8_t *const *const miPtrs = reinterpret_cast<uint8_t *const *>(g_miPtrsPre);
 	const int32_t uvOff = *reinterpret_cast<const int32_t *>(0x00C9AB84u);
 

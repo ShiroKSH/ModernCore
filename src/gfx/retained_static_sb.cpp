@@ -104,8 +104,9 @@ void FillFrameCbNoFrustum(const RetainedFrameEnv &env, float subTickBackAlpha, c
 	cb.fogColor[1]     = env.fogColor[1];
 	cb.fogColor[2]     = env.fogColor[2];
 	cb.fogColor[3]     = env.fogStart;
+	const float fogSpan = env.fogEnd - env.fogStart;
 	cb.fogParams[0]    = env.fogEnd;
-	cb.fogParams[1]    = (fabsf(env.fogEnd - env.fogStart) > 1e-4f) ? (1.0f / (env.fogEnd - env.fogStart)) : 0.0f;
+	cb.fogParams[1]    = (fogSpan > 1e-4f) ? (1.0f / fogSpan) : ((env.fogEnd > 5.0f) ? -1.0f : 0.0f);
 	cb.motionParams[0] = subTickBackAlpha;
 	cb.motionParams[1] = cfMul[0];
 	cb.motionParams[2] = cfMul[1];

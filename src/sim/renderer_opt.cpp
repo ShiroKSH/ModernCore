@@ -362,8 +362,15 @@ int __cdecl HkSetupBigBuildingVisibility(uint8_t *ent, float *outDist)
 {
 	const int32_t currArea = *reinterpret_cast<const int32_t *>(kCurrArea);
 	const int modelId = ReadModelId(ent, g_unsignedIdBig);
+	const auto *pGet = reinterpret_cast<const uint8_t *>(0x00403DA4u);
+	if (pGet[0] == 0x8Bu && pGet[1] == 0x04u && pGet[2] == 0x85u) {
+		uintptr_t liveArr = 0; memcpy(&liveArr, pGet + 3, 4);
+		if (liveArr >= 0x10000u) g_modelInfoPtrsBig = liveArr;
+	}
 	auto *const *miTable = reinterpret_cast<uint8_t *const *>(g_modelInfoPtrsBig);
 	uint8_t *mi = miTable[modelId];
+	if (reinterpret_cast<uintptr_t>(mi) < 0x10000u)
+		return 0;
 
 	const uint8_t areaCode = *(ent + 0x2F);
 	if (static_cast<int32_t>(areaCode) != currArea && areaCode != 13u)
@@ -375,15 +382,18 @@ int __cdecl HkSetupBigBuildingVisibility(uint8_t *ent, float *outDist)
 	if (modelType == 3u) {
 		const uint8_t *ti = reinterpret_cast<ModelGetTimeInfoFn>(miVt[5])(mi, nullptr);
 		const int16_t otherTimeModel = *reinterpret_cast<const int16_t *>(ti + 2);
+		uint8_t *otherMi = (otherTimeModel != -1) ? miTable[otherTimeModel] : nullptr;
+		const bool otherLoaded = (reinterpret_cast<uintptr_t>(otherMi) >= 0x10000u) &&
+		                         (*reinterpret_cast<void **>(otherMi + 0x1C) != nullptr);
 		const bool inRange = reinterpret_cast<IsInTimeRangeFn>(kFnIsInTimeRange)(ti[0], ti[1]);
 		if (!inRange) {
-			if (otherTimeModel == -1 || *reinterpret_cast<void **>(miTable[otherTimeModel] + 0x1C) != nullptr) {
+			if (otherTimeModel == -1 || otherLoaded) {
 				void **entVt = *reinterpret_cast<void ***>(ent);
 				reinterpret_cast<EntityDeleteRwFn>(entVt[8])(ent, nullptr);
 				return 0;
 			}
 			bTimeOk = false;
-		} else if (otherTimeModel != -1 && *reinterpret_cast<void **>(miTable[otherTimeModel] + 0x1C) != nullptr) {
+		} else if (otherLoaded) {
 			*(mi + 0x0C) = 0xFFu;
 		}
 	} else if (modelType == 6u) {
