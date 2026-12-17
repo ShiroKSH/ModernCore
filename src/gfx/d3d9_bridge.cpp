@@ -459,7 +459,7 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 	}
 
 	if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0u) == SC_KEYMENU) return 0; // Block Alt/F10 modal menu loop.
-	if (msg == WM_MENUCHAR) return MAKELRESULT(0, MNC_CLOSE);
+	if (msg == WM_MENUCHAR) return MAKELRESULT(0, MNC_CLOSE); if (msg == WM_SYSCHAR) return 0;
 
 	if (g_wndProcFilter && g_wndProcFilter(hwnd, msg, wParam, lParam))
 		return (msg == WM_SETCURSOR) ? TRUE : 0;
