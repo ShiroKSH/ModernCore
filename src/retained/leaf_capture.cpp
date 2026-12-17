@@ -50,7 +50,7 @@ SkinNodeFn     g_origSkinNode      = nullptr;
 GeomDestroyFn  g_origGeomDestroy   = nullptr;
 ClumpRenderFn  g_origClumpRender   = nullptr;
 VehRenderFn    g_origVehicleRender = nullptr;
-bool           g_inAllInOneFallback = false;
+bool           g_inAllInOneFallback = false, g_leafCapturedInNode = false;
 int            g_inClumpRender      = 0;
 
 mc::gfx::ProxyD3D11Device9 *g_dev = nullptr;
@@ -645,7 +645,7 @@ bool ShouldTrackBuildingPassthroughSeh(const rw::RpAtomic *a)
 void __cdecl hkBuildingDnRenderCB(void *repEntry, void *object, uint8_t type, uint32_t flags)
 {
 	auto *atomic = static_cast<rw::RpAtomic *>(object);
-	if (!g_inAllInOneFallback && type == 1u && TryCaptureSeh(atomic, flags, true, true)) return;
+	if (!g_inAllInOneFallback && type == 1u && TryCaptureSeh(atomic, flags, ResolveBuildingAtomicIsDnSeh(atomic), true)) { g_leafCapturedInNode = true; return; }
 	FlushLeafCaptureIfTransparent();
 	ScopedPassthroughMotion pm;
 	if (type == 1u && ShouldTrackBuildingPassthroughSeh(atomic)) pm.TrackAtomicIf(atomic, false);
@@ -655,7 +655,7 @@ void __cdecl hkBuildingDnRenderCB(void *repEntry, void *object, uint8_t type, ui
 void __cdecl hkBuildingRenderCB(void *repEntry, void *object, uint8_t type, uint32_t flags)
 {
 	auto *atomic = static_cast<rw::RpAtomic *>(object);
-	if (!g_inAllInOneFallback && type == 1u && TryCaptureSeh(atomic, flags, false, true)) return;
+	if (!g_inAllInOneFallback && type == 1u && TryCaptureSeh(atomic, flags, false, true)) { g_leafCapturedInNode = true; return; }
 	FlushLeafCaptureIfTransparent();
 	ScopedPassthroughMotion pm;
 	if (type == 1u && ShouldTrackBuildingPassthroughSeh(atomic)) pm.TrackAtomicIf(atomic, false);
@@ -668,8 +668,7 @@ void __cdecl hkDefaultRenderCB(void *repEntry, void *object, uint8_t type, uint3
 	auto *atomic = static_cast<rw::RpAtomic *>(object);
 	const bool isDefaultRigid = !g_inAllInOneFallback && (type == 1u) && atomic &&
 		(!atomic->pipeline || atomic->pipeline->pluginId == 0u);
-	if (isDefaultRigid && TryCaptureSeh(atomic, flags, false, false))
-		return;
+	if (isDefaultRigid && TryCaptureSeh(atomic, flags, false, false)) { g_leafCapturedInNode = true; return; }
 	FlushLeafCaptureIfTransparent();
 	ScopedPassthroughMotion pm;
 	if (type == 1u) pm.TrackAtomicIf(atomic, true);
@@ -681,8 +680,7 @@ void __cdecl hkCarEnvMapRenderCB(void *repEntry, void *object, uint8_t type, uin
 	// Vehicles (_ok/_dam/_vlo, paint/remap/lights/plates/dirt + crash deformation via lockedSinceLastInst).
 	auto *atomic = static_cast<rw::RpAtomic *>(object);
 	const bool extCar = ShouldRouteCurCarToPassthrough(g_dev ? g_dev->CurrentFrameId() : 0ull, reinterpret_cast<uintptr_t>(&hkCarEnvMapRenderCB), atomic);
-	if (!extCar && !g_inAllInOneFallback && g_cfg.retainedDynamic && type == 1u && TryCaptureSeh(atomic, flags, false, false, true))
-		return;
+	if (!extCar && !g_inAllInOneFallback && g_cfg.retainedDynamic && type == 1u && TryCaptureSeh(atomic, flags, false, false, true)) { g_leafCapturedInNode = true; return; }
 	FlushLeafCaptureIfTransparent();
 	ScopedPassthroughMotion pm;
 	if (type == 1u) pm.TrackAtomicIf(atomic, false);
@@ -698,8 +696,7 @@ void __cdecl hkMatFxRenderCB(void *repEntry, void *object, uint8_t type, uint32_
 {
 	// RpMatFX D3D9 pipeline: capture rpMATFXEFFECTNULL atomics into RetainedBatch; active MatFX effects passthrough cleanly.
 	auto *atomic = static_cast<rw::RpAtomic *>(object);
-	if (!g_inAllInOneFallback && g_cfg.retainedDynamic && type == 1u && TryCaptureSeh(atomic, flags, false, false, false, true))
-		return;
+	if (!g_inAllInOneFallback && g_cfg.retainedDynamic && type == 1u && TryCaptureSeh(atomic, flags, false, false, false, true)) { g_leafCapturedInNode = true; return; }
 	FlushLeafCaptureIfTransparent();
 	ScopedPassthroughMotion pm;
 	if (type == 1u) pm.TrackAtomicIf(atomic, true);
@@ -794,8 +791,18 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 				pm.TrackAtomicIf(atomic, !isCarPid);
 			} else {
 				LogExtAllInOneCallbacksOnce(icb, ricb, lcb, rcb);
-				if (IsDebugSessionActive()) DebugDeepRecordLeafReject(3u);
-				FlushLeafCaptureIfTransparent(); pm.TrackAtomicIf(atomic, !isCarPid);
+				// Leaf-Delegation Capture: let external rcb (e.g. arizona.asi) run icb/lcb & its own per-draw shader check;
+				// if it delegates to vanilla FFP (0x5D6480/0x5D77D0/0x756DF0), our leaf hook captures it cleanly with 0 flicker.
+				const bool allowDeleg = isGtaCb(lcb) && !HasGlobalGraphicOverhaulMod(g_dev->CurrentFrameId());
+				if (!allowDeleg) FlushLeafCaptureIfTransparent();
+				if (!allowDeleg || isCarPid || ShouldTrackBuildingPassthroughSeh(atomic)) pm.TrackAtomicIf(atomic, !isCarPid);
+				const bool prevCap = g_leafCapturedInNode; g_leafCapturedInNode = false;
+				g_inAllInOneFallback = !allowDeleg;
+				const int32_t r = g_origAllInOneNode(self, params);
+				const bool didCap = g_leafCapturedInNode; g_leafCapturedInNode = prevCap;
+				g_inAllInOneFallback = prevFb;
+				if (!didCap && IsDebugSessionActive()) DebugDeepRecordLeafReject(3u);
+				return r;
 			}
 			g_inAllInOneFallback = true;
 			const int32_t r = g_origAllInOneNode(self, params);

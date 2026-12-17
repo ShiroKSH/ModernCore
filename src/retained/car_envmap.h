@@ -67,6 +67,12 @@ struct ScopedExternalCarPipeProbe {
 // Logs unique non-GTA RxD3D9AllInOne render callbacks once for telemetry diagnostics.
 void LogExtAllInOneCallbacksOnce(uintptr_t icb, uintptr_t ricb, uintptr_t lcb, uintptr_t rcb);
 
+// Detects global graphic overhaul mods (SkyGFX / ENB / PS2Reflections / RenderHook / local d3d9) that override world FFP.
+bool HasGlobalGraphicOverhaulMod(uint64_t frameId);
+
+// Resolves true Day/Night vs Day-only status of a building atomic via vanilla GTA:SA GetPipelineID plugin (0x008D6080).
+bool ResolveBuildingAtomicIsDnSeh(const rw::RpAtomic *atomic);
+
 // Tracks active CVehicle::Render root & welded motionId so foreign-root custom plates rendered inside CVehicle::Render inherit it.
 struct ScopedActiveVehMotion {
 	const void *prevRoot;

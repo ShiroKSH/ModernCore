@@ -429,8 +429,20 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 		const auto *ext = reinterpret_cast<const rw::CDNGeomExtension *>(
 			reinterpret_cast<const uint8_t *>(geom) + s_extraOff);
 		if (ext->dayColTable && ext->nightColTable) {
-			dayCols   = ext->dayColTable;
-			nightCols = ext->nightColTable;
+			auto hasNonZero = [nVerts](const rw::RwRGBA *tbl) -> bool {
+				const auto *p = reinterpret_cast<const uint32_t *>(tbl);
+				for (uint32_t i = 0; i < nVerts; ++i) if (p[i] != 0u) return true;
+				return false;
+			};
+			const bool hasDay   = hasNonZero(ext->dayColTable);
+			const bool hasNight = hasNonZero(ext->nightColTable);
+			if (hasDay && hasNight) {
+				dayCols   = ext->dayColTable;
+				nightCols = ext->nightColTable;
+			} else if (hasDay) {
+				dayCols   = ext->dayColTable;
+				nightCols = nullptr;
+			}
 		}
 	}
 

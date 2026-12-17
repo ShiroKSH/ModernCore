@@ -3,6 +3,7 @@
 #include "../core/gta_addrs.h"
 #include "../core/log.h"
 #include "../core/patch.h"
+#include "../core/sentinel.h"
 #include "../gfx/d3d11_device9.h"
 
 #include <algorithm>
@@ -696,6 +697,48 @@ void LogExtAllInOneCallbacksOnce(uintptr_t icb, uintptr_t ricb, uintptr_t lcb, u
 	char bI[64], bRi[64], bL[64], bR[64];
 	fmtMod(icb, bI); fmtMod(ricb, bRi); fmtMod(lcb, bL); fmtMod(rcb, bR);
 	LogInfo("LeafCapture: external AllInOne pipe cbs icb=%s ricb=%s lcb=%s rcb=%s", bI, bRi, bL, bR);
+}
+
+bool HasGlobalGraphicOverhaulMod(uint64_t frameId)
+{
+	if (SentinelEnv().hasLocalD3D9) return true;
+	static bool     s_hasOverhaul  = false;
+	static uint64_t s_lastCheckFrm = 0xFFFFFFFFFFFFFFFFull;
+	if (s_hasOverhaul) return true;
+	if (s_lastCheckFrm != 0xFFFFFFFFFFFFFFFFull && (frameId == s_lastCheckFrm || (frameId & 255ull) != 0ull))
+		return false;
+	s_lastCheckFrm = frameId;
+	static constexpr const char *kOverhaulMods[] = {
+		"skygfx.asi", "skygfx_extended.asi", "SkyGfxExtended.asi",
+		"ps2reflections.asi", "enbseries.asi", "d3d9_enb.dll",
+		"sa_directx.asi", "RenderHook.asi",
+	};
+	for (const char *mod : kOverhaulMods) {
+		if (GetModuleHandleA(mod) != nullptr) {
+			s_hasOverhaul = true;
+			LogInfo("LeafCapture: graphic overhaul mod (%s) detected -> external AllInOne leaf delegation disabled", mod);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ResolveBuildingAtomicIsDnSeh(const rw::RpAtomic *atomic)
+{
+	if (!atomic) return true;
+	__try {
+		if (!atomic->pipeline || atomic->pipeline->pluginId == rw::kCustomBuildingDnPipeId) return true;
+		if (atomic->pipeline->pluginId == rw::kCustomBuildingPipeId) return false;
+		// Vanilla GTA:SA 1.0 US GetPipelineID (0x0072FC40) reads plugin offset from 0x008D6080.
+		static int32_t s_pipeIdOff = -1;
+		if (s_pipeIdOff < 0) {
+			int32_t off = 0;
+			s_pipeIdOff = (SafeReadBytes(reinterpret_cast<const void *>(0x008D6080u), &off, 4) && off > 0) ? off : 0;
+		}
+		if (s_pipeIdOff <= 0) return true;
+		const uint32_t origPid = *reinterpret_cast<const uint32_t *>(reinterpret_cast<const uint8_t *>(atomic) + s_pipeIdOff);
+		return origPid == rw::kCustomBuildingDnPipeId;
+	} __except (EXCEPTION_EXECUTE_HANDLER) { return true; }
 }
 
 ScopedActiveVehMotion::ScopedActiveVehMotion(const void *veh, uint32_t mid)

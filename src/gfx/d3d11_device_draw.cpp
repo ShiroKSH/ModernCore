@@ -36,6 +36,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::DrawPrimitive(D3DPRIMITIVETYPE pt, 
 	ApiLockGuard lock(&m_apiLock);
 	if (m_hasAsyncUploads.load(std::memory_order_relaxed)) DrainAsyncUploads();
 	if ((m_vs && m_vsDirtyLo < m_vsDirtyHi) || (m_ps && m_psDirtyLo < m_psDirtyHi)) FlushDirtyShaderConsts();
+	if (m_worldCmdDirty) FlushWorldTransformCmd();
 	if (m_viewProjDirty) RecordLast3DViewIfPerspective();
 	CheckOffscreenDrawHazard(true, false);
 	MarkRtWritten(m_curRT); if (m_rs[D3DRS_ZWRITEENABLE] || m_rs[D3DRS_STENCILENABLE]) MarkDsWritten(m_curDS);
@@ -90,6 +91,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::DrawIndexedPrimitive(D3DPRIMITIVETY
 	ApiLockGuard lock(&m_apiLock);
 	if (m_hasAsyncUploads.load(std::memory_order_relaxed)) DrainAsyncUploads();
 	if ((m_vs && m_vsDirtyLo < m_vsDirtyHi) || (m_ps && m_psDirtyLo < m_psDirtyHi)) FlushDirtyShaderConsts();
+	if (m_worldCmdDirty) FlushWorldTransformCmd();
 	if (m_viewProjDirty) RecordLast3DViewIfPerspective();
 	CheckOffscreenDrawHazard(true, true);
 	MarkRtWritten(m_curRT); if (m_rs[D3DRS_ZWRITEENABLE] || m_rs[D3DRS_STENCILENABLE]) MarkDsWritten(m_curDS);
@@ -194,6 +196,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::DrawPrimitiveUP(D3DPRIMITIVETYPE pt
 	ApiLockGuard lock(&m_apiLock);
 	if (m_hasAsyncUploads.load(std::memory_order_relaxed)) DrainAsyncUploads();
 	if ((m_vs && m_vsDirtyLo < m_vsDirtyHi) || (m_ps && m_psDirtyLo < m_psDirtyHi)) FlushDirtyShaderConsts();
+	if (m_worldCmdDirty) FlushWorldTransformCmd();
 	if (m_viewProjDirty) RecordLast3DViewIfPerspective();
 	CheckOffscreenDrawHazard(false, false);
 	MarkRtWritten(m_curRT); if (m_rs[D3DRS_ZWRITEENABLE] || m_rs[D3DRS_STENCILENABLE]) MarkDsWritten(m_curDS);
@@ -220,6 +223,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::DrawIndexedPrimitiveUP(D3DPRIMITIVE
 	ApiLockGuard lock(&m_apiLock);
 	if (m_hasAsyncUploads.load(std::memory_order_relaxed)) DrainAsyncUploads();
 	if ((m_vs && m_vsDirtyLo < m_vsDirtyHi) || (m_ps && m_psDirtyLo < m_psDirtyHi)) FlushDirtyShaderConsts();
+	if (m_worldCmdDirty) FlushWorldTransformCmd();
 	if (m_viewProjDirty) RecordLast3DViewIfPerspective();
 	CheckOffscreenDrawHazard(false, false);
 	MarkRtWritten(m_curRT); if (m_rs[D3DRS_ZWRITEENABLE] || m_rs[D3DRS_STENCILENABLE]) MarkDsWritten(m_curDS);

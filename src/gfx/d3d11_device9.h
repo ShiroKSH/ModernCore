@@ -436,6 +436,9 @@ private:
 	void ReplayAllStateToCmd();
 	void RecordLast3DViewIfPerspective();
 	void FlushDirtyShaderConsts();
+	void FlushWorldTransformCmd() {
+		if (m_worldCmdDirty) { m_worldCmdDirty = false; Cmd().Emit(CmdOp::SetTransform, CmdSetTransform{ static_cast<uint32_t>(D3DTS_WORLD), m_world }); }
+	}
 	D11VertexDecl9 *GetOrCreateFvfDecl(DWORD fvf);
 	FrameCmdBuffer &AcquireCmdSlow();
 	FrameCmdBuffer &Cmd() { return m_curCmd ? *m_curCmd : AcquireCmdSlow(); }
@@ -500,6 +503,7 @@ private:
 	bool                      m_hasLast3DView = false;
 	bool                      m_last3DViewFromThisFrame = false;
 	bool                      m_viewProjDirty = true;
+	bool                      m_worldCmdDirty = false;
 	uint8_t                   m_dynVbMask     = 0;
 	D3DMATERIAL9              m_material{};
 	D3DLIGHT9                 m_lights[8]{};

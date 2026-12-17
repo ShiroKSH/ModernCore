@@ -200,6 +200,7 @@ void ProxyD3D11Device9::InitDefaultState()
 	Identity(m_view);
 	Identity(m_proj);
 	m_viewProjDirty = true;
+	m_worldCmdDirty = false;
 	memset(&m_material, 0, sizeof(m_material));
 	memset(m_lights, 0, sizeof(m_lights));
 	memset(m_lightEn, 0, sizeof(m_lightEn));
@@ -236,7 +237,7 @@ void ProxyD3D11Device9::ReplayAllStateToCmd()
 				pod->psConstB = m_psConstB;
 				pod->fvf      = m_fvf;
 				cmd.Emit(CmdOp::SyncPodState, CmdSyncPodState{ podOff });
-				m_needPodSync = false; m_vsDirtyLo = 256u; m_vsDirtyHi = 0u; m_psDirtyLo = 256u; m_psDirtyHi = 0u;
+				m_needPodSync = false; m_worldCmdDirty = false; m_vsDirtyLo = 256u; m_vsDirtyHi = 0u; m_psDirtyLo = 256u; m_psDirtyHi = 0u;
 				memset(m_vsDirtyMask, 0, sizeof(m_vsDirtyMask)); memset(m_psDirtyMask, 0, sizeof(m_psDirtyMask));
 			}
 		}
@@ -361,6 +362,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::SetTransform(D3DTRANSFORMSTATETYPE 
 		m_viewProjDirty = true;
 	}
 	*dst = *mat;
+	if (state == D3DTS_WORLD) { m_worldCmdDirty = true; return D3D_OK; }
 	Cmd().Emit(CmdOp::SetTransform, CmdSetTransform{ static_cast<uint32_t>(state), *mat });
 	return D3D_OK;
 }
