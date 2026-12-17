@@ -313,12 +313,24 @@ bool __fastcall HkIsSphereVisible2(const uint8_t *cam, void *, const Vec3 *origi
 	return false;
 }
 
+__forceinline uintptr_t LiveModelInfoPtrs(uintptr_t &cached) noexcept
+{
+	const auto *pGet = reinterpret_cast<const uint8_t *>(0x00403DA4u);
+	if (pGet[0] == 0x8Bu && pGet[1] == 0x04u && pGet[2] == 0x85u) {
+		uintptr_t liveArr = 0; memcpy(&liveArr, pGet + 3, 4);
+		if (liveArr >= 0x10000u) cached = liveArr;
+	}
+	return cached;
+}
+
 bool __fastcall HkEntityGetIsOnScreen(const uint8_t *ent, void *)
 {
 	const int modelId = ReadModelId(ent, g_unsignedIdOnScreen);
-	const auto *const *miTable = reinterpret_cast<const uint8_t *const *>(g_modelInfoPtrsOnScreen);
+	const auto *const *miTable = reinterpret_cast<const uint8_t *const *>(LiveModelInfoPtrs(g_modelInfoPtrsOnScreen));
 	const uint8_t *mi = miTable[modelId];
+	if (reinterpret_cast<uintptr_t>(mi) < 0x10000u) return false;
 	const uint8_t *col = *reinterpret_cast<const uint8_t *const *>(mi + 0x14);
+	if (reinterpret_cast<uintptr_t>(col) < 0x10000u) return false;
 	const auto *bs = reinterpret_cast<const float *>(col + 0x18); // cx, cy, cz, radius
 
 	float wx = 0.0f, wy = 0.0f, wz = 0.0f;
@@ -362,12 +374,7 @@ int __cdecl HkSetupBigBuildingVisibility(uint8_t *ent, float *outDist)
 {
 	const int32_t currArea = *reinterpret_cast<const int32_t *>(kCurrArea);
 	const int modelId = ReadModelId(ent, g_unsignedIdBig);
-	const auto *pGet = reinterpret_cast<const uint8_t *>(0x00403DA4u);
-	if (pGet[0] == 0x8Bu && pGet[1] == 0x04u && pGet[2] == 0x85u) {
-		uintptr_t liveArr = 0; memcpy(&liveArr, pGet + 3, 4);
-		if (liveArr >= 0x10000u) g_modelInfoPtrsBig = liveArr;
-	}
-	auto *const *miTable = reinterpret_cast<uint8_t *const *>(g_modelInfoPtrsBig);
+	auto *const *miTable = reinterpret_cast<uint8_t *const *>(LiveModelInfoPtrs(g_modelInfoPtrsBig));
 	uint8_t *mi = miTable[modelId];
 	if (reinterpret_cast<uintptr_t>(mi) < 0x10000u)
 		return 0;
@@ -497,7 +504,7 @@ void __cdecl HkScanSectorList(int sx, int sy)
 	g_wideFrustumActive = (g_wideNearShellR > 0.0f);
 	auto *const *scanLists = reinterpret_cast<PtrNode *const *const *>(kScanLists);
 	const auto *streamStates = reinterpret_cast<const uint8_t *>(g_streamLoadStateBase);
-	auto *const *miTable = reinterpret_cast<uint8_t *const *>(g_modelInfoPtrsScan);
+	auto *const *miTable = reinterpret_cast<uint8_t *const *>(LiveModelInfoPtrs(g_modelInfoPtrsScan));
 	auto **invisArr = reinterpret_cast<uint8_t **>(g_invisEntPtrs);
 
 	for (int li = 0; li < 5; ++li) {
@@ -530,6 +537,7 @@ void __cdecl HkScanSectorList(int sx, int sy)
 					break;
 				const int mid = ReadModelId(ent, g_unsignedIdObj);
 				uint8_t *mi = miTable[mid];
+				if (reinterpret_cast<uintptr_t>(mi) < 0x10000u) break;
 				void **miVt = *reinterpret_cast<void ***>(mi);
 				uint8_t *atomicMi = reinterpret_cast<ModelAsAtomicFn>(miVt[1])(mi, nullptr);
 				if (!atomicMi) break;
@@ -573,7 +581,8 @@ void __cdecl HkScanSectorList(int sx, int sy)
 				if (*reinterpret_cast<const uint8_t *>(kLoadingPriority) != 0u)
 					break;
 				const int midS = ReadModelId(ent, g_unsignedIdStream);
-				if (streamStates[static_cast<size_t>(midS) * 20u] != 1u) {
+				const uint8_t loadSt = (midS >= 0) ? streamStates[static_cast<size_t>(midS) * 20u] : 1u;
+				if (loadSt != 1u) {
 					const bool occ = (*reinterpret_cast<const int32_t *>(kNumActiveOccluders) != 0) &&
 					                 reinterpret_cast<IsOccludedFn>(kFnIsOccluded)(ent, nullptr);
 					if (!occ && bRequest)
