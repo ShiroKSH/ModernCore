@@ -421,8 +421,8 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		const bool persp = !isRhw && isPersp3d(scanProj);
 		if (persp) sawMain3d = true;
 		const bool zOff  = !scanZEnable || (!scanZWrite && scanZFunc == D3DCMP_ALWAYS);
-		const bool rhw2d = isRhw && !scanStencilEn && (zOff || flatRhw2d || ((!scanZWrite || msaa2dCand != UINT32_MAX) && (!info.has3dAoWorld || cOff > info.last3dAoCmdOff)));
-		if (rhw2d || (zOff && !scanStencilEn && !persp)) { if (msaa2dCand == UINT32_MAX) msaa2dCand = cOff; }
+		const bool rhw2d = isRhw && !scanStencilEn && scanRadarMode == 0u && (zOff || (flatRhw2d && !(scanZEnable && scanZWrite && scanZFunc == D3DCMP_ALWAYS)));
+		if (rhw2d || (zOff && !scanStencilEn && !persp && scanRadarMode == 0u)) { if (msaa2dCand == UINT32_MAX) msaa2dCand = cOff; }
 		else resetMsaa2d(cOff);
 	};
 
