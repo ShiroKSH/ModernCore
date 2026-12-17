@@ -453,6 +453,21 @@ float2 ApplyProjUv(float4 tc, uint projMode)
 	return tc.xy;
 }
 
+bool PassFfpAlphaTest(float a)
+{
+	uint fn   = (psFlags.x >> 1u) & 0xFu;
+	uint a8   = (uint)floor(saturate(a) * 255.0f + 0.5f);
+	uint ref8 = psFlags.y & 0xFFu;
+	if (fn == 1u) return false;
+	if (fn == 2u) return (a8 <  ref8);
+	if (fn == 3u) return (a8 == ref8);
+	if (fn == 4u) return (a8 <= ref8);
+	if (fn == 5u) return (a8 >  ref8);
+	if (fn == 6u) return (a8 != ref8);
+	if (fn == 7u) return (a8 >= ref8);
+	return true;
+}
+
 float4 PsFfp(VsToPs inp) : SV_TARGET
 {
 	const float4 diffCol = saturate(inp.col0);
@@ -520,20 +535,8 @@ float4 PsFfp(VsToPs inp) : SV_TARGET
 	if (psFlags.x & (1u << 6u))
 		cur.rgb = saturate(cur.rgb + specCol.rgb);
 
-	if (psFlags.x & 1u) {
-		uint fn   = (psFlags.x >> 1u) & 0xFu;
-		uint a8   = (uint)floor(saturate(cur.a) * 255.0f + 0.5f);
-		uint ref8 = psFlags.y & 0xFFu;
-		bool passTest = true;
-		if (fn == 1u)      passTest = false;        // NEVER
-		else if (fn == 2u) passTest = (a8 <  ref8); // LESS
-		else if (fn == 3u) passTest = (a8 == ref8); // EQUAL
-		else if (fn == 4u) passTest = (a8 <= ref8); // LESSEQUAL
-		else if (fn == 5u) passTest = (a8 >  ref8); // GREATER
-		else if (fn == 6u) passTest = (a8 != ref8); // NOTEQUAL
-		else if (fn == 7u) passTest = (a8 >= ref8); // GREATEREQUAL
-		if (!passTest) discard;
-	}
+	if ((psFlags.x & 1u) && !PassFfpAlphaTest(cur.a))
+		discard;
 
 	if (psFlags.x & (1u << 5u))
 		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
@@ -549,6 +552,8 @@ float4 PsFfp(VsToPs inp) : SV_TARGET
 float4 PsFfpTexModNoAT(VsToPs inp) : SV_TARGET
 {
 	float4 cur = g_tex0.Sample(g_smp0, inp.tex0.xy) * saturate(inp.col0);
+	if (psFlags.x & (1u << 6u))
+		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
 	if (psFlags.x & (1u << 5u))
 		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
@@ -559,18 +564,9 @@ float4 PsFfpTexModNoAT(VsToPs inp) : SV_TARGET
 float4 PsFfpTexModAT(VsToPs inp) : SV_TARGET
 {
 	float4 cur = g_tex0.Sample(g_smp0, inp.tex0.xy) * saturate(inp.col0);
-	uint fn   = (psFlags.x >> 1u) & 0xFu;
-	uint a8   = (uint)floor(saturate(cur.a) * 255.0f + 0.5f);
-	uint ref8 = psFlags.y & 0xFFu;
-	bool passTest = true;
-	if (fn == 1u)      passTest = false;
-	else if (fn == 2u) passTest = (a8 <  ref8);
-	else if (fn == 3u) passTest = (a8 == ref8);
-	else if (fn == 4u) passTest = (a8 <= ref8);
-	else if (fn == 5u) passTest = (a8 >  ref8);
-	else if (fn == 6u) passTest = (a8 != ref8);
-	else if (fn == 7u) passTest = (a8 >= ref8);
-	if (!passTest) discard;
+	if (psFlags.x & (1u << 6u))
+		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
+	if (!PassFfpAlphaTest(cur.a)) discard;
 	if (psFlags.x & (1u << 5u))
 		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
@@ -582,6 +578,8 @@ float4 PsFfpTexModAT(VsToPs inp) : SV_TARGET
 float4 PsFfpTexOnlyNoAT(VsToPs inp) : SV_TARGET
 {
 	float4 cur = g_tex0.Sample(g_smp0, inp.tex0.xy);
+	if (psFlags.x & (1u << 6u))
+		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
 	if (psFlags.x & (1u << 5u))
 		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
@@ -593,6 +591,8 @@ float4 PsFfpTexOnlyNoAT(VsToPs inp) : SV_TARGET
 float4 PsFfpColorNoAT(VsToPs inp) : SV_TARGET
 {
 	float4 cur = saturate(inp.col0);
+	if (psFlags.x & (1u << 6u))
+		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
 	if (psFlags.x & (1u << 5u))
 		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
@@ -603,18 +603,9 @@ float4 PsFfpColorNoAT(VsToPs inp) : SV_TARGET
 float4 PsFfpColorAT(VsToPs inp) : SV_TARGET
 {
 	float4 cur = saturate(inp.col0);
-	uint fn   = (psFlags.x >> 1u) & 0xFu;
-	uint a8   = (uint)floor(saturate(cur.a) * 255.0f + 0.5f);
-	uint ref8 = psFlags.y & 0xFFu;
-	bool passTest = true;
-	if (fn == 1u)      passTest = false;
-	else if (fn == 2u) passTest = (a8 <  ref8);
-	else if (fn == 3u) passTest = (a8 == ref8);
-	else if (fn == 4u) passTest = (a8 <= ref8);
-	else if (fn == 5u) passTest = (a8 >  ref8);
-	else if (fn == 6u) passTest = (a8 != ref8);
-	else if (fn == 7u) passTest = (a8 >= ref8);
-	if (!passTest) discard;
+	if (psFlags.x & (1u << 6u))
+		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
+	if (!PassFfpAlphaTest(cur.a)) discard;
 	if (psFlags.x & (1u << 5u))
 		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
@@ -636,20 +627,37 @@ float4 PsFfpTfacNoAT(VsToPs inp) : SV_TARGET
 float4 PsFfpTfacTexAlphaAT(VsToPs inp) : SV_TARGET
 {
 	float4 cur = float4(psTexFactor.rgb, g_tex0.Sample(g_smp0, inp.tex0.xy).a * psTexFactor.a);
-	if (psFlags.x & 1u) {
-		uint fn   = (psFlags.x >> 1u) & 0xFu;
-		uint a8   = (uint)floor(saturate(cur.a) * 255.0f + 0.5f);
-		uint ref8 = psFlags.y & 0xFFu;
-		bool passTest = true;
-		if (fn == 1u)      passTest = false;
-		else if (fn == 2u) passTest = (a8 <  ref8);
-		else if (fn == 3u) passTest = (a8 == ref8);
-		else if (fn == 4u) passTest = (a8 <= ref8);
-		else if (fn == 5u) passTest = (a8 >  ref8);
-		else if (fn == 6u) passTest = (a8 != ref8);
-		else if (fn == 7u) passTest = (a8 >= ref8);
-		if (!passTest) discard;
-	}
+	if ((psFlags.x & 1u) && !PassFfpAlphaTest(cur.a)) discard;
+	if (psFlags.x & (1u << 5u))
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
+	if (psFlags.x & 128u) cur.a = 1.0f;
+	return cur;
+}
+
+[earlydepthstencil]
+float4 PsFfpCarEnvNoAT(VsToPs inp) : SV_TARGET
+{
+	float4 cur = g_tex0.Sample(g_smp0, inp.tex0.xy) * saturate(inp.col0);
+	float3 env = g_tex1.Sample(g_smp1, inp.tex1.xy).rgb;
+	cur.rgb = saturate(cur.rgb + env * psTexFactor.rgb);
+	if (psFlags.x & (1u << 6u))
+		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
+	if (psFlags.x & (1u << 5u))
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
+	if (psFlags.x & 128u) cur.a = 1.0f;
+	return cur;
+}
+
+float4 PsFfpCarEnvAT(VsToPs inp) : SV_TARGET
+{
+	float4 cur = g_tex0.Sample(g_smp0, inp.tex0.xy) * saturate(inp.col0);
+	float3 env = g_tex1.Sample(g_smp1, inp.tex1.xy).rgb;
+	cur.rgb = saturate(cur.rgb + env * psTexFactor.rgb);
+	if (psFlags.x & (1u << 6u))
+		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
+	if (!PassFfpAlphaTest(cur.a)) discard;
 	if (psFlags.x & (1u << 5u))
 		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
@@ -786,7 +794,7 @@ bool FfpShaders::Init(ID3D11Device *dev)
 	const size_t vsLen = sizeof(kFfpVsHlsl) - 1;
 	const size_t psLen = sizeof(kFfpPsHlsl) - 1;
 	std::vector<uint8_t> psDxbc, psTexModNoAtBc, psTexModAtBc, psTexOnlyNoAtBc, psColorNoAtBc;
-	std::vector<uint8_t> psColorAtBc, psTfacNoAtBc, psTfacTexAlphaAtBc;
+	std::vector<uint8_t> psColorAtBc, psTfacNoAtBc, psTfacTexAlphaAtBc, psCarEnvNoAtBc, psCarEnvAtBc;
 	std::vector<uint8_t> blitVsDxbc, blitRectVsDxbc, hudTileVsDxbc, blitPsDxbc, blitGammaPsDxbc, solidPsDxbc, hudCompPsDxbc;
 
 	if (!CompileHlsl(kFfpVsHlsl, vsLen, "VsFfp3D",             "vs_5_0", vs3dDxbc)           ||
@@ -799,6 +807,8 @@ bool FfpShaders::Init(ID3D11Device *dev)
 	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpColorAT",        "ps_5_0", psColorAtBc)        ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpTfacNoAT",       "ps_5_0", psTfacNoAtBc)       ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpTfacTexAlphaAT", "ps_5_0", psTfacTexAlphaAtBc) ||
+	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpCarEnvNoAT",     "ps_5_0", psCarEnvNoAtBc)     ||
+	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpCarEnvAT",       "ps_5_0", psCarEnvAtBc)       ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "VsBlit",              "vs_5_0", blitVsDxbc)         ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "VsBlitRect",          "vs_5_0", blitRectVsDxbc)     ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "VsHudTile",           "vs_5_0", hudTileVsDxbc)      ||
@@ -823,6 +833,8 @@ bool FfpShaders::Init(ID3D11Device *dev)
 	    FAILED(dev->CreatePixelShader(psColorAtBc.data(),         psColorAtBc.size(),        nullptr, &psFfpColorAT))        ||
 	    FAILED(dev->CreatePixelShader(psTfacNoAtBc.data(),        psTfacNoAtBc.size(),       nullptr, &psFfpTfacNoAT))       ||
 	    FAILED(dev->CreatePixelShader(psTfacTexAlphaAtBc.data(),  psTfacTexAlphaAtBc.size(), nullptr, &psFfpTfacTexAlphaAT)) ||
+	    FAILED(dev->CreatePixelShader(psCarEnvNoAtBc.data(),      psCarEnvNoAtBc.size(),     nullptr, &psFfpCarEnvNoAT))     ||
+	    FAILED(dev->CreatePixelShader(psCarEnvAtBc.data(),        psCarEnvAtBc.size(),       nullptr, &psFfpCarEnvAT))       ||
 	    FAILED(dev->CreateVertexShader(blitVsDxbc.data(),         blitVsDxbc.size(),         nullptr, &vsBlit))              ||
 	    FAILED(dev->CreateVertexShader(blitRectVsDxbc.data(),     blitRectVsDxbc.size(),     nullptr, &vsBlitRect))          ||
 	    FAILED(dev->CreateVertexShader(hudTileVsDxbc.data(),      hudTileVsDxbc.size(),      nullptr, &vsHudTile))           ||
@@ -851,6 +863,8 @@ void FfpShaders::Shutdown()
 	if (psFfpColorAT)       { psFfpColorAT->Release();       psFfpColorAT        = nullptr; }
 	if (psFfpTfacNoAT)      { psFfpTfacNoAT->Release();      psFfpTfacNoAT       = nullptr; }
 	if (psFfpTfacTexAlphaAT){ psFfpTfacTexAlphaAT->Release();psFfpTfacTexAlphaAT = nullptr; }
+	if (psFfpCarEnvNoAT)    { psFfpCarEnvNoAT->Release();    psFfpCarEnvNoAT     = nullptr; }
+	if (psFfpCarEnvAT)      { psFfpCarEnvAT->Release();      psFfpCarEnvAT       = nullptr; }
 	if (vsBlit)             { vsBlit->Release();             vsBlit              = nullptr; }
 	if (vsBlitRect)         { vsBlitRect->Release();         vsBlitRect          = nullptr; }
 	if (vsHudTile)          { vsHudTile->Release();          vsHudTile           = nullptr; }
@@ -862,7 +876,8 @@ void FfpShaders::Shutdown()
 }
 
 ID3D11PixelShader *SelectFastFfpPs(const FfpShaders &sh, uint32_t ffpStageCnt, bool hasTex0,
-                                   bool hasAT, const uint32_t (&tss0)[33])
+                                   bool hasTex1, bool hasAT, bool hasSpec,
+                                   const uint32_t (&tss0)[33], const uint32_t (&tss1)[33])
 {
 	auto pickOrFfp = [&](ID3D11PixelShader *fast) { return fast ? fast : sh.psFfp; };
 	if (ffpStageCnt == 0u)
@@ -896,12 +911,31 @@ ID3D11PixelShader *SelectFastFfpPs(const FfpShaders &sh, uint32_t ffpStageCnt, b
 	const ChSrc cSrc = classify(cop0, tss0[D3DTSS_COLORARG1] & 0xFFu, tss0[D3DTSS_COLORARG2] & 0xFFu);
 	const ChSrc aSrc = classify(tss0[D3DTSS_ALPHAOP] & 0xFFu, tss0[D3DTSS_ALPHAARG1] & 0xFFu, tss0[D3DTSS_ALPHAARG2] & 0xFFu);
 	const bool proj0 = (tss0[D3DTSS_TEXTURETRANSFORMFLAGS] & D3DTTFF_PROJECTED) != 0u;
+	if (ffpStageCnt == 2u) {
+		const uint32_t cop1 = tss1[D3DTSS_COLOROP] & 0xFFu;
+		if (cop1 <= 1u) {
+			// Stage 1 disabled: fall through to stage-0 fast paths below.
+		} else {
+			const uint32_t cA1_1 = tss1[D3DTSS_COLORARG1] & 0xFFu, cA2_1 = tss1[D3DTSS_COLORARG2] & 0xFFu, cA0_1 = tss1[D3DTSS_COLORARG0] & 0xFFu;
+			const uint32_t aop1  = tss1[D3DTSS_ALPHAOP] & 0xFFu,   aA1_1 = tss1[D3DTSS_ALPHAARG1] & 0xFFu, aA2_1 = tss1[D3DTSS_ALPHAARG2] & 0xFFu;
+			const bool proj1     = (tss1[D3DTSS_TEXTURETRANSFORMFLAGS] & D3DTTFF_PROJECTED) != 0u;
+			const bool aPass1    = (aop1 <= 1u) || (aop1 == D3DTOP_SELECTARG1 && aA1_1 == D3DTA_CURRENT) ||
+			                       (aop1 == D3DTOP_SELECTARG2 && aA2_1 == D3DTA_CURRENT);
+			const bool isEnv1    = (cop1 == D3DTOP_MULTIPLYADD) && (cA0_1 == D3DTA_CURRENT) &&
+			                       ((cA1_1 == D3DTA_TEXTURE && cA2_1 == D3DTA_TFACTOR) || (cA1_1 == D3DTA_TFACTOR && cA2_1 == D3DTA_TEXTURE));
+			if (cSrc == ChSrc::TexMulDiff && aSrc == ChSrc::TexMulDiff && !proj0 && !proj1 && isEnv1 && aPass1) {
+				if (!hasTex1) return pickOrFfp(hasAT ? sh.psFfpTexModAT : sh.psFfpTexModNoAT);
+				return pickOrFfp(hasAT ? sh.psFfpCarEnvAT : sh.psFfpCarEnvNoAT);
+			}
+			return sh.psFfp;
+		}
+	}
 	if (cSrc == ChSrc::Diff && aSrc == ChSrc::Diff)
 		return pickOrFfp(hasAT ? sh.psFfpColorAT : sh.psFfpColorNoAT);
-	if (cSrc == ChSrc::Tfac && aSrc == ChSrc::Tfac && !hasAT)
+	if (!hasSpec && cSrc == ChSrc::Tfac && aSrc == ChSrc::Tfac && !hasAT)
 		return pickOrFfp(sh.psFfpTfacNoAT);
 	if (!proj0) {
-		if (cSrc == ChSrc::Tfac && aSrc == ChSrc::TexMulTfac)
+		if (!hasSpec && cSrc == ChSrc::Tfac && aSrc == ChSrc::TexMulTfac)
 			return pickOrFfp(sh.psFfpTfacTexAlphaAT);
 		if (cSrc == ChSrc::TexMulDiff && aSrc == ChSrc::TexMulDiff)
 			return pickOrFfp(hasAT ? sh.psFfpTexModAT : sh.psFfpTexModNoAT);

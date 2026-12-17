@@ -747,8 +747,9 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 			  (m_rs[D3DRS_SRCBLENDALPHA] == D3DBLEND_ZERO && m_rs[D3DRS_DESTBLENDALPHA] == D3DBLEND_ONE && m_rs[D3DRS_BLENDOPALPHA] == D3DBLENDOP_ADD))));
 		if (noColorWr && !hasAT) {
 			targetPs = nullptr;
-		} else if (!prepSkip && !hasSpec && ffpStageCnt <= 1u) {
-			targetPs = SelectFastFfpPs(m_shaders, ffpStageCnt, m_boundTex[0] != nullptr, hasAT, m_tss[0]);
+		} else if (!prepSkip && ffpStageCnt <= 2u) {
+			targetPs = SelectFastFfpPs(m_shaders, ffpStageCnt, m_boundTex[0] != nullptr, m_boundTex[1] != nullptr,
+			                           hasAT, hasSpec, m_tss[0], m_tss[1]);
 		}
 		if (targetPs != m_boundPs) { if (!prepSkip) m_ctx->PSSetShader(targetPs, nullptr, 0); m_boundPs = targetPs; }
 		if (targetPs != nullptr) {

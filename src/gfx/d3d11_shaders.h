@@ -24,6 +24,8 @@ struct FfpShaders {
 	ID3D11PixelShader   *psFfpColorAT        = nullptr;
 	ID3D11PixelShader   *psFfpTfacNoAT       = nullptr;
 	ID3D11PixelShader   *psFfpTfacTexAlphaAT = nullptr;
+	ID3D11PixelShader   *psFfpCarEnvNoAT     = nullptr;
+	ID3D11PixelShader   *psFfpCarEnvAT       = nullptr;
 	ID3D11VertexShader  *vsBlit          = nullptr;
 	ID3D11VertexShader  *vsBlitRect      = nullptr;
 	ID3D11VertexShader  *vsHudTile       = nullptr;
@@ -43,7 +45,8 @@ bool CompileHlsl(const char *src, size_t len, const char *entry, const char *pro
                  std::vector<uint8_t> &outDxbc, bool silent = false);
 bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bytecode, size_t dwords, TranspiledShader &out);
 ID3D11PixelShader *SelectFastFfpPs(const FfpShaders &sh, uint32_t ffpStageCnt, bool hasTex0,
-                                   bool hasAT, const uint32_t (&tss0)[33]);
+                                   bool hasTex1, bool hasAT, bool hasSpec,
+                                   const uint32_t (&tss0)[33], const uint32_t (&tss1)[33]);
 
 // Exact double-precision Reversed-Z projection (col2_rev = col3 - col2): eliminates float32
 // clip.w - clip.z cancellation (5,000x-9,500x better depth precision on small zNear like 0.30m).
