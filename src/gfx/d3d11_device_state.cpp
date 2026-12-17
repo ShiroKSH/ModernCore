@@ -202,8 +202,7 @@ void ProxyD3D11Device9::InitDefaultState()
 	m_viewProjDirty = true;
 	m_worldCmdDirty = false;
 	memset(&m_material, 0, sizeof(m_material));
-	memset(m_lights, 0, sizeof(m_lights));
-	memset(m_lightEn, 0, sizeof(m_lightEn));
+	ResetLightStore();
 	memset(m_vsConstF, 0, sizeof(m_vsConstF));
 	memset(m_psConstF, 0, sizeof(m_psConstF));
 	memset(m_vsDirtyMask, 0, sizeof(m_vsDirtyMask));
@@ -449,49 +448,48 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetMaterial(D3DMATERIAL9 *mat)
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::SetLight(DWORD idx, CONST D3DLIGHT9 *light)
 {
-	if (!light || idx >= 8u) return D3D_OK;
+	if (!light) return D3D_OK;
 	ApiLockGuard lock(&m_apiLock);
 	if (m_recordingSb) {
-		m_recordingSb->Snap().lights[idx] = *light;
-		m_recordingSb->Snap().lightMask  |= static_cast<uint8_t>(1u << idx);
+		if (idx < 8u) {
+			m_recordingSb->Snap().lights[idx] = *light;
+			m_recordingSb->Snap().lightMask  |= static_cast<uint8_t>(1u << idx);
+		}
 		return D3D_OK;
 	}
-	if (memcmp(&m_lights[idx], light, sizeof(*light)) == 0)
-		return D3D_OK;
-	m_lights[idx] = *light;
-	Cmd().Emit(CmdOp::SetLight, CmdSetLight{ idx, *light });
+	SetLightImpl(idx, *light);
 	return D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetLight(DWORD idx, D3DLIGHT9 *light)
 {
-	if (!light || idx >= 8u) return D3DERR_INVALIDCALL;
+	if (!light) return D3DERR_INVALIDCALL;
 	ApiLockGuard lock(&m_apiLock);
-	*light = m_lights[idx];
-	return D3D_OK;
+	return GetLightImpl(idx, *light) ? D3D_OK : D3DERR_INVALIDCALL;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::LightEnable(DWORD idx, BOOL enable)
 {
-	if (idx >= 8u) return D3D_OK;
 	ApiLockGuard lock(&m_apiLock);
 	const bool en = (enable != FALSE);
 	if (m_recordingSb) {
-		m_recordingSb->Snap().lightEn[idx] = en;
-		m_recordingSb->Snap().lightEnMask |= static_cast<uint8_t>(1u << idx);
+		if (idx < 8u) {
+			m_recordingSb->Snap().lightEn[idx] = en;
+			m_recordingSb->Snap().lightEnMask |= static_cast<uint8_t>(1u << idx);
+		}
 		return D3D_OK;
 	}
-	if (m_lightEn[idx] == en) return D3D_OK;
-	m_lightEn[idx] = en;
-	Cmd().Emit(CmdOp::LightEnable, CmdSetU32{ idx, en ? 1u : 0u });
+	LightEnableImpl(idx, en);
 	return D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetLightEnable(DWORD idx, BOOL *enable)
 {
-	if (!enable || idx >= 8u) return D3DERR_INVALIDCALL;
+	if (!enable) return D3DERR_INVALIDCALL;
 	ApiLockGuard lock(&m_apiLock);
-	*enable = m_lightEn[idx] ? TRUE : FALSE;
+	bool en = false;
+	if (!GetLightEnableImpl(idx, en)) return D3DERR_INVALIDCALL;
+	*enable = en ? TRUE : FALSE;
 	return D3D_OK;
 }
 

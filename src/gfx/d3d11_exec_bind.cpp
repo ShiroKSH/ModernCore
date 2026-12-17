@@ -66,7 +66,7 @@ uint32_t D3D11Executor::RsDirtyBits(uint32_t rs)
 	case D3DRS_SPECULARMATERIALSOURCE: case D3DRS_EMISSIVEMATERIALSOURCE:
 	case D3DRS_FOGVERTEXMODE: case D3DRS_FOGTABLEMODE:
 		return 0x0002u;
-	case D3DRS_FOGENABLE: case D3DRS_SPECULARENABLE:
+	case D3DRS_FOGENABLE: case D3DRS_SPECULARENABLE: case D3DRS_LOCALVIEWER:
 		return 0x000Au;
 	case D3DRS_FOGCOLOR: case D3DRS_TEXTUREFACTOR:
 	case D3DRS_ALPHATESTENABLE: case D3DRS_ALPHAFUNC: case D3DRS_ALPHAREF:
@@ -451,7 +451,7 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 				memcpy(dcb.matEmissive, &m_material.Emissive, 16);
 				uint32_t fx = attrMask | (m_rs[D3DRS_LIGHTING] ? (1u << 7) : 0u) | (m_rs[D3DRS_COLORVERTEX] ? (1u << 8) : 0u) |
 				              (m_rs[D3DRS_SPECULARENABLE] ? (1u << 9) : 0u) | (m_rs[D3DRS_NORMALIZENORMALS] ? (1u << 10) : 0u) |
-				              (m_rs[D3DRS_FOGENABLE] ? (1u << 12) : 0u);
+				              (m_rs[D3DRS_LOCALVIEWER] ? (1u << 11) : 0u) | (m_rs[D3DRS_FOGENABLE] ? (1u << 12) : 0u);
 				uint32_t fy = (m_rs[D3DRS_DIFFUSEMATERIALSOURCE] & 3u) | ((m_rs[D3DRS_AMBIENTMATERIALSOURCE] & 3u) << 2) |
 				              ((m_rs[D3DRS_SPECULARMATERIALSOURCE] & 3u) << 4) | ((m_rs[D3DRS_EMISSIVEMATERIALSOURCE] & 3u) << 6) |
 				              ((m_rs[D3DRS_FOGVERTEXMODE] ? m_rs[D3DRS_FOGVERTEXMODE] : m_rs[D3DRS_FOGTABLEMODE]) << 8) | (activeLights << 16);

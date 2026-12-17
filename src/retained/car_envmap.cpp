@@ -484,7 +484,9 @@ ExtCarHookKind ProbeExternalCarPipeSeh(uintptr_t expectedCarCbTarget, uintptr_t 
 				outSite = gta::kCarEnvMapRenderCB; return ExtCarHookKind::DirectCarPipe;
 			}
 		}
-		// 2) Direct car-only CustomPipeRenderCB callees (e.g. SkyGfx, VehFuncs, ImVehFt, aggmain.asi).
+		// 2) Direct car-only CustomPipeRenderCB callees (e.g. SkyGfx, VehFuncs, ImVehFt).
+		// Note: Do NOT scan mid-body bytes of CustomPipeRenderCB (e.g. aggmain.asi's 12-byte specMapData null-check at 0x005D9A6E
+		// is a crash-fix, not a custom shader; actual custom-shader cars are detected per-clump by ScopedExternalCarPipeProbe).
 		static constexpr uintptr_t kCarWatchFns[] = {
 			0x005DA640u, 0x005DA6A0u, 0x005DA790u, 0x005DAAC0u,
 			0x005D84C0u, 0x005D8590u, 0x005D9260u
@@ -493,21 +495,6 @@ ExtCarHookKind ProbeExternalCarPipeSeh(uintptr_t expectedCarCbTarget, uintptr_t 
 			if (CheckPrologueHooked(fn, selfBase, selfEnd, tgt, modBuf, modOff)) {
 				outSite = fn; return ExtCarHookKind::DirectCarPipe;
 			}
-		}
-		// 3) Mid-function patches inside CustomPipeRenderCB body (0x005D9909..0x005DA038).
-		// Skip the 4-byte rel32 operand of valid calls/jmps so operand bytes (0xE8/0xE9) are never misread as hooks.
-		const auto *body = reinterpret_cast<const uint8_t *>(gta::kCarEnvMapRenderCB);
-		for (uintptr_t off = 9u; off + 5u <= 0x740u; ++off) {
-			const uint8_t op = body[off];
-			if (op != 0xE8u && op != 0xE9u) continue;
-			int32_t rel = 0; memcpy(&rel, body + off + 1u, 4);
-			const uintptr_t site = gta::kCarEnvMapRenderCB + off;
-			const uintptr_t dst  = static_cast<uintptr_t>(static_cast<intptr_t>(site + 5u) + rel);
-			bool whitelisted = false;
-			if (IsExternalCarHookTarget(dst, selfBase, selfEnd, modBuf, modOff, &whitelisted)) {
-				outSite = site; return ExtCarHookKind::DirectCarPipe;
-			}
-			if (whitelisted) off += 4u;
 		}
 		// 4) Generic RW D3D9 material/texture/draw helpers and D3D9 device vtable slots.
 		static constexpr uintptr_t kGenericRwFns[] = { 0x007FDE70u, 0x007FE0A0u, 0x007FA1C0u };

@@ -207,6 +207,50 @@ bool TryHookSampfuncsFpsSeh(HMODULE hSf)
 		const IMAGE_SECTION_HEADER *secs = IMAGE_FIRST_SECTION(nt);
 		const WORD nSecs = nt->FileHeader.NumberOfSections;
 
+		const uintptr_t imgStart = reinterpret_cast<uintptr_t>(base);
+		const uintptr_t imgEnd   = imgStart + imgSize;
+
+		// Fast path for LTCG SAMPFUNCS builds (e.g. 5.4.1-final on 0.3.7-R1) where SFRender::UpdateFps writes
+		// directly to global `&SFRender::m_fps` right after `sub eax, 240` ... `mulss xmmN, [0.25f]`:
+		//   2D F0 00 00 00 ... F3 0F 59 <modrm> <va_0.25f> ; F3 0F 11 <modrm> <abs_mfps_va>
+		static constexpr uint8_t kSubF0[5]   = { 0x2D, 0xF0, 0x00, 0x00, 0x00 };
+		static constexpr uint8_t kNop8[8]    = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+		static constexpr uint8_t kFstpPop[6] = { 0xDD, 0xD8, 0x90, 0x90, 0x90, 0x90 }; // fstp st(0); nop...
+		for (WORD s = 0; s < nSecs; ++s) {
+			if ((secs[s].Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) continue;
+			if (secs[s].VirtualAddress >= imgSize) continue;
+			const size_t sz = (std::min)(static_cast<size_t>(secs[s].Misc.VirtualSize),
+			                             static_cast<size_t>(imgSize - secs[s].VirtualAddress));
+			const uint8_t *secBegin = base + secs[s].VirtualAddress;
+			const uint8_t *secEnd   = secBegin + sz;
+			if (sz == 0 || !IsReadableRange(secBegin, sz)) continue;
+			const uint8_t *cur = secBegin;
+			while (const uint8_t *hit = FindMem(cur, static_cast<size_t>(secEnd - cur), kSubF0, 5)) {
+				const size_t win = (std::min)(static_cast<size_t>(secEnd - hit), static_cast<size_t>(192u));
+				for (size_t off = 5u; off + 16u <= win; ++off) {
+					const uint8_t *m = hit + off;
+					if (m[0] == 0xF3u && m[1] == 0x0Fu && m[2] == 0x59u && (m[3] & 0xC7u) == 0x05u) {
+						uint32_t cVa = 0u; memcpy(&cVa, m + 4, 4);
+						if (cVa < imgStart || cVa + 4u > imgEnd) continue;
+						float cVal = 0.0f; memcpy(&cVal, reinterpret_cast<const void *>(cVa), 4);
+						if (cVal < 0.249f || cVal > 0.251f) continue;
+						const uint8_t *w = m + 8;
+						if (w[0] == 0xF3u && w[1] == 0x0Fu && w[2] == 0x11u && (w[3] & 0xC7u) == 0x05u) {
+							uint32_t absVa = 0u; memcpy(&absVa, w + 4, 4);
+							if (absVa >= imgStart && absVa + 4u <= imgEnd) {
+								const bool patched = PatchBytes(reinterpret_cast<uintptr_t>(w), nullptr, kNop8, 8);
+								g_sfFpsPtr = reinterpret_cast<float *>(static_cast<uintptr_t>(absVa));
+								LogInfo("SampfuncsFps: synced global SFRender::m_fps at 0x%08X (nopWrite=%d)",
+								        static_cast<unsigned>(absVa), patched ? 1 : 0);
+								return true;
+							}
+						}
+					}
+				}
+				cur = hit + 1;
+			}
+		}
+
 		// Pass 0 searches non-exec sections (.rdata); Pass 1 also scans RWX packed sections (e.g. UPX0 in SAMPFUNCS 5.3/5.4 R1).
 		const uint8_t *strPos = nullptr;
 		for (int pass = 0; pass < 2 && !strPos; ++pass) {
@@ -228,8 +272,6 @@ bool TryHookSampfuncsFpsSeh(HMODULE hSf)
 		memcpy(pushStr + 1, &strVa, 4);
 
 		uintptr_t sfRenderVa = 0;
-		const uintptr_t imgStart = reinterpret_cast<uintptr_t>(base);
-		const uintptr_t imgEnd   = imgStart + imgSize;
 		for (WORD s = 0; s < nSecs && !sfRenderVa; ++s) {
 			if ((secs[s].Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) continue;
 			if (secs[s].VirtualAddress >= imgSize) continue;
@@ -275,9 +317,6 @@ bool TryHookSampfuncsFpsSeh(HMODULE hSf)
 
 		// Suppress SFRender::UpdateFps's 240ms Sim-rate overwrite (`sub eax, 0xF0` ... `movss [reg+8], xmmN` or `fstp [reg+8]`).
 		bool patchedWrite = false;
-		static constexpr uint8_t kSubF0[5] = { 0x2D, 0xF0, 0x00, 0x00, 0x00 };
-		static constexpr uint8_t kNop8[8]  = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
-		static constexpr uint8_t kFstpPop[6] = { 0xDD, 0xD8, 0x90, 0x90, 0x90, 0x90 }; // fstp st(0); nop...
 		const uint32_t mfpsVa = static_cast<uint32_t>(sfRenderVa + 8u);
 		for (WORD s = 0; s < nSecs && !patchedWrite; ++s) {
 			if ((secs[s].Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) continue;

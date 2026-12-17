@@ -273,9 +273,9 @@ void ProxyD3D11Device9::CaptureState(StateSnapshot &out)
 		if (out.xfMask & (1u << (3 + s))) out.texMat[s] = m_texMat[s];
 	}
 	if (out.hasMaterial) out.material = m_material;
-	for (int i = 0; i < 8; ++i) {
-		if (out.lightMask & (1u << i))   out.lights[i]  = m_lights[i];
-		if (out.lightEnMask & (1u << i)) out.lightEn[i] = m_lightEn[i];
+	for (DWORD i = 0; i < 8u; ++i) {
+		if (out.lightMask & (1u << i))   GetLightImpl(i, out.lights[i]);
+		if (out.lightEnMask & (1u << i)) GetLightEnableImpl(i, out.lightEn[i]);
 	}
 	if (out.hasVp)      out.vp      = m_vp;
 	if (out.hasScissor) out.scissor = m_scissor;
@@ -368,6 +368,99 @@ void ProxyD3D11Device9::ApplyState(const StateSnapshot &in)
 	};
 	applyBoolMask(in.vsConstBMask, in.vsConstB, m_vsConstB, false);
 	applyBoolMask(in.psConstBMask, in.psConstB, m_psConstB, true);
+}
+
+void ProxyD3D11Device9::ResetLightStore()
+{
+	memset(m_lights, 0, sizeof(m_lights));
+	memset(m_lightEn, 0, sizeof(m_lightEn));
+	for (uint32_t s = 0; s < 8u; ++s) m_hwLightOwner[s] = 0xFFFFFFFFu;
+	m_lightStore.clear();
+	m_lightStoreEn.clear();
+}
+
+void ProxyD3D11Device9::SetLightImpl(DWORD idx, const D3DLIGHT9 &light)
+{
+	if (idx >= 65536u) return;
+	if (idx >= m_lightStore.size()) {
+		m_lightStore.resize(idx + 1u, D3DLIGHT9{});
+		m_lightStoreEn.resize(idx + 1u, 0u);
+	}
+	const bool unchanged = (memcmp(&m_lightStore[idx], &light, sizeof(light)) == 0);
+	m_lightStore[idx] = light;
+	for (DWORD hw = 0; hw < 8u; ++hw) {
+		if (m_hwLightOwner[hw] == idx) {
+			if (!unchanged || memcmp(&m_lights[hw], &light, sizeof(light)) != 0) {
+				m_lights[hw] = light;
+				Cmd().Emit(CmdOp::SetLight, CmdSetLight{ hw, light });
+			}
+			return;
+		}
+	}
+}
+
+bool ProxyD3D11Device9::GetLightImpl(DWORD idx, D3DLIGHT9 &out) const
+{
+	if (idx >= m_lightStore.size()) {
+		if (idx < 8u) { out = D3DLIGHT9{}; return true; }
+		return false;
+	}
+	out = m_lightStore[idx];
+	return true;
+}
+
+void ProxyD3D11Device9::LightEnableImpl(DWORD idx, bool en)
+{
+	if (idx >= 65536u) return;
+	if (idx >= m_lightStoreEn.size()) {
+		m_lightStore.resize(idx + 1u, D3DLIGHT9{});
+		m_lightStoreEn.resize(idx + 1u, 0u);
+	}
+	m_lightStoreEn[idx] = en ? 1u : 0u;
+	DWORD mapped = 8u;
+	for (DWORD hw = 0; hw < 8u; ++hw) {
+		if (m_hwLightOwner[hw] == idx) { mapped = hw; break; }
+	}
+	if (en) {
+		if (mapped < 8u) {
+			if (!m_lightEn[mapped]) {
+				m_lightEn[mapped] = true;
+				Cmd().Emit(CmdOp::LightEnable, CmdSetU32{ mapped, 1u });
+			}
+			return;
+		}
+		DWORD hw = 8u;
+		if (idx < 8u && m_hwLightOwner[idx] == 0xFFFFFFFFu) hw = idx;
+		else {
+			for (DWORD s = 0; s < 8u; ++s) { if (m_hwLightOwner[s] == 0xFFFFFFFFu) { hw = s; break; } }
+		}
+		if (hw >= 8u) hw = 7u;
+		m_hwLightOwner[hw] = idx;
+		if (memcmp(&m_lights[hw], &m_lightStore[idx], sizeof(D3DLIGHT9)) != 0) {
+			m_lights[hw] = m_lightStore[idx];
+			Cmd().Emit(CmdOp::SetLight, CmdSetLight{ hw, m_lights[hw] });
+		}
+		if (!m_lightEn[hw]) {
+			m_lightEn[hw] = true;
+			Cmd().Emit(CmdOp::LightEnable, CmdSetU32{ hw, 1u });
+		}
+	} else if (mapped < 8u) {
+		m_hwLightOwner[mapped] = 0xFFFFFFFFu;
+		if (m_lightEn[mapped]) {
+			m_lightEn[mapped] = false;
+			Cmd().Emit(CmdOp::LightEnable, CmdSetU32{ mapped, 0u });
+		}
+	}
+}
+
+bool ProxyD3D11Device9::GetLightEnableImpl(DWORD idx, bool &out) const
+{
+	if (idx >= m_lightStoreEn.size()) {
+		out = false;
+		return idx < 8u;
+	}
+	out = (m_lightStoreEn[idx] != 0u);
+	return true;
 }
 
 } // namespace mc::gfx

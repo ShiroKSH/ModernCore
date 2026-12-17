@@ -508,6 +508,14 @@ private:
 	D3DMATERIAL9              m_material{};
 	D3DLIGHT9                 m_lights[8]{};
 	bool                      m_lightEn[8]   = {};
+	uint32_t                  m_hwLightOwner[8] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
+	std::vector<D3DLIGHT9>    m_lightStore;
+	std::vector<uint8_t>      m_lightStoreEn;
+	void ResetLightStore();
+	void SetLightImpl(DWORD idx, const D3DLIGHT9 &light);
+	bool GetLightImpl(DWORD idx, D3DLIGHT9 &out) const;
+	void LightEnableImpl(DWORD idx, bool en);
+	bool GetLightEnableImpl(DWORD idx, bool &out) const;
 	D3DVIEWPORT9              m_vp{};
 	RECT                      m_scissor{};
 	D11VertexBuffer9         *m_vb[4]        = {};

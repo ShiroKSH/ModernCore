@@ -105,8 +105,9 @@ static const uint kAttrTex2      = 1u << 5;
 static const uint kAttrTex3      = 1u << 6;
 static const uint kStateLighting = 1u << 7;
 static const uint kStateColVert  = 1u << 8;
-static const uint kStateSpecEn   = 1u << 9;
-static const uint kStateNormNorm = 1u << 10;
+static const uint kStateSpecEn      = 1u << 9;
+static const uint kStateNormNorm    = 1u << 10;
+static const uint kStateLocalViewer = 1u << 11;
 static const uint kStateFogEn    = 1u << 12;
 
 float4 PickMatCol(uint src, float4 matCol, float4 vDiff, float4 vSpec, uint f)
@@ -227,7 +228,8 @@ VsToPs VsFfp3D(FfpVsIn inp)
 
 		float3 accDiff = eMat.rgb + aMat.rgb * globalAmbient.rgb;
 		float3 accSpec = float3(0, 0, 0);
-		float3 viewDir = normalize(-posRel + float3(0, 0, 1e-6f));
+		float3 infViewDir = -normalize(float3(mView[0][2], mView[1][2], mView[2][2]) + float3(0, 0, 1e-6f));
+		float3 viewDir = (flags.x & kStateLocalViewer) ? normalize(-posRel + float3(0, 0, 1e-6f)) : infViewDir;
 
 		[loop]
 		for (uint i = 0u; i < lCount; ++i) {
