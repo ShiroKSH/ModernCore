@@ -356,6 +356,7 @@ cbuffer FfpPsCB : register(b0) {
 	uint4  stageColorOp;     // 4 stages packed: op | (arg1<<8) | (arg2<<16) | (arg0<<24)
 	uint4  stageAlphaOp;
 	uint4  stageConst;       // 4 stages packed D3DCOLOR (0xAARRGGBB) for D3DTSS_CONSTANT / D3DTA_CONSTANT
+	float4 psFogParams;      // x=fogEnd, y=invSpan, z=density, w=0(vertex)|1..3(persp W-fog)|5..7(ortho Z-fog)
 };
 
 cbuffer PsCfCB : register(b2) {
@@ -468,6 +469,17 @@ bool PassFfpAlphaTest(float a)
 	return true;
 }
 
+float EvalFfpFog(VsToPs inp)
+{
+	float wm = psFogParams.w;
+	if (wm < 0.5f) return saturate(inp.fog);
+	float d = (wm < 4.5f) ? rcp(max(abs(inp.pos.w), 1e-6f)) : saturate(1.0f - inp.pos.z);
+	float m = (wm < 4.5f) ? wm : (wm - 4.0f);
+	if (m < 1.5f) return (psFogParams.y != 0.0f) ? saturate((psFogParams.x - d) * psFogParams.y) : ((d < psFogParams.x) ? 1.0f : 0.0f);
+	float e = d * psFogParams.z;
+	return (m < 2.5f) ? exp(-e) : exp(-e * e);
+}
+
 float4 PsFfp(VsToPs inp) : SV_TARGET
 {
 	const float4 diffCol = saturate(inp.col0);
@@ -539,7 +551,7 @@ float4 PsFfp(VsToPs inp) : SV_TARGET
 		discard;
 
 	if (psFlags.x & (1u << 5u))
-		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, EvalFfpFog(inp));
 
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
 	if (psFlags.x & 128u) cur.a = 1.0f;
@@ -555,7 +567,7 @@ float4 PsFfpTexModNoAT(VsToPs inp) : SV_TARGET
 	if (psFlags.x & (1u << 6u))
 		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
 	if (psFlags.x & (1u << 5u))
-		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, EvalFfpFog(inp));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;
@@ -568,7 +580,7 @@ float4 PsFfpTexModAT(VsToPs inp) : SV_TARGET
 		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
 	if (!PassFfpAlphaTest(cur.a)) discard;
 	if (psFlags.x & (1u << 5u))
-		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, EvalFfpFog(inp));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;
@@ -581,7 +593,7 @@ float4 PsFfpTexOnlyNoAT(VsToPs inp) : SV_TARGET
 	if (psFlags.x & (1u << 6u))
 		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
 	if (psFlags.x & (1u << 5u))
-		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, EvalFfpFog(inp));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;
@@ -594,7 +606,7 @@ float4 PsFfpColorNoAT(VsToPs inp) : SV_TARGET
 	if (psFlags.x & (1u << 6u))
 		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
 	if (psFlags.x & (1u << 5u))
-		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, EvalFfpFog(inp));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;
@@ -607,7 +619,7 @@ float4 PsFfpColorAT(VsToPs inp) : SV_TARGET
 		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
 	if (!PassFfpAlphaTest(cur.a)) discard;
 	if (psFlags.x & (1u << 5u))
-		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, EvalFfpFog(inp));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;
@@ -618,7 +630,7 @@ float4 PsFfpTfacNoAT(VsToPs inp) : SV_TARGET
 {
 	float4 cur = psTexFactor;
 	if (psFlags.x & (1u << 5u))
-		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, EvalFfpFog(inp));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;
@@ -629,7 +641,7 @@ float4 PsFfpTfacTexAlphaAT(VsToPs inp) : SV_TARGET
 	float4 cur = float4(psTexFactor.rgb, g_tex0.Sample(g_smp0, inp.tex0.xy).a * psTexFactor.a);
 	if ((psFlags.x & 1u) && !PassFfpAlphaTest(cur.a)) discard;
 	if (psFlags.x & (1u << 5u))
-		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, EvalFfpFog(inp));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;
@@ -644,7 +656,7 @@ float4 PsFfpCarEnvNoAT(VsToPs inp) : SV_TARGET
 	if (psFlags.x & (1u << 6u))
 		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
 	if (psFlags.x & (1u << 5u))
-		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, EvalFfpFog(inp));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;
@@ -659,7 +671,7 @@ float4 PsFfpCarEnvAT(VsToPs inp) : SV_TARGET
 		cur.rgb = saturate(cur.rgb + saturate(inp.col1).rgb);
 	if (!PassFfpAlphaTest(cur.a)) discard;
 	if (psFlags.x & (1u << 5u))
-		cur.rgb = lerp(psFogColor.rgb, cur.rgb, saturate(inp.fog));
+		cur.rgb = lerp(psFogColor.rgb, cur.rgb, EvalFfpFog(inp));
 	cur.rgb = saturate(cur.rgb) * psCfMul.rgb;
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;

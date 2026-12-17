@@ -432,7 +432,7 @@ ULONG STDMETHODCALLTYPE ProxyD3D11Device9::Release()
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::TestCooperativeLevel()
 {
-	return m_presenter.IsDeviceRemoved() ? D3DERR_DEVICENOTRESET : D3D_OK;
+	return m_presenter.IsDeviceRemoved() ? D3DERR_DEVICELOST : D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetDirect3D(IDirect3D9 **pp)
@@ -548,6 +548,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::Reset(D3DPRESENT_PARAMETERS *pPP)
 
 HRESULT ProxyD3D11Device9::ResetInternal(D3DPRESENT_PARAMETERS *pPP)
 {
+	if (m_presenter.IsDeviceRemoved()) return D3DERR_DEVICELOST;
 	++m_resetInternalSeq; if (m_retainedResetFn) m_retainedResetFn();
 	ApiLockGuard lock(&m_apiLock);
 	DrainAsyncUploads(); FlushOffscreenCmdIfDirty(); m_mainColorCopied = false;
@@ -952,7 +953,6 @@ void STDMETHODCALLTYPE ProxyD3D11Device9::SetGammaRamp(UINT, DWORD, CONST D3DGAM
 void ProxyD3D11Device9::OnWindowDeactivated()
 {
 	ResetGammaRampToIdentity(); m_presenter.NotifyDeactivated();
-	if (m_displayModeChanged) ChangeDisplaySettingsExA(m_dispDevice[0] ? m_dispDevice : nullptr, nullptr, nullptr, 0, nullptr);
 }
 
 void ProxyD3D11Device9::OnFullscreenDeactivated()

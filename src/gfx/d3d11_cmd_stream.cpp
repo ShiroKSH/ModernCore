@@ -582,7 +582,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			const auto &c = *static_cast<const CmdSetTransform *>(pay);
 			++m_nonRhwStateEpoch;
 			if (c.state == D3DTS_VIEW)            { m_view  = c.mat; m_dirtyFlags |= 0x0001u; m_vsFrame3dDirty = true; m_simFrustumDirty = true; m_cachedSimCamValid = false; }
-			else if (c.state == D3DTS_PROJECTION) { m_proj  = c.mat; m_dirtyFlags |= 0x0001u; m_vsFrame3dDirty = true; m_simFrustumDirty = true; m_liveFrustumDirty = true; }
+			else if (c.state == D3DTS_PROJECTION) { m_proj  = c.mat; m_dirtyFlags |= 0x0009u; m_vsFrame3dDirty = true; m_simFrustumDirty = true; m_liveFrustumDirty = true; }
 			else if (c.state == D3DTS_WORLD)      { m_world = c.mat; m_dirtyFlags |= 0x0002u; }
 			else if (c.state >= D3DTS_TEXTURE0 && c.state <= D3DTS_TEXTURE3) {
 				const uint32_t ti = c.state - D3DTS_TEXTURE0;

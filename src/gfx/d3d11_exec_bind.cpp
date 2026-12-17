@@ -52,6 +52,7 @@ struct alignas(16) PsFfpCB {
 	uint32_t stageColorOp[4];
 	uint32_t stageAlphaOp[4];
 	uint32_t stageConst[4];
+	float    fogParams[4];
 };
 
 } // namespace
@@ -59,14 +60,16 @@ struct alignas(16) PsFfpCB {
 uint32_t D3D11Executor::RsDirtyBits(uint32_t rs)
 {
 	switch (rs) {
-	case D3DRS_AMBIENT: case D3DRS_FOGSTART: case D3DRS_FOGEND: case D3DRS_FOGDENSITY:
+	case D3DRS_AMBIENT:
 		return 0x0001u;
+	case D3DRS_FOGSTART: case D3DRS_FOGEND: case D3DRS_FOGDENSITY:
+		return 0x0009u;
 	case D3DRS_LIGHTING: case D3DRS_COLORVERTEX: case D3DRS_NORMALIZENORMALS:
 	case D3DRS_DIFFUSEMATERIALSOURCE: case D3DRS_AMBIENTMATERIALSOURCE:
 	case D3DRS_SPECULARMATERIALSOURCE: case D3DRS_EMISSIVEMATERIALSOURCE:
-	case D3DRS_FOGVERTEXMODE: case D3DRS_FOGTABLEMODE:
+	case D3DRS_FOGVERTEXMODE:
 		return 0x0002u;
-	case D3DRS_FOGENABLE: case D3DRS_SPECULARENABLE: case D3DRS_LOCALVIEWER:
+	case D3DRS_FOGENABLE: case D3DRS_FOGTABLEMODE: case D3DRS_SPECULARENABLE: case D3DRS_LOCALVIEWER:
 		return 0x000Au;
 	case D3DRS_FOGCOLOR: case D3DRS_TEXTUREFACTOR:
 	case D3DRS_ALPHATESTENABLE: case D3DRS_ALPHAFUNC: case D3DRS_ALPHAREF:
@@ -794,6 +797,20 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 				pcb.flags[0] = pf;
 				pcb.flags[1] = m_rs[D3DRS_ALPHAREF] & 0xFFu;
 				pcb.flags[2] = projMask;
+				const uint32_t tfm = m_rs[D3DRS_FOGTABLEMODE];
+				if (m_rs[D3DRS_FOGENABLE] && !isRhw && tfm != D3DFOG_NONE) {
+					float fStart = 0.0f, fEnd = 1.0f, fDens = 1.0f;
+					memcpy(&fStart, &m_rs[D3DRS_FOGSTART], 4);
+					memcpy(&fEnd,   &m_rs[D3DRS_FOGEND],   4);
+					memcpy(&fDens,  &m_rs[D3DRS_FOGDENSITY], 4);
+					const float span = fEnd - fStart;
+					const bool isPersp = (fabsf(m_proj._34) > 0.5f && fabsf(m_proj._44) < 0.5f);
+					const float modeCode = (tfm == D3DFOG_LINEAR) ? 1.0f : ((tfm == D3DFOG_EXP) ? 2.0f : 3.0f);
+					pcb.fogParams[0] = fEnd;
+					pcb.fogParams[1] = (fabsf(span) > 1e-6f) ? (1.0f / span) : 0.0f;
+					pcb.fogParams[2] = fDens;
+					pcb.fogParams[3] = (isPersp ? 0.0f : 4.0f) + modeCode;
+				}
 				uint32_t firstC = 0, cntC = 0;
 				if (uploadRingStruct(&pcb, static_cast<uint32_t>(sizeof(pcb)), firstC, cntC)) {
 					if (cpuSh) {

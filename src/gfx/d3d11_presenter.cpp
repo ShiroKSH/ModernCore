@@ -939,6 +939,10 @@ void D3D11Presenter::ThreadLoop()
 			SetEvent(m_evSyncDone);
 			continue;
 		}
+		if (m_trimRequested.exchange(false, std::memory_order_acq_rel) && m_dxgiDev && !m_deviceRemoved.load(std::memory_order_relaxed)) {
+			IDXGIDevice3 *d3 = nullptr;
+			if (SUCCEEDED(m_dxgiDev->QueryInterface(IID_PPV_ARGS(&d3))) && d3) { d3->Trim(); d3->Release(); }
+		}
 		if (m_stop.load(std::memory_order_acquire)) { ReleaseReplaySlot(); break; }
 
 		if (m_replaySlot >= 0 && g_cfg.decoupledTick &&

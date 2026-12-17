@@ -71,7 +71,7 @@ public:
 	bool            IsExclusiveFullscreen() const { return m_isExclusiveFs.load(std::memory_order_acquire); }
 	bool            IsInMainSwapOp() const { return m_inMainSwapOp.load(std::memory_order_acquire); }
 	void            Drain();
-	void            NotifyDeactivated() { m_noTearFrames.store(4, std::memory_order_release); m_focusInvalidated.store(true, std::memory_order_release); m_lastFocused.store(false, std::memory_order_release); }
+	void            NotifyDeactivated() { m_noTearFrames.store(4, std::memory_order_release); m_focusInvalidated.store(true, std::memory_order_release); m_lastFocused.store(false, std::memory_order_release); m_trimRequested.store(true, std::memory_order_release); if (m_evWake) SetEvent(m_evWake); }
 	void            NotifyRestored()    { m_noTearFrames.store(4, std::memory_order_release); m_focusInvalidated.store(true, std::memory_order_release); }
 	bool            ReadbackTexToCpu(ID3D11Texture2D *tex, uint32_t subres, uint32_t w, uint32_t h,
 	                                 uint8_t *dst, uint32_t dstPitch, bool preserveReplay = false, bool resolveMain = false);
@@ -107,7 +107,7 @@ public:
 		if (m_dev && m_dev->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_1) return 3u;
 		const uint32_t vid = m_exec.AdapterVendorId(), vram = m_exec.AdapterVramMb();
 		if (vid == 0x8086u || (vram > 0u && vram < 1024u)) return 3u;
-		if (vid == 0x1002u || IsHybridGpu()) return 4u;
+		if (vid == 0x1002u || IsHybridGpu() || (vram > 0u && vram <= 2048u)) return 4u;
 		return kSwapBufferCount;
 	}
 	bool            IsRetainedReady() const { return m_exec.IsRetainedReady(); }
@@ -323,6 +323,7 @@ private:
 	std::atomic<bool>         m_isExclusiveFs{false};
 	std::atomic<bool>         m_userWindowed{false};
 	std::atomic<bool>         m_fseSyncDue{false};
+	std::atomic<bool>         m_trimRequested{false};
 	uint64_t                  m_fseRetryAfterMs  = 0ull;
 	uint64_t                  m_fseLastCheckMs   = 0ull;
 	uint64_t                  m_rtFsePollMs      = 0ull;

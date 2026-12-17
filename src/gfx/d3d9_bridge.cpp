@@ -417,12 +417,12 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 	if (msg == kMsgDeferMinimize && g_mainDevice) {
 		const LONG curSt = GetWindowLongA(hwnd, GWL_STYLE);
 		const bool fsWin = g_mainDevice->IsFullscreenEmulated() || g_mainDevice->IsExclusiveFullscreenActive();
-		if (fsWin && g_mainDevice->CurrentFrameId() > 0 && (curSt & WS_CAPTION) == 0 &&
-		    !IsIconic(hwnd) && GetForegroundWindow() != hwnd) {
+		if (fsWin && g_mainDevice->CurrentFrameId() > 0 && GetForegroundWindow() != hwnd) {
 			ClipCursor(nullptr);
 			const LONG exSt = GetWindowLongA(hwnd, GWL_EXSTYLE);
 			if ((exSt & WS_EX_APPWINDOW) == 0 || (exSt & WS_EX_TOOLWINDOW) != 0) SetWindowLongA(hwnd, GWL_EXSTYLE, (exSt & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
-			g_mainDevice->OnFullscreenDeactivated(); ShowWindow(hwnd, SW_MINIMIZE); g_mainDevice->EnsureTaskbarTab(hwnd, "DeferMin", true);
+			g_mainDevice->OnFullscreenDeactivated();
+			if ((curSt & WS_CAPTION) == 0 && !IsIconic(hwnd)) { ShowWindow(hwnd, SW_MINIMIZE); g_mainDevice->EnsureTaskbarTab(hwnd, "DeferMin", true); }
 		}
 		return 0;
 	}

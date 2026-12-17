@@ -329,26 +329,31 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 	if (m_pp.Windowed != FALSE || extWindowed || m_userWindowed)
 		ResetGammaRampToIdentity();
 
+	const bool winFocused = !IsIconic(m_hwnd) && (GetForegroundWindow() == m_hwnd || m_frameId == 0u);
 	if (m_fullscreenEmulated && !g_cfg.exclusiveFullscreen && (baseW != monW || baseH != monH)) {
-		DEVMODEA dm{};
-		dm.dmSize       = sizeof(dm);
-		dm.dmFields     = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
-		dm.dmPelsWidth  = baseW;
-		dm.dmPelsHeight = baseH;
-		dm.dmBitsPerPel = 32;
-		const char *targetDev = devName[0] ? devName : nullptr;
-		if (ChangeDisplaySettingsExA(targetDev, &dm, nullptr, CDS_FULLSCREEN, nullptr) == DISP_CHANGE_SUCCESSFUL) {
+		memcpy(m_dispDevice, devName, sizeof(m_dispDevice));
+		m_dispW = baseW;
+		m_dispH = baseH;
+		if (winFocused) {
+			DEVMODEA dm{};
+			dm.dmSize       = sizeof(dm);
+			dm.dmFields     = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+			dm.dmPelsWidth  = baseW;
+			dm.dmPelsHeight = baseH;
+			dm.dmBitsPerPel = 32;
+			const char *targetDev = devName[0] ? devName : nullptr;
+			if (ChangeDisplaySettingsExA(targetDev, &dm, nullptr, CDS_FULLSCREEN, nullptr) == DISP_CHANGE_SUCCESSFUL) {
+				m_displayModeChanged = true;
+				if (hMon && GetMonitorInfoA(hMon, reinterpret_cast<LPMONITORINFO>(&mi)))
+					monRc = mi.rcMonitor;
+				else
+					monRc = RECT{ 0, 0, static_cast<LONG>(baseW), static_cast<LONG>(baseH) };
+				monW = static_cast<UINT>((std::max)(64L, monRc.right - monRc.left));
+				monH = static_cast<UINT>((std::max)(64L, monRc.bottom - monRc.top));
+				LogInfo("DisplayMode: switched to %ux%u (CDS_FULLSCREEN)", monW, monH);
+			}
+		} else {
 			m_displayModeChanged = true;
-			memcpy(m_dispDevice, devName, sizeof(m_dispDevice));
-			m_dispW = baseW;
-			m_dispH = baseH;
-			if (hMon && GetMonitorInfoA(hMon, reinterpret_cast<LPMONITORINFO>(&mi)))
-				monRc = mi.rcMonitor;
-			else
-				monRc = RECT{ 0, 0, static_cast<LONG>(baseW), static_cast<LONG>(baseH) };
-			monW = static_cast<UINT>((std::max)(64L, monRc.right - monRc.left));
-			monH = static_cast<UINT>((std::max)(64L, monRc.bottom - monRc.top));
-			LogInfo("DisplayMode: switched to %ux%u (CDS_FULLSCREEN)", monW, monH);
 		}
 	} else if (!m_fullscreenEmulated && m_displayModeChanged) {
 		RestoreDisplayModeIfNeeded();
@@ -368,9 +373,11 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 		exStyle = (exStyle & ~(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE)) | WS_EX_APPWINDOW;
 		SetWindowLongA(m_hwnd, GWL_STYLE, style);
 		SetWindowLongA(m_hwnd, GWL_EXSTYLE, exStyle);
-		SetWindowPos(m_hwnd, HWND_NOTOPMOST, monRc.left, monRc.top,
-		             static_cast<int>(monW), static_cast<int>(monH),
-		             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+		if (!IsIconic(m_hwnd)) {
+			SetWindowPos(m_hwnd, HWND_NOTOPMOST, monRc.left, monRc.top,
+			             static_cast<int>(monW), static_cast<int>(monH),
+			             winFocused ? (SWP_FRAMECHANGED | SWP_SHOWWINDOW) : (SWP_FRAMECHANGED | SWP_NOACTIVATE));
+		}
 	} else if (!m_userWindowed) {
 		// Preserve launcher/mod-owned windowed styles when already sized; only rescue unsized 0x0 HWNDs.
 		RECT curCr{};
@@ -399,7 +406,7 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 			SetWindowPos(m_hwnd, HWND_NOTOPMOST, wx, wy, ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
 		}
 	}
-	if (!IsWindowVisible(m_hwnd)) ShowWindow(m_hwnd, SW_SHOW);
+	if (!IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_SHOW);
 }
 
 void ProxyD3D11Device9::EnsureTaskbarTab(HWND hwnd, const char *reason, bool logDiag)

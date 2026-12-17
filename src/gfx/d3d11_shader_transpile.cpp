@@ -14,7 +14,7 @@ namespace {
 
 // Persistent disk DXBC shader cache (eliminates 25-50ms D3DCompile hitches on Amazing/Arizona).
 constexpr uint32_t kShaderCacheMagic = 0x4353434Du; // "MCSC"
-constexpr uint32_t kShaderCacheVer   = 11u; // v11: vPos.z un-reversed from Reversed-Z to D3D9 Z convention
+constexpr uint32_t kShaderCacheVer   = 12u; // v12: pixel table W-fog uses rcp(SV_POSITION.w)
 
 struct DiskShaderRecHdr {
 	uint64_t hash;
@@ -944,7 +944,7 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 		std::string fogEpi;
 		if (out.majorVer < 3u)
 			fogEpi = "\tif (psFogParams.w > 0.5f) { float _f; if (psFogParams.w > 3.5f) { _f = saturate(inp.fog); } "
-			         "else { float _d = abs(inp.pos.w); float _e = _d * psFogParams.z; "
+			         "else { float _d = rcp(max(abs(inp.pos.w), 1e-6f)); float _e = _d * psFogParams.z; "
 			         "_f = (psFogParams.w < 1.5f) ? saturate((psFogParams.x - _d) * psFogParams.y) : ((psFogParams.w < 2.5f) ? exp(-_e) : exp(-_e * _e)); } "
 			         "_mcOut.rgb = lerp(psFogColor.rgb, _mcOut.rgb, _f); }\n";
 		const std::string depthEpi = psWroteDepth ? "\t_mcDepth = saturate(1.0f - oDepth);\n" : std::string();
