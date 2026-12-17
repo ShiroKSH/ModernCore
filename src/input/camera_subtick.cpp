@@ -446,7 +446,7 @@ void Camera1000Hz::PublishSubtickCamera(int64_t subtickPeriodQpc, bool preRender
 	const float dly = p.localOff[1]  - prev.localOffCurr[1];
 	const float dlz = p.localOff[2]  - prev.localOffCurr[2];
 	const float armSq = p.localOff[0] * p.localOff[0] + p.localOff[1] * p.localOff[1] + p.localOff[2] * p.localOff[2];
-	const float maxTgtD = (std::clamp)(0.25f * realDtMs, 8.0f, 60.0f);
+	const float maxTgtD = (std::clamp)(0.25f * realDtMs, 12.0f, 60.0f);
 	const uint8_t rejCode = ((dpx * dpx + dpy * dpy + dpz * dpz) > maxTgtD * maxTgtD) ? 2u
 		: (((dlx * dlx + dly * dly + dlz * dlz) > 6.25f || armSq > 400.0f) ? 3u
 		: ((fabsf(WrapPiSub(actualDYaw - predDYaw)) > 0.75f || fabsf(actualDPitch - predDPitch) > 0.75f) ? 4u : 0u));

@@ -399,7 +399,9 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 	if (!targetFr)
 		return 0u;
 
-	const uintptr_t key = reinterpret_cast<uintptr_t>(targetFr);
+	void *curObjUpfront = PedAttachLock::CurrentRenderObject();
+	const uintptr_t rawKey = reinterpret_cast<uintptr_t>(targetFr);
+	const uintptr_t key = curObjUpfront ? (rawKey ^ (reinterpret_cast<uintptr_t>(curObjUpfront) * 0x9E3779B9u)) : rawKey;
 	Entry *e = FindOrAlloc(key);
 	if (!e) return 0u;
 	if (e->lastFrame == frameId && precomputedLtm) {

@@ -66,6 +66,7 @@ public:
 	// [RenderThread] exact evalQpc used by the most recent BuildLiveView() call (locks Ped/Car/Weapon to Camera phase).
 	int64_t LastRtEvalQpc() const { return m_rtLastEvalQpc; }
 	bool    LastRtSnapped() const { return m_rtLastSnapped; }
+	bool    LastRtSnapFallback() const { return m_rtLastSnapFallback; }
 	// [SimThread] exact publishQpc / adaptive periodQpc of latest Sim or Subtick camera publish (locks LocalLivePose phase).
 	int64_t LastSimPublishQpc() const { return m_prevSnap.publishQpc; }
 	bool    LastSimSnapped() const { return m_prevSnap.snapped; }
@@ -240,7 +241,8 @@ private:
 	mutable Snapshot              m_rtCachedSnap{};
 	mutable uint32_t              m_rtCamAppliedBatch = 0u;
 	mutable int64_t               m_rtLastEvalQpc     = 0;
-	mutable bool                  m_rtLastSnapped     = false;
+	mutable bool                  m_rtLastSnapped      = false;
+	mutable bool                  m_rtLastSnapFallback = false;
 	Snapshot              m_prevSnap{}; // [SimThread]
 	CalibEntry            m_calib[kMaxCamMode]{};
 	const void           *m_prevTargetEnt   = nullptr;

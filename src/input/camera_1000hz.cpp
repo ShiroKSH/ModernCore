@@ -864,7 +864,7 @@ bool Camera1000Hz::BuildLiveView(D3DMATRIX &outView, float &outSubTickAlpha, flo
 	const bool subReady = !s.snapped && s.hasTarget && !s.isFirstPerson && ReadSubCamLockFree(sub, nowQpc) &&
 	                      sub.baseFrameId >= s.frameId && sub.baseFrameId <= s.frameId + 2u && sub.periodQpc > 0;
 	const bool useSub = subReady && ((sub.mode == s.mode) || ((sub.mode == 4 || sub.mode == 53) && (s.mode == 4 || s.mode == 53)));
-	m_rtLastSnapped = s.snapped || (useSub && sub.snapped); float uCam = u;
+	m_rtLastSnapped = s.snapped || (useSub && sub.snapped); m_rtLastSnapFallback = s.snapped; float uCam = u;
 	if (useSub) {
 		const float subA = MapSmoothAlpha(static_cast<float>(static_cast<double>(nowQpc - sub.publishQpc) / static_cast<double>(sub.periodQpc)));
 		uCam = 1.0f - subA;

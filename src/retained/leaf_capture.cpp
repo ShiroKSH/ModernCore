@@ -347,8 +347,9 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 	const bool trackMotion = !isBuildingPipe || ltmWasDirty || atomic->clump != nullptr || g_inClumpRender > 0 ||
 	                         PedAttachLock::IsInCObjectRender() || PedAttachLock::IsInPedRender() || PedAttachLock::IsInPedWeaponRender() ||
 	                         MotionTracker::Instance().IsFrameTrackedOrNearLocal(atmFr, posArr);
-	const uint32_t motionId = trackMotion
-		? MotionTracker::Instance().TrackAtomic(atomic, g_dev->CurrentFrameId(), dispPad, false, ltm) : 0u;
+	uint32_t motionId = 0u;
+	if (TryResolveForeignVehChildMid(atomic, motionId)) dispPad = motionId ? 4.0f : 0.0f;
+	else if (trackMotion) motionId = MotionTracker::Instance().TrackAtomic(atomic, g_dev->CurrentFrameId(), dispPad, false, ltm);
 	CarAtomicEnvCtx carEnv{};
 	if (isCarPipe)
 		BeginCarAtomicEnv(atomic, ltm, carEnv);
@@ -620,7 +621,7 @@ struct ScopedPassthroughMotion {
 	}
 	void TrackAtomicIf(const rw::RpAtomic *a, bool skipSky) {
 		if (!a || !g_dev || !g_dev->IsRenderingToMainTarget() || !IsSubTickInterpActive()) return;
-		if (const uint32_t fMid = ResolveForeignVehChildMid(a)) { Push(fMid); return; }
+		uint32_t fMid = 0u; if (TryResolveForeignVehChildMid(a, fMid)) { if (fMid) Push(fMid); return; }
 		if (skipSky && (IsNoDepthSkyboxState() || IsCamCenteredRwObjSeh(a))) return;
 		Push(MotionTracker::Instance().TrackAtomic(a, g_dev->CurrentFrameId(), pad, false));
 	}
@@ -719,7 +720,7 @@ void *__cdecl hkRpClumpRender(void *clump)
 {
 	ScopedPassthroughMotion pm;
 	if (clump && g_dev && g_dev->IsRenderingToMainTarget() && IsSubTickInterpActive()) {
-		if (const uint32_t fMid = ResolveForeignVehChildMid(clump)) pm.Push(fMid);
+		uint32_t fMid = 0u; if (TryResolveForeignVehChildMid(clump, fMid)) { if (fMid) pm.Push(fMid); }
 		else if (!IsNoDepthSkyboxState() && !IsCamCenteredRwObjSeh(clump)) pm.Push(MotionTracker::Instance().TrackClump(clump, g_dev->CurrentFrameId()));
 	}
 	++g_inClumpRender; void *ret = g_origClumpRender(clump); --g_inClumpRender; return ret;

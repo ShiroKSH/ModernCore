@@ -81,5 +81,6 @@ struct ScopedActiveVehMotion {
 	~ScopedActiveVehMotion();
 };
 uint32_t ResolveForeignVehChildMid(const void *rwObjPtr);
+bool TryResolveForeignVehChildMid(const void *rwObjPtr, uint32_t &outMid);
 
 } // namespace mc::retained

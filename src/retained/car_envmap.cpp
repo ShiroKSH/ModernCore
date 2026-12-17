@@ -761,7 +761,7 @@ bool ResolveBuildingAtomicIsDnSeh(const rw::RpAtomic *atomic)
 ScopedActiveVehMotion::ScopedActiveVehMotion(const void *veh, uint32_t mid)
 	: prevRoot(g_activeVehRoot), prevMid(g_activeVehMid)
 {
-	if (veh && mid != 0u) {
+	if (veh) {
 		g_activeVehRoot = ResolveVehRootSeh(veh);
 		g_activeVehMid  = g_activeVehRoot ? mid : 0u;
 	}
@@ -773,11 +773,20 @@ ScopedActiveVehMotion::~ScopedActiveVehMotion()
 	g_activeVehMid  = prevMid;
 }
 
+bool TryResolveForeignVehChildMid(const void *rwObjPtr, uint32_t &outMid)
+{
+	outMid = 0u;
+	if (!g_activeVehRoot || !rwObjPtr) return false;
+	const void *root = ResolveRwObjRootSeh(rwObjPtr);
+	if (!root || root == g_activeVehRoot) return false;
+	outMid = g_activeVehMid;
+	return true;
+}
+
 uint32_t ResolveForeignVehChildMid(const void *rwObjPtr)
 {
-	if (g_activeVehMid == 0u || !g_activeVehRoot || !rwObjPtr) return 0u;
-	const void *root = ResolveRwObjRootSeh(rwObjPtr);
-	return (root && root != g_activeVehRoot) ? g_activeVehMid : 0u;
+	uint32_t mid = 0u;
+	return TryResolveForeignVehChildMid(rwObjPtr, mid) ? mid : 0u;
 }
 
 } // namespace mc::retained

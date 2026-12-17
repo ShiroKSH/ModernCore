@@ -519,8 +519,10 @@ void ProxyD3D11Device9::RecordUploadTex2D(D11Surface9 *owner, ID3D11Texture2D *t
 		AcquireSRWLockExclusive(&m_asyncLock); m_asyncUploads.push_back(std::move(op)); m_hasAsyncUploads.store(true, std::memory_order_release); ReleaseSRWLockExclusive(&m_asyncLock);
 		return;
 	}
-	if (owner && owner->OwnerTex() && m_curCmd && owner->OwnerTex()->m_lastRetainFrame == m_curCmd->FrameSeq())
+	if (owner && owner->OwnerTex() && m_curCmd && owner->OwnerTex()->m_lastRetainFrame == m_curCmd->FrameSeq()) {
 		FlushRetainedIfPending();
+		m_suppressReplayThisFrame = true;
+	}
 	ApiLockGuard lock(&m_apiLock);
 	const bool firstStatic = owner && !owner->WasUploadedOnce() && !owner->IsGpuWritten() &&
 	                         !owner->IsMainBackBuffer() && ((owner->Desc().Usage & (D3DUSAGE_DYNAMIC | D3DUSAGE_RENDERTARGET)) == 0);
@@ -570,8 +572,10 @@ void ProxyD3D11Device9::RecordUploadTex2DConverted(D11Surface9 *owner, ID3D11Tex
 		AcquireSRWLockExclusive(&m_asyncLock); m_asyncUploads.push_back(std::move(op)); m_hasAsyncUploads.store(true, std::memory_order_release); ReleaseSRWLockExclusive(&m_asyncLock);
 		return;
 	}
-	if (owner && owner->OwnerTex() && m_curCmd && owner->OwnerTex()->m_lastRetainFrame == m_curCmd->FrameSeq())
+	if (owner && owner->OwnerTex() && m_curCmd && owner->OwnerTex()->m_lastRetainFrame == m_curCmd->FrameSeq()) {
 		FlushRetainedIfPending();
+		m_suppressReplayThisFrame = true;
+	}
 	ApiLockGuard lock(&m_apiLock);
 	const bool firstStatic = owner && !owner->WasUploadedOnce() && !owner->IsGpuWritten() &&
 	                         !owner->IsMainBackBuffer() && ((owner->Desc().Usage & (D3DUSAGE_DYNAMIC | D3DUSAGE_RENDERTARGET)) == 0);
@@ -602,6 +606,10 @@ void ProxyD3D11Device9::RecordUploadTex2DRows(D11Surface9 *owner, ID3D11Texture2
 		owner->AddRefPrivate();
 		AcquireSRWLockExclusive(&m_asyncLock); m_asyncUploads.push_back(std::move(op)); m_hasAsyncUploads.store(true, std::memory_order_release); ReleaseSRWLockExclusive(&m_asyncLock);
 		return;
+	}
+	if (owner && owner->OwnerTex() && m_curCmd && owner->OwnerTex()->m_lastRetainFrame == m_curCmd->FrameSeq()) {
+		FlushRetainedIfPending();
+		m_suppressReplayThisFrame = true;
 	}
 	ApiLockGuard lock(&m_apiLock);
 	if (bytes >= 256u * 1024u && bytes <= 40u * 1024u * 1024u) {
