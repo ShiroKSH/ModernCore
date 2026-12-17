@@ -129,9 +129,9 @@ void __cdecl hkHudDraw()
 	if (active) g_dev->SetRadarTransform(0.0f, 0.0f, 1.0f, 1.0f, 0x11u);
 }
 
-rw::RwV3d g_corWorldPos{};
-float     g_corScaleX = 0.0f, g_corScaleY = 0.0f, g_corScreenZ = 0.0f;
-bool      g_corValid  = false;
+rw::RwV3d g_corWorldPos{}, g_corRawWorldPos{};
+float     g_corScaleX = 0.0f, g_corScaleY = 0.0f, g_corScreenZ = 0.0f, g_corRawScreenZ = 0.0f;
+bool      g_corValid  = false, g_corRawValid = false;
 
 void __fastcall hkVehDoHeadLightBeam(void *veh, void *edx, int dummy, void *mat, uint8_t isRight)
 {
@@ -347,17 +347,20 @@ uint32_t ResolveCoronaMotionIdSeh(const rw::RwV3d &worldPos)
 	}
 }
 
-uint8_t __cdecl hkCoronaCalcScreenCoors(const rw::RwV3d *inPos, rw::RwV3d *outPos, float *outW, float *outH,
-                                        uint8_t checkFar, uint8_t checkNear)
+uint8_t __cdecl hkCoronaCalcRawCoors(const rw::RwV3d *inPos, rw::RwV3d *outPos, float *outW, float *outH, uint8_t checkFar, uint8_t checkNear)
+{
+	const uint8_t ok = g_origCoronaCalcCoors(inPos, outPos, outW, outH, checkFar, checkNear);
+	if (ok && inPos && outPos && outPos->z > 0.05f) { g_corRawWorldPos = *inPos; g_corRawScreenZ = outPos->z; g_corRawValid = true; }
+	else g_corRawValid = false;
+	return ok;
+}
+
+uint8_t __cdecl hkCoronaCalcScreenCoors(const rw::RwV3d *inPos, rw::RwV3d *outPos, float *outW, float *outH, uint8_t checkFar, uint8_t checkNear)
 {
 	const uint8_t ok = g_origCoronaCalcCoors(inPos, outPos, outW, outH, checkFar, checkNear);
 	if (ok && inPos && outPos && outW && outH && *outW > 1e-4f && *outH > 1e-4f) {
-		g_corWorldPos = *inPos; g_corScreenZ = outPos->z;
-		g_corScaleX   = *outW; g_corScaleY = *outH;
-		g_corValid    = true;
-	} else {
-		g_corValid = false;
-	}
+		g_corWorldPos = *inPos; g_corScreenZ = outPos->z; g_corScaleX = *outW; g_corScaleY = *outH; g_corValid = true;
+	} else g_corValid = false;
 	return ok;
 }
 
@@ -385,11 +388,11 @@ void __cdecl hkCoronaDrawSprite(float sx, float sy, float sz, float halfW, float
 	    g_dev->HasCustomShadersBound() || !g_dev->IsRenderingToMainTarget() ||
 	    g_verts.size() + 4u >= mc::gfx::RetainedGpuRenderer::kIm3DVbMaxVerts ||
 	    g_indices.size() + 6u >= mc::gfx::RetainedGpuRenderer::kIm3DIbMaxIndices) {
-		g_corValid = false;
+		g_corValid = false; g_corRawValid = false;
 		g_origCoronaDrawSpr(sx, sy, sz, halfW, halfH, r, g, b, intensity, rhw, angle, a);
 		return;
 	}
-	if (halfW <= 0.0f || halfH <= 0.0f) { g_corValid = false; return; }
+	if (halfW <= 0.0f || halfH <= 0.0f) { g_corValid = false; g_corRawValid = false; return; }
 
 	// Match exact CSprite::RenderOneXLUSprite_Rotate_Aspect (0x70D490) near-clip fade & intensity modulation.
 	int cr = r, cg = g, cb = b, ci = static_cast<int>(intensity);
@@ -426,51 +429,43 @@ void __cdecl hkCoronaDrawSprite(float sx, float sy, float sz, float halfW, float
 
 	const uint32_t bgra = (static_cast<uint32_t>(a) << 24u) | (static_cast<uint32_t>(cr) << 16u) |
 	                      (static_cast<uint32_t>(cg) << 8u) | static_cast<uint32_t>(cb);
-	const float worldRx = (std::clamp)(halfW / g_corScaleX, 0.005f, 60.0f);
-	const float worldRy = (std::clamp)(halfH / g_corScaleY, 0.005f, 60.0f);
+	const rw::RwV3d usePos = g_corRawValid ? g_corRawWorldPos : g_corWorldPos;
+	const float useZ = (g_corRawValid && g_corRawScreenZ > 0.05f) ? g_corRawScreenZ : ((sz > 0.05f) ? sz : g_corScreenZ);
+	float pxX = 0.0f, pxY = 0.0f; g_dev->GetCoronaProjScale(pxX, pxY);
+	const float worldRx = (std::clamp)((pxX > 1.0f && useZ > 0.05f) ? (halfW * useZ / pxX) : (halfW / g_corScaleX), 0.005f, 60.0f);
+	const float worldRy = (std::clamp)((pxY > 1.0f && useZ > 0.05f) ? (halfH * useZ / pxY) : (halfH / g_corScaleY), 0.005f, 60.0f);
 	const float sa = sinf(angle), ca = cosf(angle);
-	const uint32_t mid = ResolveCoronaMotionIdSeh(g_corWorldPos);
+	const uint32_t mid = ResolveCoronaMotionIdSeh(usePos);
 
-	const uint32_t bv = static_cast<uint32_t>(g_verts.size());
-	const uint32_t bi = static_cast<uint32_t>(g_indices.size());
+	const uint32_t bv = static_cast<uint32_t>(g_verts.size()), bi = static_cast<uint32_t>(g_indices.size());
 	static constexpr float uv[4][2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
 	for (int k = 0; k < 4; ++k) {
 		const float rx = (uv[k][0] * 2.0f - 1.0f) * worldRx, ry = (uv[k][1] * 2.0f - 1.0f) * worldRy;
 		const float dx = rx * ca + ry * sa, dy = -rx * sa + ry * ca;
 		const uint32_t pk = static_cast<uint32_t>(FloatToHalfIm3D(dx)) | (static_cast<uint32_t>(FloatToHalfIm3D(dy)) << 16u);
 		mc::gfx::WorldIm3DVertex v{};
-		v.posW[0] = g_corWorldPos.x; v.posW[1] = g_corWorldPos.y; v.posW[2] = g_corWorldPos.z;
-		v.bgra = bgra; v.u = uv[k][0]; v.v = uv[k][1];
-		memcpy(&v.zBias, &pk, 4);
-		v.motionId = mid;
+		v.posW[0] = usePos.x; v.posW[1] = usePos.y; v.posW[2] = usePos.z;
+		v.bgra = bgra; v.u = uv[k][0]; v.v = uv[k][1]; memcpy(&v.zBias, &pk, 4); v.motionId = mid;
 		g_verts.push_back(v);
 	}
 	g_indices.push_back(bv + 0u); g_indices.push_back(bv + 1u); g_indices.push_back(bv + 2u);
 	g_indices.push_back(bv + 0u); g_indices.push_back(bv + 2u); g_indices.push_back(bv + 3u);
 
-	mc::gfx::Im3DDrawSubmit d{};
-	d.startIndex = bi; d.indexCount = 6u; d.srv = srv;
+	mc::gfx::Im3DDrawSubmit d{}; d.startIndex = bi; d.indexCount = 6u; d.srv = srv;
 	uint32_t fl = 1u | 64u; // textured + 3D GPU billboard
 	if (rs.alphaTest)            fl |= 8u;
 	if (rs.fogEnable)            fl |= 16u;
 	if (rs.stage0ClampUV)        fl |= 32u;
-	if (rs.zEnable) {
-		const float nc = (std::clamp)(g_corScreenZ - sz, 0.0f, 5.10f);
+	if (rs.zEnable && g_corRawValid) {
+		const float nc = (std::clamp)(g_corRawScreenZ - sz, 0.0f, 5.10f);
 		const uint32_t ncQ = (std::min)(255u, static_cast<uint32_t>(nc * 50.0f + 0.5f));
 		if (ncQ > 0u) fl |= 256u | (ncQ << 16u); // exact Z-only corona m_fNearClip bias (0.02m steps)
 	}
 	if (rs.alphaBlend && rs.dstBlend == D3DBLEND_ONE) fl |= 512u; // additive fog -> fade to black
-	d.flags      = fl;
-	d.alphaRef   = rs.alphaTest ? rs.alphaRefF : 0.0f;
-	d.zEnable    = rs.zEnable ? 1u : 0u;
-	d.zWrite     = 0u;
-	d.zFunc      = static_cast<uint8_t>(rs.zFunc & 0xFFu);
-	d.alphaBlend = rs.alphaBlend ? 1u : 0u;
-	d.srcBlend   = static_cast<uint8_t>(rs.srcBlend & 0xFFu);
-	d.dstBlend   = static_cast<uint8_t>(rs.dstBlend & 0xFFu);
-	d.cullMode   = 1u; // NONE
-	g_draws.push_back(d);
-	g_corValid = false;
+	d.flags = fl; d.alphaRef = rs.alphaTest ? rs.alphaRefF : 0.0f;
+	d.zEnable = rs.zEnable ? 1u : 0u; d.zWrite = 0u; d.zFunc = static_cast<uint8_t>(rs.zFunc & 0xFFu);
+	d.alphaBlend = rs.alphaBlend ? 1u : 0u; d.srcBlend = static_cast<uint8_t>(rs.srcBlend & 0xFFu); d.dstBlend = static_cast<uint8_t>(rs.dstBlend & 0xFFu);
+	d.cullMode = 1u; g_draws.push_back(d); g_corValid = false; g_corRawValid = false;
 }
 
 // RenderWare RwPrimitiveType values: 3=TRILIST, 4=TRISTRIP, 5=TRIFAN.
@@ -959,26 +954,21 @@ bool InstallIm3DCapture(mc::gfx::ProxyD3D11Device9 *dev)
 		okRndShd = PatchTrampoline(gta::kShadowsRenderStored, 6, kExpRndShd,
 		                           reinterpret_cast<void *>(&hkRenderStoredShadows),
 		                           reinterpret_cast<void **>(&g_origRenderStoredShd));
-		// Patch E8 call-sites inside CCoronas::Render (0x6FB24E -> CalcScreenCoors, 0x6FB2E6 -> DrawSprite).
-		uint8_t bCalc[5]{}, bDraw[5]{};
+		// Patch E8 call-sites inside CCoronas::Render (0x6FB009 raw pos, 0x6FB24E pulled pos, 0x6FB2E6 DrawSprite).
+		uint8_t bRaw[5]{}, bCalc[5]{}, bDraw[5]{};
 		if (SafeReadBytes(reinterpret_cast<const void *>(gta::kCoronasCallCalcCoors), bCalc, 5) && bCalc[0] == 0xE8u &&
 		    SafeReadBytes(reinterpret_cast<const void *>(gta::kCoronasCallDrawSprite), bDraw, 5) && bDraw[0] == 0xE8u) {
-			int32_t relC = 0, relD = 0;
-			memcpy(&relC, bCalc + 1, 4);
-			memcpy(&relD, bDraw + 1, 4);
-			g_origCoronaCalcCoors = reinterpret_cast<CalcScreenCoorsFn>(
-				static_cast<intptr_t>(gta::kCoronasCallCalcCoors + 5u) + relC);
-			g_origCoronaDrawSpr = reinterpret_cast<DrawCoronaSprFn>(
-				static_cast<intptr_t>(gta::kCoronasCallDrawSprite + 5u) + relD);
-			uint8_t pCalc[5] = { 0xE8u }, pDraw[5] = { 0xE8u };
-			const int32_t newC = static_cast<int32_t>(
-				reinterpret_cast<intptr_t>(&hkCoronaCalcScreenCoors) - static_cast<intptr_t>(gta::kCoronasCallCalcCoors + 5u));
-			const int32_t newD = static_cast<int32_t>(
-				reinterpret_cast<intptr_t>(&hkCoronaDrawSprite) - static_cast<intptr_t>(gta::kCoronasCallDrawSprite + 5u));
-			memcpy(pCalc + 1, &newC, 4);
-			memcpy(pDraw + 1, &newD, 4);
-			okCor = PatchBytes(gta::kCoronasCallCalcCoors, nullptr, pCalc, 5) &&
-			        PatchBytes(gta::kCoronasCallDrawSprite, nullptr, pDraw, 5);
+			int32_t relC = 0, relD = 0; memcpy(&relC, bCalc + 1, 4); memcpy(&relD, bDraw + 1, 4);
+			g_origCoronaCalcCoors = reinterpret_cast<CalcScreenCoorsFn>(static_cast<intptr_t>(gta::kCoronasCallCalcCoors + 5u) + relC);
+			g_origCoronaDrawSpr   = reinterpret_cast<DrawCoronaSprFn>(static_cast<intptr_t>(gta::kCoronasCallDrawSprite + 5u) + relD);
+			auto patchE8 = [](uintptr_t site, void *fn) {
+				uint8_t p[5] = { 0xE8u }; const int32_t r = static_cast<int32_t>(reinterpret_cast<intptr_t>(fn) - static_cast<intptr_t>(site + 5u));
+				memcpy(p + 1, &r, 4); return PatchBytes(site, nullptr, p, 5);
+			};
+			if (SafeReadBytes(reinterpret_cast<const void *>(gta::kCoronasCallCalcRawCoors), bRaw, 5) && bRaw[0] == 0xE8u)
+				patchE8(gta::kCoronasCallCalcRawCoors, reinterpret_cast<void *>(&hkCoronaCalcRawCoors));
+			okCor = patchE8(gta::kCoronasCallCalcCoors, reinterpret_cast<void *>(&hkCoronaCalcScreenCoors)) &&
+			        patchE8(gta::kCoronasCallDrawSprite, reinterpret_cast<void *>(&hkCoronaDrawSprite));
 		}
 	}
 	LogInfo("Im3DCapture: installed (Transform=%d Idx=%d Prim=%d Line=%d Tri=%d End=%d skygrad=%d beam=%d refl=%d/%d shd=%d/%d cor=%d rad=%d/%d hud=%d)",

@@ -310,6 +310,12 @@ public:
 	void                 SetRadarTransform(float cx, float cy, float rx, float ry, uint32_t mode);
 	void                 RecordRetainedEvictTex(uint64_t texKey);
 	bool                 GetLast3DEyePos(float outEye[3]);
+	void                 GetCoronaProjScale(float &outPxX, float &outPxY) const {
+		const float w = m_vp.Width ? static_cast<float>(m_vp.Width) : static_cast<float>(m_pp.BackBufferWidth);
+		const float h = m_vp.Height ? static_cast<float>(m_vp.Height) : static_cast<float>(m_pp.BackBufferHeight);
+		outPxX = m_hasLast3DView ? (w * 0.5f * fabsf(m_last3DProj._11)) : 0.0f;
+		outPxY = m_hasLast3DView ? (h * 0.5f * fabsf(m_last3DProj._22)) : 0.0f;
+	}
 	uint32_t             SubmitWorldTextBatch(const WorldTextAnchor *items, uint32_t count);
 	WorldTextAnchor     *GetSubmittedWorldTextSlice(uint32_t sliceIdx, uint32_t &outCount);
 	void                 SubmitWorld2DAnchors(const D3DMATRIX &simView, const D3DMATRIX &simProj,

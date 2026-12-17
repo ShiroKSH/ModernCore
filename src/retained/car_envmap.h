@@ -24,6 +24,9 @@ struct CarAtomicEnvCtx {
 	bool  valid         = false;
 };
 
+// Packs surfaceProps (diffuse, ambient) clamped to [0, 4] as two IEEE-754 float16 values for RetainedGpuRenderer.
+uint32_t PackSurfPropsHalf2(float diffuse, float ambient);
+
 // Samples per-vehicle CCustomCarEnvMapPipeline state at capture time (before CVehicle::RemoveLighting).
 void BeginCarAtomicEnv(const rw::RpAtomic *atomic, const rw::RwMatrix *ltm, CarAtomicEnvCtx &out);
 

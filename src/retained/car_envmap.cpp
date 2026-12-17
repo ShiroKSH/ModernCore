@@ -172,6 +172,13 @@ void CalcEnvMapUV2Exact(const CarAtomicEnvCtx &ctx, const CustomEnvMapPipeMateri
 
 } // namespace
 
+uint32_t PackSurfPropsHalf2(float diffuse, float ambient)
+{
+	const float d = isfinite(diffuse) ? (std::max)(0.0f, (std::min)(4.0f, diffuse)) : 1.0f;
+	const float a = isfinite(ambient) ? (std::max)(0.0f, (std::min)(4.0f, ambient)) : 1.0f;
+	return PackHalf2(d, a);
+}
+
 void BeginCarAtomicEnv(const rw::RpAtomic *atomic, const rw::RwMatrix *ltm, CarAtomicEnvCtx &out)
 {
 	out = CarAtomicEnvCtx{};

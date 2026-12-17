@@ -931,9 +931,9 @@ void ProxyD3D11Device9::OnWindowResized(UINT w, UINT h)
 
 void ProxyD3D11Device9::ResetGammaRampToIdentity()
 {
-	for (uint32_t i = 0u; i < 256u; ++i)
-		m_gamma.red[i] = m_gamma.green[i] = m_gamma.blue[i] = static_cast<WORD>((i << 8u) | i);
-	m_presenter.SetGammaRamp(m_gamma);
+	D3DGAMMARAMP id{};
+	for (uint32_t i = 0u; i < 256u; ++i) id.red[i] = id.green[i] = id.blue[i] = static_cast<WORD>((i << 8u) | i);
+	m_presenter.SetGammaRamp(id);
 }
 
 void STDMETHODCALLTYPE ProxyD3D11Device9::SetGammaRamp(UINT, DWORD, CONST D3DGAMMARAMP *p)
@@ -941,8 +941,8 @@ void STDMETHODCALLTYPE ProxyD3D11Device9::SetGammaRamp(UINT, DWORD, CONST D3DGAM
 	if (!p) return;
 	// Per D3D9 spec, SetGammaRamp only applies in fullscreen; windowed mode (-window / Alt+Enter) keeps identity.
 	if (m_pp.Windowed != FALSE || m_extWindowed || m_userWindowed) {
-		ResetGammaRampToIdentity();
-		return;
+		for (uint32_t i = 0u; i < 256u; ++i) m_gamma.red[i] = m_gamma.green[i] = m_gamma.blue[i] = static_cast<WORD>((i << 8u) | i);
+		m_presenter.SetGammaRamp(m_gamma); return;
 	}
 	m_gamma = *p;
 	m_presenter.SetGammaRamp(*p);
@@ -989,6 +989,7 @@ void ProxyD3D11Device9::OnWindowRestored()
 		if (m_presenter.IsHybridGpu() && m_presenter.SwapWidth() >= 64u && m_presenter.SwapHeight() >= 64u)
 			m_presenter.ResizeSwapChain(m_presenter.SwapWidth(), m_presenter.SwapHeight(), true);
 	}
+	if (m_pp.Windowed == FALSE && !m_extWindowed && !m_userWindowed) m_presenter.SetGammaRamp(m_gamma);
 	if (!m_d3dCursorVis.load(std::memory_order_relaxed) && !UiIsMenuOpen() &&
 	    m_hwnd && GetForegroundWindow() == m_hwnd) {
 		::SetCursor(nullptr);

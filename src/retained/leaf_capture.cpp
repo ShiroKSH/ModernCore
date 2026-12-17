@@ -319,8 +319,7 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 	if (g_pendingCount + numMeshes >= mc::gfx::RetainedGpuRenderer::kMaxDrawsPerBatch)
 		FlushLeafCaptureBatch();
 
-	const bool atomicWillBeLit = ((geomFlags & rw::kRpGeomLight) != 0) &&
-	                             (!isBuildingPipe || (geomFlags & rw::kRpGeomPrelit) == 0);
+	const bool atomicWillBeLit = (geomFlags & rw::kRpGeomLight) != 0;
 	RwLightSnap curLights{};
 	uint32_t packedLight = 0u;
 	bool usePackedLight = false;
@@ -358,7 +357,7 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 	const bool modMatCol = (geomFlags & rw::kRpGeomModulateMatCol) != 0;
 	const bool hasTexCoords = (geomFlags & (rw::kRpGeomTextured | rw::kRpGeomTextured2)) != 0;
 	const bool hasPrelit = (geomFlags & rw::kRpGeomPrelit) != 0;
-	const bool useLighting = ((geomFlags & rw::kRpGeomLight) != 0) && (!isBuildingPipe || !hasPrelit);
+	const bool useLighting = (geomFlags & rw::kRpGeomLight) != 0;
 	const uint8_t cullCode = (rs.cullMode <= D3DCULL_NONE) ? 1u : ((rs.cullMode == D3DCULL_CW) ? 2u : 0u);
 
 	for (uint16_t m = 0; m < numMeshes; ++m) {
@@ -433,6 +432,11 @@ bool TryCaptureBuildingAtomic(rw::RpAtomic *atomic, uint32_t geomFlags, bool isD
 		}
 		if (isMatFxPipe && mat && !FillMatFxMaterialRetained(g_dev, mat, isLit, flags, item)) {
 			if (IsDebugSessionActive()) DebugDeepRecordLeafReject(7u); draws.resize(startCount); g_dev->RestoreProxyTex0IfDirty(); return false;
+		}
+		if (!isCarPipe && !isMatFxPipe && isLit && mat) {
+			const float dProp = (geomFlags & rw::kRpGeomNormals) ? mat->surfaceProps.diffuse : 0.0f;
+			item.surfPropPack = PackSurfPropsHalf2(dProp, mat->surfaceProps.ambient);
+			flags |= 512u;
 		}
 		item.matColor = static_cast<uint32_t>(mCol.r) | (static_cast<uint32_t>(mCol.g) << 8u) |
 		                (static_cast<uint32_t>(mCol.b) << 16u) | (static_cast<uint32_t>(mCol.a) << 24u);

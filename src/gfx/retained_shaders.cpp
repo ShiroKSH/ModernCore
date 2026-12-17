@@ -187,9 +187,8 @@ VsOut VsRetainedRigid(RigidVsIn inp)
 		float dProp = (d.flags & 512u) ? f16tof32(d.envPack.w & 0xFFFFu) : 1.0f, aProp = (d.flags & 512u) ? f16tof32(d.envPack.w >> 16u) : 1.0f;
 		float3 aCol = ambientColor.rgb, sCol = sunColor.rgb;
 		if (d.flags & 262144u) { float4 pl = UnpackRgba8(d.sortOrder) * 2.0f; aCol = pl.rgb; sCol *= pl.a; }
-		float3 lit = aCol * aProp + sCol * (dProp * ndotl), extraPrelit = prelitAdd;
+		float3 lit = aCol * aProp + sCol * (dProp * ndotl) + prelitAdd, extraPrelit = float3(0.0f, 0.0f, 0.0f);
 		if (d.flags & 256u) {
-			lit += prelitAdd; extraPrelit = float3(0.0f, 0.0f, 0.0f);
 			float3 l1Dir = normalize(lDir + float3(0, 0, 1e-6f));
 			float ndotl1 = max(dot(nW, l1Dir), 0.0f);
 			lit += dProp * (0.25f * ndotl1);
@@ -304,7 +303,7 @@ VsOutOpaque VsRetainedMergedOpaque(MergedVsIn inp)
 		float3 prelitAdd = (d.flags & 32u) ? vCol.rgb : float3(0.0f, 0.0f, 0.0f);
 		float dProp = (d.flags & 512u) ? f16tof32(d.envPack.w & 0xFFFFu) : 1.0f, aProp = (d.flags & 512u) ? f16tof32(d.envPack.w >> 16u) : 1.0f;
 		float3 aCol = ambientColor.rgb, sCol = sunColor.rgb; if (d.flags & 262144u) { float4 pl = UnpackRgba8(d.sortOrder) * 2.0f; aCol = pl.rgb; sCol *= pl.a; }
-		o.color = float4(saturate(mCol.rgb * (aCol * aProp + sCol * (dProp * ndotl)) + prelitAdd), mCol.a);
+		o.color = float4(saturate(mCol.rgb * (aCol * aProp + sCol * (dProp * ndotl) + prelitAdd)), mCol.a);
 	} else {
 		o.color = float4(saturate(vCol.rgb * mCol.rgb), vCol.a * mCol.a);
 	}

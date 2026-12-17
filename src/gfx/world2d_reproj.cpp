@@ -180,7 +180,9 @@ void World2DReproj::ClearFrame()
 
 void World2DReproj::BeginSimFrame(const CmdWorld2DAnchors *cmd, const World2DAnchor *anchors, uint32_t count)
 {
-	if (!cmd || !m_tagVb || !m_cbDelta || !m_cbIdent || cmd->vpW == 0u || cmd->vpH == 0u) {
+	CURSORINFO ci{ sizeof(ci) };
+	if (!cmd || !m_tagVb || !m_cbDelta || !m_cbIdent || cmd->vpW == 0u || cmd->vpH == 0u ||
+	    (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) != 0u)) {
 		ClearFrame();
 		return;
 	}
