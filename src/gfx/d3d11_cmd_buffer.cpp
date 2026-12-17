@@ -419,7 +419,7 @@ ID3D11RasterizerState *D3D11Executor::GetRasterizerState()
 
 ID3D11SamplerState *D3D11Executor::GetSamplerState(uint32_t s)
 {
-	const uint32_t anisoCap = m_isVirtualGpu ? 2u : 16u;
+	const uint32_t anisoCap = m_isVirtualGpu ? 2u : ((m_anisoTier >= 2u) ? 16u : ((m_anisoTier == 1u) ? 4u : 1u));
 	const uint32_t maxAniso = (std::min)(anisoCap, (std::max)(1u, static_cast<uint32_t>(m_smp[s][D3DSAMP_MAXANISOTROPY])));
 	float biasF = 0.0f;
 	memcpy(&biasF, &m_smp[s][D3DSAMP_MIPMAPLODBIAS], 4);
@@ -456,7 +456,7 @@ ID3D11SamplerState *D3D11Executor::GetSamplerState(uint32_t s)
 	const uint32_t magF = m_smp[s][D3DSAMP_MAGFILTER];
 	const uint32_t minF = m_smp[s][D3DSAMP_MINFILTER];
 	const uint32_t mipF = m_smp[s][D3DSAMP_MIPFILTER];
-	if (minF == D3DTEXF_ANISOTROPIC || magF == D3DTEXF_ANISOTROPIC) {
+	if ((minF == D3DTEXF_ANISOTROPIC || magF == D3DTEXF_ANISOTROPIC) && maxAniso > 1u) {
 		d.Filter        = D3D11_FILTER_ANISOTROPIC;
 		d.MaxAnisotropy = maxAniso;
 	} else {

@@ -393,7 +393,7 @@ void RetainedGpuRenderer::PollHiZCullStats()
 
 bool RetainedGpuRenderer::ShouldRunTwoPhaseHiZ(uint32_t drawCount, bool &inOutSnapNow)
 {
-	if (drawCount < 96u) return false;
+	if (m_isLowEndIgpu || drawCount < 96u) return false;
 	if (m_hiZSkipRem > 0u) {
 		if (drawCount > m_hiZLastProbeDr + (m_hiZLastProbeDr / 2u) + 64u) {
 			m_hiZSkipRem = 0u;

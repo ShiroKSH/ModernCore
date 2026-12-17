@@ -473,7 +473,7 @@ public:
 	             float subTickAlpha = 1.0f,
 	             bool preserveReplay = false,
 	             float projScale = 1.0f,
-	             float radarDYaw = 0.0f, bool prepareOnly = false);
+	             float radarDYaw = 0.0f, bool prepareOnly = false, bool willPinReplay = true);
 	void InvalidateReplayCache();
 	void InvalidateReplayCl();
 	void SetAnisoTier(uint8_t tier);
@@ -483,7 +483,7 @@ public:
 	void BlitCursorOverlay(ID3D11RenderTargetView *dstRtv, UINT dstW, UINT dstH,
 	                       ID3D11ShaderResourceView *cursorSrv, int dstX, int dstY, UINT curW, UINT curH);
 	void GetGpuBreakdownMs(float outMs[5]) const;
-	bool IsVirtualGpu() const { return m_isVirtualGpu; } bool IsHybridGpu() const { return m_isHybridGpu; }
+	bool IsVirtualGpu() const { return m_isVirtualGpu; } bool IsHybridGpu() const { return m_isHybridGpu; } bool IsDiscreteGpu() const { return m_isDiscreteGpu; }
 	uint32_t AdapterVendorId() const { return m_adapterVid; } uint32_t AdapterVramMb() const { return m_adapterVramMb; }
 	bool IsAppleMetal() const { return m_isAppleMetal; } bool LastPrepSkippedDraw() const { return m_lastPrepSkippedDraw; } bool LastSimDirectBb() const { return m_lastSimDirectBb; }
 	bool IsRetainedReady() const { return m_retainedReady; } ID3D11ShaderResourceView *LastResolvedMainSrv() const { return m_lastResolvedMainSrv; } ID3D11Texture2D *LastResolvedMainTex() const { return m_lastResolvedMainSrv ? m_msaa2dTex : nullptr; }

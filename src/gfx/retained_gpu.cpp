@@ -51,7 +51,7 @@ bool GroupSphereInFrustum(const float s[4], const float planes[6][4])
 
 } // namespace
 
-bool RetainedGpuRenderer::Init(ID3D11Device *dev, ID3D11DeviceContext *ctx, bool isVirtualGpu)
+bool RetainedGpuRenderer::Init(ID3D11Device *dev, ID3D11DeviceContext *ctx, bool isVirtualGpu, bool isLowEndIgpu)
 {
 	m_dev = dev; m_ctx = ctx;
 	if (!m_dev || !m_ctx || !m_shaders.Init(m_dev)) return false;
@@ -60,7 +60,8 @@ bool RetainedGpuRenderer::Init(ID3D11Device *dev, ID3D11DeviceContext *ctx, bool
 	                      (opts.MapNoOverwriteOnDynamicBufferSRV != FALSE);
 	m_useDefaultSrvRing = isVirtualGpu || !m_mapNoOverwriteSrv;
 	m_ringCount         = m_useDefaultSrvRing ? 4u : kRingCount;
-	if (isVirtualGpu) m_anisoTier = 0u;
+	m_isLowEndIgpu      = isLowEndIgpu;
+	if (isVirtualGpu || isLowEndIgpu) m_anisoTier = 0u;
 	m_texPool.Init(m_dev, m_ctx, isVirtualGpu);
 
 	// Default-pool Mega-VB (32 MB) + Mega-IB (16 MB): zero persistent CPU VA.

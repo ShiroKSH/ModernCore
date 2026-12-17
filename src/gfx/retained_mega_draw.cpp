@@ -250,9 +250,11 @@ bool RetainedGpuRenderer::TryCompileSuperBuckets(CompiledRigidBatch &b, const Re
 		if (items[i].pass == RetainedPass::SolidOpaque)      ++passCnt[0];
 		else if (items[i].pass == RetainedPass::AlphaCutout) ++passCnt[1];
 	}
+	const uint32_t directCap0 = m_isLowEndIgpu ? 1024u : 16u;
+	const uint32_t directCap1 = m_isLowEndIgpu ? 512u  : 12u;
 	bool directP[2] = {
-		(m_identIdsVb != nullptr) && (passCnt[0] <= 16u),
-		(m_identIdsVb != nullptr) && ((passCnt[1] <= 12u) || !m_shaders.csPackStatic || !m_csCb)
+		(m_identIdsVb != nullptr) && (passCnt[0] <= directCap0),
+		(m_identIdsVb != nullptr) && ((passCnt[1] <= directCap1) || !m_shaders.csPackStatic || !m_csCb)
 	};
 
 	auto inflateMovingSphere = [&](float sph[4], uint32_t motionId) {

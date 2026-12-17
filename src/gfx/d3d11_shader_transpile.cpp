@@ -14,7 +14,7 @@ namespace {
 
 // Persistent disk DXBC shader cache (eliminates 25-50ms D3DCompile hitches on Amazing/Arizona).
 constexpr uint32_t kShaderCacheMagic = 0x4353434Du; // "MCSC"
-constexpr uint32_t kShaderCacheVer   = 12u; // v12: pixel table W-fog uses rcp(SV_POSITION.w)
+constexpr uint32_t kShaderCacheVer   = 13u; // v13: fast-path _mcTexFix uniform bypass + GREATER alpha-test short-circuit
 
 struct DiskShaderRecHdr {
 	uint64_t hash;
@@ -912,7 +912,7 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 			hlsl += tline;
 		}
 		if (out.samplerMask != 0u)
-			hlsl += "float4 _mcTexFix(float4 v, uint b) { float z = 1.0f - v.x; return (psMeta.w & b) ? float4(z, z, z, 1.0f) : v; }\n";
+			hlsl += "float4 _mcTexFix(float4 v, uint b) { if ((psMeta.w & b) == 0u) return v; float z = 1.0f - v.x; return float4(z, z, z, 1.0f); }\n";
 		std::string psBody; psBody.reserve(body.size() + 1024);
 		psBody += "float4 main(VsToPs inp"; if (usesVFace) psBody += ", bool isFrontFace : SV_IsFrontFace"; if (psWroteDepth) psBody += ", out float _mcDepth : SV_Depth"; psBody += ") : SV_TARGET {\n";
 		psBody += "\tfloat4 r0=0,r1=0,r2=0,r3=0,r4=0,r5=0,r6=0,r7=0,r8=0,r9=0,r10=0,r11=0,r12=0,r13=0,r14=0,r15=0;\n"
@@ -953,9 +953,9 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 		hlslNoAt += psBody + fogEpi + depthEpi + "\treturn _mcOut;\n}\n";
 		std::string hlslWithAt = hlsl + psBody +
 			"\tuint _a = (uint)round(saturate(_mcOut.a) * 255.0f), _r = psMeta.z; bool _pass = true;\n"
-			"\tif (psMeta.y == 1u) _pass = false; else if (psMeta.y == 2u) _pass = (_a < _r); else if (psMeta.y == 3u) _pass = (_a == _r);\n"
-			"\telse if (psMeta.y == 4u) _pass = (_a <= _r); else if (psMeta.y == 5u) _pass = (_a > _r); else if (psMeta.y == 6u) _pass = (_a != _r);\n"
-			"\telse if (psMeta.y == 7u) _pass = (_a >= _r); if (!_pass) discard;\n" + fogEpi + depthEpi + "\treturn _mcOut;\n}\n";
+			"\tif (psMeta.y == 5u) _pass = (_a > _r); else if (psMeta.y == 7u) _pass = (_a >= _r); else if (psMeta.y == 1u) _pass = false;\n"
+			"\telse if (psMeta.y == 2u) _pass = (_a < _r); else if (psMeta.y == 3u) _pass = (_a == _r); else if (psMeta.y == 4u) _pass = (_a <= _r);\n"
+			"\telse if (psMeta.y == 6u) _pass = (_a != _r); if (!_pass) discard;\n" + fogEpi + depthEpi + "\treturn _mcOut;\n}\n";
 
 		auto compileVariant = [&](const std::string &src, std::vector<uint8_t> &dxbc) -> bool {
 			if (!hasRepLoop)

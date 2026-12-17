@@ -91,6 +91,7 @@ int main(int argc, char **argv)
 		{ "PsFfpColorAT",                "ps_5_0", &ffpPs },
 		{ "PsFfpTfacNoAT",               "ps_5_0", &ffpPs },
 		{ "PsFfpTfacTexAlphaAT",         "ps_5_0", &ffpPs },
+		{ "PsFfpConstTexAlpha",          "ps_5_0", &ffpPs },
 		{ "PsFfpCarEnvNoAT",             "ps_5_0", &ffpPs },
 		{ "PsFfpCarEnvAT",               "ps_5_0", &ffpPs },
 		{ "VsBlit",                      "vs_5_0", &ffpPs },

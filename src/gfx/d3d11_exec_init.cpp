@@ -201,8 +201,8 @@ bool D3D11Executor::Init(ID3D11Device *dev, ID3D11DeviceContext *ctx)
 	ResetDefaultState();
 	// On virtual WDDM GPUs (Parallels/VMware) and Apple Metal (DXMT), use safe 2-slot D3D11_USAGE_DEFAULT SRV rings;
 	// on Wine's legacy OpenGL wined3d.dll (when D3DMetal falls back for 32-bit), skip RetainedGpu (wined3d corrupts raw ByteAddressBuffer pulls).
-	const bool isWineD3d = IsD3d11UsingWineD3d();
-	m_retainedReady = !isWineD3d && m_retained.Init(m_dev, m_ctx, m_isVirtualGpu || m_isAppleMetal);
+	const bool isLowEndIgpu = !m_isDiscreteGpu && (adVramMb > 0u && adVramMb < 512u); if (isLowEndIgpu) m_anisoTier = 0u;
+	m_retainedReady = !IsD3d11UsingWineD3d() && m_retained.Init(m_dev, m_ctx, m_isVirtualGpu || m_isAppleMetal, isLowEndIgpu);
 	if (m_retainedReady) m_retained.SetMipGenPipeline(m_shaders.vsBlit, m_shaders.psBlit, m_blitPointSmp, m_blitBlend, m_blitDs, m_blitRast); m_worldText.Init(m_dev, m_isVirtualGpu || m_isAppleMetal);
 	m_hbao.Init(m_dev);
 	m_world2d.Init(m_dev);

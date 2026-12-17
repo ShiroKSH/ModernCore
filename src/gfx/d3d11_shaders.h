@@ -24,6 +24,7 @@ struct FfpShaders {
 	ID3D11PixelShader   *psFfpColorAT        = nullptr;
 	ID3D11PixelShader   *psFfpTfacNoAT       = nullptr;
 	ID3D11PixelShader   *psFfpTfacTexAlphaAT = nullptr;
+	ID3D11PixelShader   *psFfpConstTexAlpha  = nullptr;
 	ID3D11PixelShader   *psFfpCarEnvNoAT     = nullptr;
 	ID3D11PixelShader   *psFfpCarEnvAT       = nullptr;
 	ID3D11VertexShader  *vsBlit          = nullptr;

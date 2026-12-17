@@ -49,7 +49,7 @@ void D3D11Executor::ExecuteIsolatedOffscreen(const FrameCmdBuffer &buf, ID3D11Re
 bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
                             const D3DMATRIX *liveViewOverride, ID3D11RenderTargetView *mainRtv,
                             ID3D11RenderTargetView *overrideMainRtv, ID3D11Texture2D *overrideMainTex,
-                            float subTickAlpha, bool preserveReplay, float projScale, float radarDYaw, bool prepareOnly)
+                            float subTickAlpha, bool preserveReplay, float projScale, float radarDYaw, bool prepareOnly, bool willPinReplay)
 {
 	const bool dumping = DebugDumpBeginRenderExec(buf.FrameSeq(), isReplay);
 	bool clDirectBb = false;
@@ -141,7 +141,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 	                      !m_gpuProfActive && m_cbReplayValid && (!mtInfo.cfFold.valid || useInShaderCf);
 	m_hasHudSpans = (mtInfo.hudSpanCount > 0u);
 	m_prepSkipDraw = prepSkip;
-	const bool snapsOk = !keepReplay && !directToBb && mainColorRes && (isReplay || !mtInfo.overwritesMainFirst) && EnsureSimColorSnapshots(mainColorRes);
+	const bool snapsOk = !keepReplay && !directToBb && mainColorRes && (isReplay || (willPinReplay && !mtInfo.overwritesMainFirst)) && EnsureSimColorSnapshots(mainColorRes);
 	const bool wantMsaa2d = !keepReplay && !directToBb && !m_prepSkipDraw && mtInfo.mainIsMsaa &&
 	                        mtInfo.msaa2dStartOff != UINT32_MAX && mainColorRes && EnsureMsaa2dTarget(mainColorRes);
 	bool msaa2dActive = false;
@@ -166,10 +166,11 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 	} else if (!isReplay) {
 		if (m_hasSimPod && m_replayedSinceSim) RestorePodState(m_simEndPod);
 		CapturePodState(m_simStartPod);
-		if (snapsOk && !mtInfo.overwritesMainFirst) {
-			if (m_hasSimSnaps && m_replayedSinceSim)
+		if (!mtInfo.overwritesMainFirst && mainColorRes) {
+			if (m_hasSimSnaps && m_replayedSinceSim && m_simEndColor)
 				m_ctx->CopyResource(mainColorRes, m_simEndColor);
-			m_ctx->CopyResource(m_simStartColor, mainColorRes);
+			if (snapsOk)
+				m_ctx->CopyResource(m_simStartColor, mainColorRes);
 		}
 		m_replayedSinceSim = false;
 		m_hasSimSnaps      = false;
@@ -934,7 +935,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 		m_replayLiveView = nullptr; m_execMainRtv = nullptr;
 		if (clOk) return directToBb;
 		return Execute(buf, true, liveViewOverride, mainRtv, overrideMainRtv, overrideMainTex,
-		               subTickAlpha, preserveReplay, projScale, radarDYaw);
+		               subTickAlpha, preserveReplay, projScale, radarDYaw, false, willPinReplay);
 	}
 	flushSimDynPrimBatch(); if (!isReplay && !keepReplay) FlushShadowCbRing();
 	if (m_prepSkipDraw) { if (m_retainedReady) { m_retained.FlushPrepSkipUploads(); m_retained.SetPrepSkipDraw(false); } InvalidateBindCache(); m_prepSkipDraw = false; }
@@ -955,7 +956,6 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 	} else if (!isReplay) {
 		if (m_cachedMtInfo.smallOffReuseOk && m_smallOffEvCnt == 0u) m_cachedMtInfo.smallOffReuseOk = false;
 		CapturePodState(m_simEndPod); m_hasSimPod = true;
-		if (snapsOk && !mtInfo.overwritesMainFirst) { m_ctx->CopyResource(m_simEndColor, mainColorRes); m_hasSimSnaps = true; }
 	}
 	if (msaa2dActive) m_lastResolvedMainSrv = m_msaa2dSrv;
 	if (directToBb || msaa2dActive) {

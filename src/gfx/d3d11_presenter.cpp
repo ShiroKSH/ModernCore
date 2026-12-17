@@ -65,7 +65,7 @@ bool D3D11Presenter::Init(HWND hwnd, UINT width, UINT height)
 	if (SUCCEEDED(m_dev->QueryInterface(IID_PPV_ARGS(&m_dxgiDev))) && m_dxgiDev) {
 		m_curMaxLatency = SwapBufferCount();
 		m_dxgiDev->SetMaximumFrameLatency(m_curMaxLatency);
-		if (SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi)
+		if (m_exec.IsDiscreteGpu() && (SentinelEnv().hasAmazing || SentinelEnv().hasArizona || SentinelEnv().hasCoherentUi))
 			m_dxgiDev->SetGPUThreadPriority(-1); // Let co-resident Chromium CEF / Coherent UI GPU process preempt cleanly under WDDM.
 	}
 
@@ -796,14 +796,14 @@ void D3D11Presenter::ExecutePresent(const WorkItem &wi)
 		evalQpc = m_lastEvalQpc;
 	const bool hudActive = UiIsHudVisible() || UiIsMenuOpen() || UiIsDebugHud();
 	static uint32_t s_hiddenGpuQ = 0u;
-	const bool periodicGpuQ = !hudActive && ((++s_hiddenGpuQ & 31u) == 0u);
+	const bool periodicGpuQ = !hudActive && ((++s_hiddenGpuQ & (s_hiddenGpuQ < 256u ? 7u : 31u)) == 0u);
 	const bool doGpuQ = !m_exec.WantsGpuProfNextSim() &&
 	                    (hudActive || periodicGpuQ) &&
 	                    m_tsDisjoint[m_tsWriteIdx] && m_tsStart[m_tsWriteIdx] && m_tsEnd[m_tsWriteIdx];
 	if (doGpuQ) { PollGpuTimer(); m_ctx->Begin(m_tsDisjoint[m_tsWriteIdx]); m_ctx->End(m_tsStart[m_tsWriteIdx]); }
 
 	const bool canPinReplay = wantInterp && wi.allowReplay && g_cfg.decoupledTick && (g_cfg.simHz > 0u) && (cap == 0u || cap > g_cfg.simHz) &&
-	                          SentinelLevel() >= DegradeLevel::kL4UniversalUltra && !wi.isMinimized && wi.colorSrv != nullptr && wi.mainRtv != nullptr;
+	                          (m_lastGpuMs <= 0.0f || m_lastGpuMs < (1000.0f / static_cast<float>(g_cfg.simHz)) + 1.5f) && SentinelLevel() >= DegradeLevel::kL4UniversalUltra && !wi.isMinimized && wi.colorSrv != nullptr && wi.mainRtv != nullptr;
 	m_lastCanPinReplay = canPinReplay;
 	ID3D11Texture2D *simColorTex = nullptr;
 	bool simMatchSwap = false;
@@ -833,7 +833,7 @@ void D3D11Presenter::ExecutePresent(const WorkItem &wi)
 	const bool simDirectBb = m_exec.Execute(m_cmdBufs[wi.slot], false, hasLive ? &liveView : nullptr, wi.mainRtv,
 	               simCanDirectBb ? m_bbRtv : nullptr, simCanDirectBb ? m_bbTex : nullptr,
 	               hasLive ? subTickAlpha : 1.0f, false,
-	               hasLive ? projScale : 1.0f, hasLive ? radarDYaw : 0.0f, willRefreshSim);
+	               hasLive ? projScale : 1.0f, hasLive ? radarDYaw : 0.0f, willRefreshSim, canPinReplay);
 	const bool prepSkipped = m_exec.LastPrepSkippedDraw();
 	if (doGpuQ && !prepSkipped) {
 		m_ctx->End(m_tsEnd[m_tsWriteIdx]); m_ctx->End(m_tsDisjoint[m_tsWriteIdx]);
