@@ -297,7 +297,7 @@ LONG WINAPI PassiveCrashVeh(EXCEPTION_POINTERS *ep)
 
 		static char out[1024];
 		const int len = _snprintf_s(out, sizeof(out), _TRUNCATE,
-		                            "ModernCore 1.2 by Softik Inquisitor | tg: @softik_inquisitor - Crash Observer\r\n"
+		                            "ModernCore 1.3 beta unstable by Softik Inquisitor | tg: @softik_inquisitor - Crash Observer\r\n"
 		                            "Build=%s %s\r\n"
 		                            "Code=0x%08X EIP=%s Addr=0x%08X TID=%lu\r\n",
 		                            __DATE__, __TIME__,
@@ -392,7 +392,7 @@ DWORD WINAPI HangWatchdogProc(LPVOID)
 			SetFilePointer(hf, 0, nullptr, FILE_END);
 			char hdr[512];
 			const int hl = _snprintf_s(hdr, sizeof(hdr), _TRUNCATE,
-			                           "ModernCore 1.2 by Softik Inquisitor | tg: @softik_inquisitor - Hang Watchdog\r\n"
+			                           "ModernCore 1.3 beta unstable by Softik Inquisitor | tg: @softik_inquisitor - Hang Watchdog\r\n"
 			                           "Build=%s %s\r\n%s\r\n\r\n=== SimThread (Main) ===\r\n",
 			                           __DATE__, __TIME__, summary);
 			WriteCrashStr(hf, hdr, hl);
@@ -432,7 +432,7 @@ void LogInit()
 	if (g_logFile != INVALID_HANDLE_VALUE) {
 		static const char kBanner[] =
 			"========================================================================\r\n"
-			"ModernCore 1.2 by Softik Inquisitor | tg: @softik_inquisitor (https://t.me/softik_inquisitor)\r\n"
+			"ModernCore 1.3 beta unstable by Softik Inquisitor | tg: @softik_inquisitor (https://t.me/softik_inquisitor)\r\n"
 			"========================================================================\r\n";
 		DWORD wr = 0;
 		WriteFile(g_logFile, kBanner, static_cast<DWORD>(sizeof(kBanner) - 1u), &wr, nullptr);
