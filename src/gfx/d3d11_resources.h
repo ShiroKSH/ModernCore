@@ -685,4 +685,10 @@ private:
 	volatile LONG      m_ref = 1;
 };
 
+// SEH-guarded D3D11 dynamic buffer Map+memcpy helper: recovers cleanly from 32-bit NVIDIA nvwgf2um.dll
+// DriverCommandLists rename truncated-4KB-page faults (logs NV_MAP_FAULT and trips NvMapFaultTripped()).
+bool SafeMapWriteBuf(ID3D11DeviceContext *ctx, ID3D11Buffer *buf, D3D11_MAP mt,
+                     uint32_t dstOff, const void *src, size_t size, const char *site);
+bool NvMapFaultTripped();
+
 } // namespace mc::gfx

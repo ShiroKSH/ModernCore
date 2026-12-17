@@ -219,6 +219,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			if (spanCached[i])  { anyRepHudCache = true; hudSavedDraws += mtInfo.hudSpans[i].drawCount; }
 		}
 	}
+	if (m_driverCmdLists && NvMapFaultTripped()) { m_driverCmdLists = false; InvalidateReplayCl(); }
 	const bool wantRecordCl = isReplay && m_driverCmdLists && m_defCtx && !m_replayCl &&
 	                          (m_replayClSeqCount >= 1u || hudCnt == 0u) && (m_replayClFailedSeq != buf.FrameSeq()) &&
 	                          (effectiveMainRtv != nullptr) && !dumping &&

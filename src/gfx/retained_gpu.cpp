@@ -370,10 +370,9 @@ void RetainedGpuRenderer::UploadDrawItems(uint32_t drawBase, const GpuDrawItem *
 		return;
 	}
 	const bool doDiscard = !m_mapNoOverwriteSrv || !m_drawBufDiscarded || drawBase == 0u;
-	D3D11_MAPPED_SUBRESOURCE ms{};
-	if (SUCCEEDED(m_ctx->Map(m_drawBuf[m_ringIdx], 0, doDiscard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &ms))) {
-		if (ms.pData) memcpy(static_cast<uint8_t *>(ms.pData) + drawBase * sizeof(GpuDrawItem), src, count * sizeof(GpuDrawItem));
-		m_ctx->Unmap(m_drawBuf[m_ringIdx], 0); m_drawBufDiscarded = true; ++m_frameMapCalls;
+	if (SafeMapWriteBuf(m_ctx, m_drawBuf[m_ringIdx], doDiscard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE,
+	                    drawBase * static_cast<uint32_t>(sizeof(GpuDrawItem)), src, count * sizeof(GpuDrawItem), "RetDrawBuf")) {
+		m_drawBufDiscarded = true; ++m_frameMapCalls;
 	}
 }
 
@@ -388,10 +387,9 @@ void RetainedGpuRenderer::UploadInitArgs(uint32_t argsBase, const IndirectArgs *
 		return;
 	}
 	const bool doDiscard = !m_mapNoOverwriteSrv || !m_initArgsDiscarded || argsBase == 0u;
-	D3D11_MAPPED_SUBRESOURCE ms{};
-	if (SUCCEEDED(m_ctx->Map(m_initArgsBuf[m_ringIdx], 0, doDiscard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &ms))) {
-		if (ms.pData) memcpy(static_cast<uint8_t *>(ms.pData) + argsBase * sizeof(IndirectArgs), src, count * sizeof(IndirectArgs));
-		m_ctx->Unmap(m_initArgsBuf[m_ringIdx], 0); m_initArgsDiscarded = true; ++m_frameMapCalls;
+	if (SafeMapWriteBuf(m_ctx, m_initArgsBuf[m_ringIdx], doDiscard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE,
+	                    argsBase * static_cast<uint32_t>(sizeof(IndirectArgs)), src, count * sizeof(IndirectArgs), "RetInitArgs")) {
+		m_initArgsDiscarded = true; ++m_frameMapCalls;
 	}
 }
 
@@ -412,10 +410,9 @@ void RetainedGpuRenderer::UploadSbInitArgs(uint32_t sbBase, const SbIndirectArgs
 		return;
 	}
 	const bool doDiscard = !m_mapNoOverwriteSrv || !m_sbInitArgsDiscarded || sbBase == 0u;
-	D3D11_MAPPED_SUBRESOURCE ms{};
-	if (SUCCEEDED(m_ctx->Map(m_sbInitArgsBuf[m_ringIdx], 0, doDiscard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &ms))) {
-		if (ms.pData) memcpy(static_cast<uint8_t *>(ms.pData) + sbBase * sizeof(SbIndirectArgs), src, count * sizeof(SbIndirectArgs));
-		m_ctx->Unmap(m_sbInitArgsBuf[m_ringIdx], 0); m_sbInitArgsDiscarded = true; ++m_frameMapCalls;
+	if (SafeMapWriteBuf(m_ctx, m_sbInitArgsBuf[m_ringIdx], doDiscard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE,
+	                    sbBase * static_cast<uint32_t>(sizeof(SbIndirectArgs)), src, count * sizeof(SbIndirectArgs), "RetSbInitArgs")) {
+		m_sbInitArgsDiscarded = true; ++m_frameMapCalls;
 	}
 }
 

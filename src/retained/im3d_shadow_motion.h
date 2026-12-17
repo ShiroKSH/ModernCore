@@ -10,6 +10,7 @@ namespace mc::retained {
 // Called from hkCVehicleRender for every moving vehicle rendered this frame (enables automatic shadow motion
 // attribution even when mods like AmazingNeon bypass CShadows::StoreShadowForVehicle).
 void RecordRenderedVehicleMotion(const void *veh, uint32_t motionId);
+void RecordRenderedPedMotion(const float pos[3], uint32_t motionId);
 
 // Builds stored-shadow OBBs from GTA's CShadows::aShadowsStoredToBeRendered (0xC40430) at the start of
 // CShadows::RenderStoredShadows(), matching unhooked slots (e.g. AmazingNeon) against rendered moving vehicles.

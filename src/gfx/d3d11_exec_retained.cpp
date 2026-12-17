@@ -488,19 +488,11 @@ void D3D11Executor::FlushShadowCbRing()
 		};
 		if (m_upVb && m_upVbOff > 0u && m_upVbOff <= m_upVbCpu.size() &&
 		    growUp(m_upVb, m_upVbGpuCap, m_upVbCap, m_upVbOff, D3D11_BIND_VERTEX_BUFFER)) {
-			D3D11_MAPPED_SUBRESOURCE ms{};
-			if (SUCCEEDED(m_ctx->Map(m_upVb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-				if (ms.pData) memcpy(ms.pData, m_upVbCpu.data(), m_upVbOff);
-				m_ctx->Unmap(m_upVb, 0);
-			}
+			SafeMapWriteBuf(m_ctx, m_upVb, D3D11_MAP_WRITE_DISCARD, 0u, m_upVbCpu.data(), m_upVbOff, "FlushUpVb");
 		}
 		if (m_upIb && m_upIbOff > 0u && m_upIbOff <= m_upIbCpu.size() &&
 		    growUp(m_upIb, m_upIbGpuCap, m_upIbCap, m_upIbOff, D3D11_BIND_INDEX_BUFFER)) {
-			D3D11_MAPPED_SUBRESOURCE ms{};
-			if (SUCCEEDED(m_ctx->Map(m_upIb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-				if (ms.pData) memcpy(ms.pData, m_upIbCpu.data(), m_upIbOff);
-				m_ctx->Unmap(m_upIb, 0);
-			}
+			SafeMapWriteBuf(m_ctx, m_upIb, D3D11_MAP_WRITE_DISCARD, 0u, m_upIbCpu.data(), m_upIbOff, "FlushUpIb");
 		}
 	}
 	if ((!m_cbRingCpuShadow && !m_prepSkipDraw) || !m_cbReplayValid || !m_cbRing || m_cbRingOff == 0u)
@@ -518,14 +510,8 @@ void D3D11Executor::FlushShadowCbRing()
 		m_cbRingGpuConsts = newConsts;
 		InvalidateReplayCl();
 	}
-	D3D11_MAPPED_SUBRESOURCE ms{};
-	if (SUCCEEDED(m_ctx->Map(m_cbRing, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-		if (ms.pData) memcpy(ms.pData, m_cbRingCpu.data(), static_cast<size_t>(m_cbRingOff) * 16u);
-		else m_cbReplayValid = false;
-		m_ctx->Unmap(m_cbRing, 0);
-	} else {
+	if (!SafeMapWriteBuf(m_ctx, m_cbRing, D3D11_MAP_WRITE_DISCARD, 0u, m_cbRingCpu.data(), static_cast<size_t>(m_cbRingOff) * 16u, "FlushCbRing"))
 		m_cbReplayValid = false;
-	}
 }
 
 void D3D11Executor::UploadUpVerts(const uint8_t *data, uint32_t bytes, uint32_t stride, uint32_t &outBaseVert)
@@ -556,14 +542,8 @@ void D3D11Executor::UploadUpVerts(const uint8_t *data, uint32_t bytes, uint32_t 
 		memcpy(m_upVbCpu.data() + off, data, bytes);
 	}
 	if (!shadowOnly && off + bytes <= m_upVbGpuCap) {
-		D3D11_MAPPED_SUBRESOURCE ms{};
-		if (SUCCEEDED(m_ctx->Map(m_upVb, 0, mapType, 0, &ms))) {
-			if (ms.pData) {
-				if (m_inReplayExec) ++m_curRepMapCnt;
-				memcpy(static_cast<uint8_t *>(ms.pData) + off, data, bytes);
-			}
-			m_ctx->Unmap(m_upVb, 0);
-		}
+		if (SafeMapWriteBuf(m_ctx, m_upVb, mapType, off, data, bytes, "UploadUpVerts") && m_inReplayExec)
+			++m_curRepMapCnt;
 	}
 	outBaseVert = off / stride;
 	m_upVbOff   = off + bytes;
@@ -603,13 +583,14 @@ void D3D11Executor::UploadUpIndices(const uint8_t *data, uint32_t bytes, DXGI_FO
 		copyIdx(m_upIbCpu.data() + off);
 	}
 	if (!shadowOnly && off + bytes <= m_upIbGpuCap) {
-		D3D11_MAPPED_SUBRESOURCE ms{};
-		if (SUCCEEDED(m_ctx->Map(m_upIb, 0, mapType, 0, &ms))) {
-			if (ms.pData) {
-				if (m_inReplayExec) ++m_curRepMapCnt;
-				copyIdx(static_cast<uint8_t *>(ms.pData) + off);
-			}
-			m_ctx->Unmap(m_upIb, 0);
+		if (rebaseSub == 0u) {
+			if (SafeMapWriteBuf(m_ctx, m_upIb, mapType, off, data, bytes, "UploadUpIndices") && m_inReplayExec)
+				++m_curRepMapCnt;
+		} else {
+			if (m_upIbCpu.size() < off + bytes) m_upIbCpu.resize(off + bytes);
+			if (!m_prepSkipDraw) copyIdx(m_upIbCpu.data() + off);
+			if (SafeMapWriteBuf(m_ctx, m_upIb, mapType, off, m_upIbCpu.data() + off, bytes, "UploadUpIndicesR") && m_inReplayExec)
+				++m_curRepMapCnt;
 		}
 	}
 	outStartIdx = off / elemSz;

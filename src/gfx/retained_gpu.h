@@ -656,6 +656,7 @@ private:
 	ID3D11BlendState           *m_bsAdditive   = nullptr; // SRCALPHA + ONE
 	ID3D11BlendState           *m_bsAddOne     = nullptr; // ONE + ONE
 	ID3D11BlendState           *m_bsNoColor    = nullptr; // ZERO + ONE (depth-only / no-op)
+	ID3D11BlendState           *m_bsDarkShadow = nullptr; // ZERO + INV_SRC_COLOR (shadows.asi dark shadows)
 	ID3D11DepthStencilState    *m_dsOff        = nullptr;
 	ID3D11DepthStencilState    *m_dsAlwaysWrite = nullptr;
 	ID3D11SamplerState         *m_smpClamp     = nullptr;

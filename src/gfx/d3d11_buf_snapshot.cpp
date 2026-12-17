@@ -1,10 +1,66 @@
 // Copyright (c) 2026 Softik Inquisitor (@softik_inquisitor) - All Rights Reserved. Proprietary. No copy/mod/redistribution/bundling/AI training (see LICENSE).
 #include "d3d11_cmd_stream.h"
+#include "../core/log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <string.h>
 
 namespace mc::gfx {
+
+namespace {
+std::atomic<bool> g_nvMapFaultTripped{ false };
+
+bool TryMemcpySeh(void *dst, const void *src, size_t bytes, uintptr_t &outFaultAddr)
+{
+	outFaultAddr = 0u;
+	__try {
+		memcpy(dst, src, bytes);
+		return true;
+	} __except ((GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION)
+	                ? (outFaultAddr = static_cast<uintptr_t>(GetExceptionInformation()->ExceptionRecord->ExceptionInformation[1]), EXCEPTION_EXECUTE_HANDLER)
+	                : EXCEPTION_CONTINUE_SEARCH) {
+		return false;
+	}
+}
+} // namespace
+
+bool NvMapFaultTripped()
+{
+	return g_nvMapFaultTripped.load(std::memory_order_relaxed);
+}
+
+bool SafeMapWriteBuf(ID3D11DeviceContext *ctx, ID3D11Buffer *buf, D3D11_MAP mt,
+                     uint32_t dstOff, const void *src, size_t size, const char *site)
+{
+	if (!ctx || !buf || !src || size == 0u) return false;
+	D3D11_MAPPED_SUBRESOURCE ms{};
+	if (FAILED(ctx->Map(buf, 0, mt, 0, &ms))) return false;
+	if (!ms.pData) { ctx->Unmap(buf, 0); return false; }
+	uintptr_t faultAddr = 0u;
+	const bool ok = TryMemcpySeh(static_cast<uint8_t *>(ms.pData) + dstOff, src, size, faultAddr);
+	ctx->Unmap(buf, 0);
+	if (ok) return true;
+	D3D11_BUFFER_DESC bd{}; buf->GetDesc(&bd);
+	static std::atomic<uint32_t> s_faultLogs{ 0u };
+	if (s_faultLogs.fetch_add(1u, std::memory_order_relaxed) < 8u) {
+		LogWarn("NV_MAP_FAULT[%s]: mt=%u off=%u sz=%u cap=%u pData=%p fault=%p -> disabling DriverCL",
+		        site ? site : "?", static_cast<unsigned>(mt), dstOff, static_cast<unsigned>(size),
+		        bd.ByteWidth, ms.pData, reinterpret_cast<void *>(faultAddr));
+	}
+	g_nvMapFaultTripped.store(true, std::memory_order_relaxed);
+	ctx->Flush();
+	if (mt == D3D11_MAP_WRITE_DISCARD && static_cast<uint64_t>(dstOff) + size <= bd.ByteWidth) {
+		D3D11_MAPPED_SUBRESOURCE ms2{};
+		if (SUCCEEDED(ctx->Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms2))) {
+			bool ok2 = false;
+			if (ms2.pData) ok2 = TryMemcpySeh(static_cast<uint8_t *>(ms2.pData) + dstOff, src, size, faultAddr);
+			ctx->Unmap(buf, 0);
+			return ok2;
+		}
+	}
+	return false;
+}
 
 namespace {
 
@@ -138,6 +194,10 @@ void D3D11Executor::HandleUploadBuffer(const FrameCmdBuffer &buf, const CmdUploa
 			info->simUploadSkipped = true;
 			return;
 		}
+		if (info->simUploadSkipped) {
+			FlushSkippedSimVbUpload(*info, buf);
+			return;
+		}
 	} else {
 		bool canSkip = !c.isDynamic;
 		for (const auto &e : m_dynBufStats) {
@@ -158,13 +218,10 @@ void D3D11Executor::HandleUploadBuffer(const FrameCmdBuffer &buf, const CmdUploa
 	LARGE_INTEGER q0{};
 	if (profExec) QueryPerformanceCounter(&q0);
 	if (c.isDynamic) {
-		D3D11_MAPPED_SUBRESOURCE ms{};
 		const D3D11_MAP mt = c.discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
-		if (SUCCEEDED(m_ctx->Map(c.buf, 0, mt, 0, &ms))) {
-			if (ms.pData) memcpy(static_cast<uint8_t *>(ms.pData) + c.dstOff, src, c.size);
-			m_ctx->Unmap(c.buf, 0);
-			if (isReplay) ++m_curRepMapCnt;
-		}
+		if (SafeMapWriteBuf(m_ctx, c.buf, mt, c.dstOff, src, c.size, "HandleUploadBuffer") && isReplay)
+			++m_curRepMapCnt;
+		if (NvMapFaultTripped() && m_driverCmdLists) { m_driverCmdLists = false; InvalidateReplayCl(); }
 	} else {
 		D3D11_BUFFER_DESC bd{};
 		c.buf->GetDesc(&bd);
@@ -191,16 +248,24 @@ void D3D11Executor::FlushSkippedSimVbUpload(DynBufReplayInfo &info, const FrameC
 	}
 	D3D11_MAPPED_SUBRESOURCE ms{};
 	if (SUCCEEDED(m_ctx->Map(info.buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
+		bool faulted = false; uintptr_t fa = 0u;
 		if (ms.pData && !info.validSpans.empty() && !info.shadowCpu.empty()) {
 			for (const auto &sp : info.validSpans) {
-				if (sp.end > sp.start && sp.end <= info.shadowCpu.size())
-					memcpy(static_cast<uint8_t *>(ms.pData) + sp.start, info.shadowCpu.data() + sp.start, sp.end - sp.start);
+				if (sp.end > sp.start && sp.end <= info.shadowCpu.size()) {
+					if (!TryMemcpySeh(static_cast<uint8_t *>(ms.pData) + sp.start, info.shadowCpu.data() + sp.start, sp.end - sp.start, fa)) { faulted = true; break; }
+				}
 			}
-		} else if (const uint8_t *vsrc = buf.ArenaPtr(info.lastArenaOff)) {
-			if (info.lastSize > 0u)
-				memcpy(static_cast<uint8_t *>(ms.pData) + info.lastDstOff, vsrc, info.lastSize);
+		} else if (ms.pData) {
+			if (const uint8_t *vsrc = buf.ArenaPtr(info.lastArenaOff); vsrc && info.lastSize > 0u)
+				if (!TryMemcpySeh(static_cast<uint8_t *>(ms.pData) + info.lastDstOff, vsrc, info.lastSize, fa)) faulted = true;
 		}
 		m_ctx->Unmap(info.buf, 0);
+		if (faulted) {
+			LogWarn("NV_MAP_FAULT[FlushSkippedSimVb]: fault=%p -> disabling DriverCL", reinterpret_cast<void *>(fa));
+			g_nvMapFaultTripped.store(true, std::memory_order_relaxed);
+			m_ctx->Flush();
+			if (m_driverCmdLists) { m_driverCmdLists = false; InvalidateReplayCl(); }
+		}
 	}
 	info.simUploadSkipped = false;
 	info.skipSimUpload    = false;
@@ -493,12 +558,8 @@ void D3D11Executor::PreUploadUnsafeSingleGenBufs(const FrameCmdBuffer &buf)
 				if (e.buf == c.buf && e.hasUnpromotedReplayDraw && e.isDynamic &&
 				    e.discardCount <= 1u && e.unsafe) {
 					if (const uint8_t *src = buf.ArenaPtr(c.arenaOff); src && c.size > 0u) {
-						D3D11_MAPPED_SUBRESOURCE ms{};
 						const D3D11_MAP mt = c.discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
-						if (SUCCEEDED(m_ctx->Map(c.buf, 0, mt, 0, &ms))) {
-							if (ms.pData) memcpy(static_cast<uint8_t *>(ms.pData) + c.dstOff, src, c.size);
-							m_ctx->Unmap(c.buf, 0);
-						}
+						SafeMapWriteBuf(m_ctx, c.buf, mt, c.dstOff, src, c.size, "PreUploadUnsafe");
 					}
 					break;
 				}

@@ -96,7 +96,6 @@ class NativeUiRenderer {
 public:
 	bool EnsureInit(ID3D11Device *dev);
 	void ResetAtlasAndFonts(float scale);
-	void InvalidateHudCl();
 	void Shutdown();
 	void Render(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11RenderTargetView *bbRtv, UINT sw, UINT sh);
 
@@ -137,12 +136,6 @@ private:
 
 	ID3D11Device             *m_dev      = nullptr;
 	bool                      m_initOk   = false;
-	ID3D11DeviceContext      *m_defCtx   = nullptr;
-	ID3D11CommandList        *m_hudCl    = nullptr;
-	ID3D11RenderTargetView   *m_hudClRtv = nullptr;
-	UINT                      m_hudClSw  = 0u;
-	UINT                      m_hudClSh  = 0u;
-	UINT                      m_hudClVerts = 0u;
 	ID3D11InputLayout        *m_il       = nullptr;
 	ID3D11VertexShader       *m_vs       = nullptr;
 	ID3D11PixelShader        *m_ps       = nullptr;

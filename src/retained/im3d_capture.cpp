@@ -365,7 +365,8 @@ bool IsSupportedIm3DState(const mc::gfx::ProxyD3D11Device9::RetainedRenderStates
 		const bool okAdd     = (rs.srcBlend == D3DBLEND_SRCALPHA && rs.dstBlend == D3DBLEND_ONE);
 		const bool okAddOne  = (rs.srcBlend == D3DBLEND_ONE      && rs.dstBlend == D3DBLEND_ONE);
 		const bool okNoColor = (rs.srcBlend == D3DBLEND_ZERO     && rs.dstBlend == D3DBLEND_ONE);
-		if (!okAlpha && !okAdd && !okAddOne && !okNoColor)
+		const bool okDarkShd = (rs.srcBlend == D3DBLEND_ZERO     && rs.dstBlend == D3DBLEND_INVSRCCOLOR);
+		if (!okAlpha && !okAdd && !okAddOne && !okNoColor && !okDarkShd)
 			return false;
 	}
 	return true;
@@ -419,7 +420,8 @@ void AppendDrawRecord(const mc::gfx::ProxyD3D11Device9::RetainedRenderStates &rs
 	if (rs.fogEnable)                             fl |= 16u;
 	if (rs.stage0ClampUV)                         fl |= 32u;
 	if (g_inRenderStoredShadows)                  fl |= 128u;
-	if (wantBlend && rs.dstBlend == D3DBLEND_ONE) fl |= 512u; // additive blend -> fog fades to black, never fogColor
+	if (wantBlend && (rs.dstBlend == D3DBLEND_ONE || (rs.srcBlend == D3DBLEND_ZERO && rs.dstBlend == D3DBLEND_INVSRCCOLOR)))
+		fl |= 512u; // additive / subtractive dark-shadow blend -> fog fades src.rgb to 0 (no-op), never fogColor
 	d.flags      = fl;
 	d.alphaRef   = rs.alphaRefF;
 	d.zEnable    = rs.zEnable ? 1u : 0u;

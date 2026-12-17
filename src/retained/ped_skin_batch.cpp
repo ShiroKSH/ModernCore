@@ -3,6 +3,7 @@
 #include "local_live_pose.h"
 #include "../input/camera_1000hz.h"
 #include "motion_tracker.h"
+#include "im3d_shadow_motion.h"
 #include "world2d_anchors.h"
 #include "../core/config.h"
 #include "../core/gta_addrs.h"
@@ -703,6 +704,7 @@ bool PedSkinBatcher::CaptureSkinnedAtomic(mc::gfx::ProxyD3D11Device9 *dev, rw::R
 	if (IsSubTickInterpActive()) {
 		float pedDispPad = 0.0f;
 		const uint32_t pedMotionId = MotionTracker::Instance().TrackAtomic(atomic, dev->CurrentFrameId(), pedDispPad, false, atmLtm);
+		if (pedMotionId != 0u) RecordRenderedPedMotion(pedSphere, pedMotionId);
 		if (!isLocalPlayer && pedMotionId != 0u && IsLocalVehOccupantRoot(static_cast<const rw::RwFrame *>(atmRoot)))
 			for (size_t di = drawStart; di < m_draws.size(); ++di) { m_draws[di].motionId = pedMotionId; m_draws[di].boundSphere[3] += 6.0f; }
 		World2DAnchorCollector::Instance().RecordPedAnchor(headPos, headOffsetZ, pedMotionId);

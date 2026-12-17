@@ -174,13 +174,13 @@ bool NativeUiRenderer::EnsureInit(ID3D11Device *dev)
 	if (FAILED(hr)) { Shutdown(); return false; }
 
 	D3D11_BUFFER_DESC cbd{};
-	cbd.ByteWidth = sizeof(UiCb); cbd.Usage = D3D11_USAGE_DYNAMIC;
-	cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+	cbd.ByteWidth = sizeof(UiCb); cbd.Usage = D3D11_USAGE_DEFAULT;
+	cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	if (FAILED(dev->CreateBuffer(&cbd, nullptr, &m_cb))) { Shutdown(); return false; }
 
 	D3D11_BUFFER_DESC vbd{};
-	vbd.ByteWidth = kMaxVerts * sizeof(UiVert); vbd.Usage = D3D11_USAGE_DYNAMIC;
-	vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER; vbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+	vbd.ByteWidth = kMaxVerts * sizeof(UiVert); vbd.Usage = D3D11_USAGE_DEFAULT;
+	vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
 	if (FAILED(dev->CreateBuffer(&vbd, nullptr, &m_vb))) { Shutdown(); return false; }
 	vbd.ByteWidth = kMaxHudVerts * sizeof(UiVert);
 	if (FAILED(dev->CreateBuffer(&vbd, nullptr, &m_hudVb))) { Shutdown(); return false; }
@@ -228,12 +228,6 @@ bool NativeUiRenderer::EnsureInit(ID3D11Device *dev)
 	m_lastHudTick = 0u; m_lastDebugHud = false;
 	m_vbCachedCount = m_vbCacheSw = m_vbCacheSh = 0u;
 	m_vbCacheValid = false;
-
-	D3D11_FEATURE_DATA_THREADING tdFeat{};
-	if (SUCCEEDED(dev->CheckFeatureSupport(D3D11_FEATURE_THREADING, &tdFeat, sizeof(tdFeat))) &&
-	    tdFeat.DriverCommandLists) {
-		dev->CreateDeferredContext(0, &m_defCtx);
-	}
 	m_initOk = true;
 	return true;
 }
@@ -297,26 +291,18 @@ void NativeUiRenderer::ResetAtlasAndFonts(float scale)
 	BakeAtlasIconsAndFlags(m_atlasCpu);
 	m_shelfX = 1u; m_shelfY = 22u; m_shelfH = 0u;
 	m_atlasDirty = true;
-	InvalidateHudCl();
 	m_vbCacheValid = false;
-}
-
-void NativeUiRenderer::InvalidateHudCl()
-{
-	if (m_hudCl) { m_hudCl->Release(); m_hudCl = nullptr; }
-	m_hudClRtv = nullptr; m_hudClSw = m_hudClSh = m_hudClVerts = 0u;
 }
 
 void NativeUiRenderer::Shutdown()
 {
-	InvalidateHudCl();
 	if (m_hdc) { DeleteDC(m_hdc); m_hdc = nullptr; }
 	for (int i = 0; i < kFontCount; ++i) {
 		if (m_fonts[i])    { DeleteObject(m_fonts[i]);    m_fonts[i]    = nullptr; }
 		if (m_cjkFonts[i]) { DeleteObject(m_cjkFonts[i]); m_cjkFonts[i] = nullptr; }
 	}
 	auto rel = [](auto *&p) { if (p) { p->Release(); p = nullptr; } };
-	rel(m_defCtx); rel(m_rs); rel(m_ds); rel(m_blend); rel(m_smp);
+	rel(m_rs); rel(m_ds); rel(m_blend); rel(m_smp);
 	rel(m_atlasSrv); rel(m_atlasTex); rel(m_hudVb); rel(m_vb); rel(m_cb);
 	rel(m_ps); rel(m_vs); rel(m_il);
 	m_glyphs.clear(); m_atlasCpu.clear(); m_verts.clear();
@@ -717,8 +703,8 @@ void NativeUiRenderer::RecordDrawCommands(ID3D11DeviceContext *target, ID3D11Ren
 	const UINT stride = sizeof(UiVert), offset = 0;
 	const float bf[4] = {};
 	D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(sw), static_cast<float>(sh), 0.0f, 1.0f };
-	bool needSetRt = (target == m_defCtx);
-	if (!needSetRt) {
+	bool needSetRt = false;
+	{
 		ID3D11RenderTargetView *curRtv = nullptr;
 		ID3D11DepthStencilView *curDsv = nullptr;
 		target->OMGetRenderTargets(1, &curRtv, &curDsv);
@@ -744,11 +730,7 @@ void NativeUiRenderer::RecordDrawCommands(ID3D11DeviceContext *target, ID3D11Ren
 
 void NativeUiRenderer::Render(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11RenderTargetView *bbRtv, UINT sw, UINT sh)
 {
-	if (!bbRtv) {
-		InvalidateHudCl();
-		return;
-	}
-	if (!dev || !ctx || sw < 64u || sh < 64u) return;
+	if (!bbRtv || !dev || !ctx || sw < 64u || sh < 64u) return;
 	SetOverlaySwapSize(sw, sh);
 
 	const bool menuOpen = UiIsMenuOpen();
@@ -770,16 +752,9 @@ void NativeUiRenderer::Render(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D1
 	const bool canReuseVb = !st.menuOpen && m_vbCacheValid && !hudTextDue &&
 	                        m_vbCacheSw == sw && m_vbCacheSh == sh && !m_atlasDirty && m_vbCachedCount > 0u;
 
-	if (canReuseVb && m_hudCl && m_hudClRtv == bbRtv &&
-	    m_hudClSw == sw && m_hudClSh == sh && m_hudClVerts == m_vbCachedCount) {
-		ctx->ExecuteCommandList(m_hudCl, FALSE);
-		return;
-	}
-
 	UINT drawVertCount = m_vbCachedCount;
 	ID3D11Buffer *activeVb = m_vbCachedUseHud ? m_hudVb : m_vb;
 	if (!canReuseVb) {
-		InvalidateHudCl();
 		TelemetrySnapshot t{};
 		TelemetryRead(t);
 
@@ -809,26 +784,13 @@ void NativeUiRenderer::Render(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D1
 
 		const bool useHudVb = !st.menuOpen && m_hudVb && m_verts.size() <= kMaxHudVerts;
 		activeVb = useHudVb ? m_hudVb : m_vb;
-		D3D11_MAPPED_SUBRESOURCE mr{};
-		if (SUCCEEDED(ctx->Map(activeVb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mr))) {
-			const bool ok = (mr.pData != nullptr);
-			if (ok) memcpy(mr.pData, m_verts.data(), m_verts.size() * sizeof(UiVert));
-			ctx->Unmap(activeVb, 0);
-			if (!ok) return;
-		} else {
-			return;
-		}
+		const UINT vbBytes = static_cast<UINT>(m_verts.size() * sizeof(UiVert));
+		const D3D11_BOX vbBox{ 0u, 0u, 0u, vbBytes, 1u, 1u };
+		ctx->UpdateSubresource(activeVb, 0, &vbBox, m_verts.data(), 0, 0);
 		drawVertCount = static_cast<UINT>(m_verts.size());
 		if (m_vbCacheSw != sw || m_vbCacheSh != sh) {
-			UiCb cb{ { 1.0f / static_cast<float>(sw), 1.0f / static_cast<float>(sh) }, { 0.0f, 0.0f } };
-			if (SUCCEEDED(ctx->Map(m_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mr))) {
-				const bool ok = (mr.pData != nullptr);
-				if (ok) memcpy(mr.pData, &cb, sizeof(cb));
-				ctx->Unmap(m_cb, 0);
-				if (!ok) return;
-			} else {
-				return;
-			}
+			const UiCb cb{ { 1.0f / static_cast<float>(sw), 1.0f / static_cast<float>(sh) }, { 0.0f, 0.0f } };
+			ctx->UpdateSubresource(m_cb, 0, nullptr, &cb, 0, 0);
 			m_vbCacheSw = sw;
 			m_vbCacheSh = sh;
 		}
@@ -837,20 +799,6 @@ void NativeUiRenderer::Render(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D1
 		m_vbCacheValid   = !st.menuOpen;
 	}
 
-	if (!st.menuOpen && m_defCtx && !m_atlasDirty) {
-		InvalidateHudCl();
-		RecordDrawCommands(m_defCtx, bbRtv, activeVb, sw, sh, drawVertCount);
-		if (SUCCEEDED(m_defCtx->FinishCommandList(FALSE, &m_hudCl)) && m_hudCl) {
-			m_hudClRtv   = bbRtv;
-			m_hudClSw    = sw;
-			m_hudClSh    = sh;
-			m_hudClVerts = drawVertCount;
-			ctx->ExecuteCommandList(m_hudCl, FALSE);
-			return;
-		}
-		m_defCtx->ClearState();
-		InvalidateHudCl();
-	}
 	RecordDrawCommands(ctx, bbRtv, activeVb, sw, sh, drawVertCount);
 }
 

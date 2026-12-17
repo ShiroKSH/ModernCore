@@ -34,6 +34,8 @@ constexpr uint32_t kMaxShadowBoxes  = 256u;
 
 VehMotionPos    g_vehPos[kMaxVehMotionPos]{};
 uint32_t        g_vehPosCount = 0u;
+VehMotionPos    g_pedPos[kMaxVehMotionPos]{};
+uint32_t        g_pedPosCount = 0u;
 
 ShadowMotionBox g_boxes[kMaxShadowBoxes]{};
 uint32_t        g_boxCount = 0u;
@@ -109,6 +111,13 @@ void RecordRenderedVehicleMotion(const void *veh, uint32_t motionId)
 	g_vehPos[g_vehPosCount++] = { x, y, z, motionId };
 }
 
+void RecordRenderedPedMotion(const float pos[3], uint32_t motionId)
+{
+	if (!pos || motionId == 0u || g_pedPosCount >= kMaxVehMotionPos) return;
+	if (!isfinite(pos[0]) || !isfinite(pos[1]) || !isfinite(pos[2])) return;
+	g_pedPos[g_pedPosCount++] = { pos[0], pos[1], pos[2], motionId };
+}
+
 const uint8_t *ResolveShadowsStoredArraySeh()
 {
 	static const uint8_t *s_cached = nullptr;
@@ -171,6 +180,15 @@ void BuildStoredShadowMotionBoxes(const uint32_t *slotMotionIds, uint32_t slotCa
 				}
 			}
 		}
+		if (mid == 0u && g_pedPosCount > 0u) {
+			float bestD2 = 3.24f; // 1.8m XY / 2.2m Z for real-time ped shadows (shadows.asi)
+			for (uint32_t p = 0; p < g_pedPosCount; ++p) {
+				const float dx = cx - g_pedPos[p].x, dy = cy - g_pedPos[p].y, dz = cz - g_pedPos[p].z;
+				if (fabsf(dz) > 2.2f) continue;
+				const float d2 = dx * dx + dy * dy;
+				if (d2 <= bestD2) { bestD2 = d2; mid = g_pedPos[p].motionId; }
+			}
+		}
 		if (mid == 0u) continue;
 		const float ax = *reinterpret_cast<const float *>(s + 0x0Cu);
 		const float ay = *reinterpret_cast<const float *>(s + 0x10u);
@@ -191,6 +209,7 @@ void ClearStoredShadowMotionBoxes()
 {
 	g_boxCount    = 0u;
 	g_vehPosCount = 0u;
+	g_pedPosCount = 0u;
 }
 
 bool HasActiveShadowMotionBoxes()
