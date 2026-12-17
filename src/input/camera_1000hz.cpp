@@ -390,6 +390,7 @@ void Camera1000Hz::OnPadUpdateMouse()
 	raw.ReadTotalRaw(curRawX, curRawY);
 	const bool gotClick = raw.ConsumeClickWatermark(clickX, clickY, &clickQpc);
 	if (!(!mc::IsGtaInputLocked() && raw.IsGameFocused() && !raw.IsAnyCursorVisible())) {
+		if (!raw.IsGameFocused()) memset(reinterpret_cast<void *>(gta::kNewMouseState), 0, sizeof(GtaMouseState));
 		m_baseRawX = m_tickBaseRawX = m_prevRawX = curRawX; m_baseRawY = m_tickBaseRawY = m_prevRawY = curRawY;
 		m_tickConsumedDx = m_tickConsumedDy = m_tickRawDx = m_tickRawDy = m_tickBaseLagX = m_tickBaseLagY = 0;
 		m_tickLmbHeld = m_tickRmbHeld = m_tickClickValid = m_tickBaseFb = false;
