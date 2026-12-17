@@ -56,6 +56,9 @@ public:
 	bool IsFrameTrackedOrNearLocal(const rw::RwFrame *fr, const float pos[3]) const;
 	// Finds nearest moving vehicle motionId within sqrt(maxDistSq) meters (for nitro/exhaust particles & vehicle FX).
 	uint32_t FindNearestVehicleMotionId(float wx, float wy, float wz, float maxDistSq) const;
+	// Finds nearest moving vehicle root whose exact rigid-body displacement (v + omega x r) matches (dx, dy, dz).
+	uint32_t FindNearestVehicleMotionIdByVelocity(float wx, float wy, float wz,
+	                                              float dx, float dy, float dz, float maxDistSq) const;
 
 	bool HasMovingEntities() const { return m_hasMoving; }
 	float FrameMaxDistSq() const { return m_frameMaxDistSq; }

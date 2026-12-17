@@ -5,6 +5,7 @@
 #include "core/gta_addrs.h"
 #include "core/patch.h"
 #include "core/rw_types.h"
+#include "retained/motion_tracker.h"
 #include "retained/particle_motion.h"
 
 #include <algorithm>
@@ -29,7 +30,7 @@ struct ShadowMotionBox {
 };
 
 constexpr uint32_t kMaxVehMotionPos = 128u;
-constexpr uint32_t kMaxShadowBoxes  = 48u;
+constexpr uint32_t kMaxShadowBoxes  = 256u;
 
 VehMotionPos    g_vehPos[kMaxVehMotionPos]{};
 uint32_t        g_vehPosCount = 0u;
@@ -120,10 +121,10 @@ void BuildStoredShadowMotionBoxes(const uint32_t *slotMotionIds, uint32_t slotCa
 		const float cy = *reinterpret_cast<const float *>(s + 0x04u);
 		const float cz = *reinterpret_cast<const float *>(s + 0x08u);
 		uint32_t mid = (slotMotionIds && i < slotCap) ? slotMotionIds[i] : 0u;
-		// Fallback for modded/unhooked vehicle shadows (e.g. AmazingNeon bypassing StoreShadowForVehicle):
-		// match shadow center against rendered moving vehicle centers within tight 1.5m XY / 2.5m Z tolerance.
+		// Fallback for modded/unhooked vehicle shadows/neons (e.g. AmazingNeon / Evolve underglow):
+		// match shadow center against rendered moving vehicle centers within 3.2m XY / 2.5m Z tolerance.
 		if (mid == 0u && g_vehPosCount > 0u) {
-			float bestD2 = 2.25f;
+			float bestD2 = 10.24f;
 			for (uint32_t v = 0; v < g_vehPosCount; ++v) {
 				const float dx = cx - g_vehPos[v].x;
 				const float dy = cy - g_vehPos[v].y;
@@ -350,6 +351,205 @@ bool IsSquareRadarActive()
 		s_isSquare = !(okLimit && okMask);
 	}
 	return s_isSquare;
+}
+
+uint32_t ResolveCoronaMotionIdImpl(uint64_t fid, float wx, float wy, float wz)
+{
+	if (!IsSubTickInterpActive()) return 0u;
+	struct ActiveCor { float wx, wy, wz; const void *ent; uint32_t id; };
+	struct CoronaPrev { uint32_t id = 0; uint64_t frame = 0; float pos[3]{}; };
+	struct SpCor { float x, y, z; bool used; };
+	static constexpr uint32_t kCorPrevSize = 2048u;
+	static constexpr uint32_t kCorPrevMask = kCorPrevSize - 1u;
+	static constexpr uint32_t kSpCap       = 512u;
+	static const uint8_t     *s_corBase    = nullptr;
+	static uint32_t           s_corMax     = 0u;
+	static uint64_t           s_corCacheFid = UINT64_MAX;
+	static std::vector<ActiveCor> s_activeCors;
+	static uint32_t           s_corCursor  = 0u;
+	static CoronaPrev         s_corPrev[kCorPrevSize]{};
+	static SpCor              s_spBuf[2][kSpCap]{};
+	static uint32_t           s_spCnt[2]{};
+	static uint32_t           s_spCur      = 0u;
+	static uint64_t           s_spFid      = UINT64_MAX;
+
+	__try {
+		if (s_corBase == nullptr) {
+			const uint8_t *base = reinterpret_cast<const uint8_t *>(gta::kCoronasArray);
+			uint32_t maxCoronas = 64u;
+			const auto *code = reinterpret_cast<const uint8_t *>(0x006FAF41u);
+			if (code[0] == 0xE9u) {
+				int32_t rel = 0; memcpy(&rel, code + 1, 4);
+				const uintptr_t tgt = 0x006FAF41u + 5u + static_cast<uintptr_t>(rel);
+				if (tgt >= 0x10000u) code = reinterpret_cast<const uint8_t *>(tgt);
+			}
+			if (code[0] == 0xBFu) {
+				uintptr_t ptrPlus38 = 0; memcpy(&ptrPlus38, code + 1, 4);
+				if (ptrPlus38 >= 0x10038u) base = reinterpret_cast<const uint8_t *>(ptrPlus38 - 0x38u);
+			}
+			if (code[5] == 0xC7u && code[6] == 0x44u && code[7] == 0x24u && code[8] == 0x58u) {
+				uint32_t cnt = 0; memcpy(&cnt, code + 9, 4);
+				if (cnt >= 1u) maxCoronas = (cnt <= 4096u) ? cnt : 4096u;
+			} else {
+				// Probe CCoronas::Render loop end (0x006FB365: cmp edi, endPtr) for LimitAdjusters (OLA / EvolveLimits).
+				const auto *endCode = reinterpret_cast<const uint8_t *>(0x006FB365u);
+				if (endCode[0] == 0x81u && endCode[1] == 0xFFu) {
+					uintptr_t endPtr = 0; memcpy(&endPtr, endCode + 2, 4);
+					const uintptr_t startPtr = reinterpret_cast<uintptr_t>(base) + 0x38u;
+					if (endPtr > startPtr) {
+						const uint32_t cnt = static_cast<uint32_t>((endPtr - startPtr) / 0x3Cu);
+						if (cnt >= 1u) maxCoronas = (cnt <= 4096u) ? cnt : 4096u;
+					}
+				} else if (base != reinterpret_cast<const uint8_t *>(gta::kCoronasArray)) {
+					maxCoronas = 1024u;
+				}
+			}
+			s_corBase = base;
+			s_corMax  = maxCoronas;
+		}
+		if (s_corCacheFid != fid) {
+			s_corCacheFid = fid;
+			s_activeCors.clear();
+			s_corCursor = 0u;
+			for (uint32_t i = 0; i < s_corMax && s_activeCors.size() < 4096u; ++i) {
+				const uint8_t *c = s_corBase + static_cast<size_t>(i) * 0x3Cu;
+				const uint32_t id = *reinterpret_cast<const uint32_t *>(c + 0x0Cu);
+				if (id == 0u) continue;
+				const uint8_t *ent = *reinterpret_cast<const uint8_t *const *>(c + 0x38u);
+				const float lx = *reinterpret_cast<const float *>(c + 0x00u);
+				const float ly = *reinterpret_cast<const float *>(c + 0x04u);
+				const float lz = *reinterpret_cast<const float *>(c + 0x08u);
+				float ax = lx, ay = ly, az = lz;
+				const void *validEnt = nullptr;
+				if (ent && reinterpret_cast<uintptr_t>(ent) >= 0x10000u) {
+					validEnt = ent;
+					const uint8_t *mat = *reinterpret_cast<const uint8_t *const *>(ent + 0x14u);
+					if (mat && reinterpret_cast<uintptr_t>(mat) >= 0x10000u) {
+						const auto *m = reinterpret_cast<const rw::RwMatrix *>(mat);
+						ax = lx * m->right.x + ly * m->up.x + lz * m->at.x + m->pos.x;
+						ay = lx * m->right.y + ly * m->up.y + lz * m->at.y + m->pos.y;
+						az = lx * m->right.z + ly * m->up.z + lz * m->at.z + m->pos.z;
+					} else {
+						ax += *reinterpret_cast<const float *>(ent + 0x04u);
+						ay += *reinterpret_cast<const float *>(ent + 0x08u);
+						az += *reinterpret_cast<const float *>(ent + 0x0Cu);
+					}
+				}
+				s_activeCors.push_back({ ax, ay, az, validEnt, id });
+			}
+		}
+		if (s_spFid != fid) {
+			const bool consec = (s_spFid != UINT64_MAX && fid == s_spFid + 1u);
+			s_spFid = fid;
+			if (!consec) { s_spCnt[0] = 0u; s_spCnt[1] = 0u; s_spCur = 0u; }
+			else {
+				s_spCur ^= 1u; s_spCnt[s_spCur] = 0u;
+				auto *prevA = s_spBuf[s_spCur ^ 1u];
+				for (uint32_t i = 0; i < s_spCnt[s_spCur ^ 1u]; ++i) prevA[i].used = false;
+			}
+		}
+		if (s_spCnt[s_spCur] < kSpCap) s_spBuf[s_spCur][s_spCnt[s_spCur]++] = { wx, wy, wz, false };
+
+		const uint32_t actCnt = static_cast<uint32_t>(s_activeCors.size());
+		const void *bestEnt = nullptr;
+		uint32_t bestId = 0u;
+		float bestPos[3]{ wx, wy, wz };
+		float bestD2 = 0.09f;
+		bool foundAny = false;
+		for (uint32_t step = 0; step < 2u && (s_corCursor + step) < actCnt; ++step) {
+			const auto &ac = s_activeCors[s_corCursor + step];
+			const float dx = ac.wx - wx, dy = ac.wy - wy, dz = ac.wz - wz;
+			const float d2 = dx * dx + dy * dy + dz * dz;
+			if (d2 < 0.04f) {
+				bestD2 = d2; bestEnt = ac.ent; bestId = ac.id;
+				bestPos[0] = ac.wx; bestPos[1] = ac.wy; bestPos[2] = ac.wz;
+				foundAny = true; s_corCursor = s_corCursor + step + 1u; break;
+			}
+		}
+		if (!foundAny) {
+			for (uint32_t i = 0; i < actCnt; ++i) {
+				const auto &ac = s_activeCors[i];
+				const float dx = ac.wx - wx, dy = ac.wy - wy, dz = ac.wz - wz;
+				const float d2 = dx * dx + dy * dy + dz * dz;
+				if (d2 < bestD2) {
+					bestD2 = d2; bestEnt = ac.ent; bestId = ac.id;
+					bestPos[0] = ac.wx; bestPos[1] = ac.wy; bestPos[2] = ac.wz;
+					foundAny = true; s_corCursor = i + 1u;
+				}
+			}
+		}
+		if (foundAny && bestEnt)
+			return MotionTracker::Instance().TrackEntity(bestEnt, fid);
+
+		bool moved = false;
+		float corDx = 0.0f, corDy = 0.0f, corDz = 0.0f;
+		if (foundAny && bestId != 0u) {
+			const uint32_t h0 = (bestId * 2654435761u) & kCorPrevMask;
+			int freeSlot = -1, oldestSlot = static_cast<int>(h0);
+			uint64_t oldestFrame = UINT64_MAX;
+			for (uint32_t probe = 0; probe < 32u; ++probe) {
+				const uint32_t slot = (h0 + probe) & kCorPrevMask;
+				CoronaPrev &cp = s_corPrev[slot];
+				if (cp.id == bestId) {
+					if (cp.frame < fid && fid - cp.frame <= 2u) {
+						const float invDt = (fid - cp.frame == 2u) ? 0.5f : 1.0f;
+						corDx = (bestPos[0] - cp.pos[0]) * invDt;
+						corDy = (bestPos[1] - cp.pos[1]) * invDt;
+						corDz = (bestPos[2] - cp.pos[2]) * invDt;
+						moved = (corDx * corDx + corDy * corDy + corDz * corDz) > 1e-4f;
+					}
+					cp.frame = fid; cp.pos[0] = bestPos[0]; cp.pos[1] = bestPos[1]; cp.pos[2] = bestPos[2];
+					freeSlot = -2; break;
+				}
+				if (cp.id == 0u) { if (freeSlot < 0) freeSlot = static_cast<int>(slot); break; }
+				if (freeSlot < 0 && cp.frame + 4u < fid) freeSlot = static_cast<int>(slot);
+				if (cp.frame < oldestFrame) { oldestFrame = cp.frame; oldestSlot = static_cast<int>(slot); }
+			}
+			if (freeSlot >= 0) s_corPrev[freeSlot] = { bestId, fid, { bestPos[0], bestPos[1], bestPos[2] } };
+			else if (freeSlot == -1) s_corPrev[oldestSlot] = { bestId, fid, { bestPos[0], bestPos[1], bestPos[2] } };
+		}
+		// Universal spatial+velocity fallback (handles LimitAdjuster-relocated aCoronas & unattached/ephemeral headlight IDs).
+		if (!moved) {
+			const uint32_t prevI = s_spCur ^ 1u;
+			const uint32_t prevC = s_spCnt[prevI];
+			auto *prevA = s_spBuf[prevI];
+			// First verify this corona is not stationary (streetlamp/traffic light).
+			for (uint32_t i = 0; i < prevC; ++i) {
+				const float sx = wx - prevA[i].x, sy = wy - prevA[i].y, sz = wz - prevA[i].z;
+				if (sx * sx + sy * sy + sz * sz <= 1e-4f) return 0u;
+			}
+			// Match against nearest moving vehicle's predicted prev position!
+			const uint32_t nearVeh = MotionTracker::Instance().FindNearestVehicleMotionId(wx, wy, wz, 20.25f);
+			float predX = wx, predY = wy, predZ = wz;
+			if (nearVeh != 0u) {
+				float nd[3]{};
+				if (MotionTracker::Instance().GetDeltaNegPos(nearVeh, nd)) {
+					predX += nd[0]; predY += nd[1]; predZ += nd[2];
+				}
+			}
+			int bestIdx = -1;
+			float bestSpD2 = 1.0f;
+			for (uint32_t i = 0; i < prevC; ++i) {
+				if (prevA[i].used) continue;
+				const float px = prevA[i].x - predX, py = prevA[i].y - predY, pz = prevA[i].z - predZ;
+				const float d2 = px * px + py * py + pz * pz;
+				if (d2 < bestSpD2) { bestSpD2 = d2; bestIdx = static_cast<int>(i); }
+			}
+			if (bestIdx >= 0) {
+				prevA[bestIdx].used = true;
+				corDx = wx - prevA[bestIdx].x; corDy = wy - prevA[bestIdx].y; corDz = wz - prevA[bestIdx].z;
+				moved = (corDx * corDx + corDy * corDy + corDz * corDz) > 1e-4f;
+			}
+		}
+		if (!moved) return 0u;
+		if (const uint32_t vMid = MotionTracker::Instance().FindNearestVehicleMotionIdByVelocity(
+			    bestPos[0], bestPos[1], bestPos[2], corDx, corDy, corDz, 20.25f))
+			return vMid;
+		return MotionTracker::Instance().FindNearestMovingMotionIdByVelocity(
+			bestPos[0], bestPos[1], bestPos[2], corDx, corDy, corDz, 16.0f);
+	} __except (EXCEPTION_EXECUTE_HANDLER) {
+		return 0u;
+	}
 }
 
 } // namespace mc::retained

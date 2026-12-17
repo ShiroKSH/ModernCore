@@ -127,13 +127,15 @@ bool D3D11Executor::EnsureHudLayer(uint32_t idx, UINT w, UINT h)
 	td.Height           = h;
 	td.MipLevels        = 1u;
 	td.ArraySize        = 1u;
-	td.Format           = DXGI_FORMAT_B8G8R8A8_UNORM;
+	td.Format           = (!m_isVirtualGpu && !m_isAppleMetal) ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
 	td.SampleDesc.Count = 1u;
 	td.Usage            = D3D11_USAGE_DEFAULT;
 	td.BindFlags        = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 
-	if (FAILED(m_dev->CreateTexture2D(&td, nullptr, &slot.tex)) || !slot.tex ||
-	    FAILED(m_dev->CreateRenderTargetView(slot.tex, nullptr, &slot.rtv)) || !slot.rtv ||
+	if (FAILED(m_dev->CreateTexture2D(&td, nullptr, &slot.tex)) && td.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
+		td.Format = DXGI_FORMAT_B8G8R8A8_UNORM; m_dev->CreateTexture2D(&td, nullptr, &slot.tex);
+	}
+	if (!slot.tex || FAILED(m_dev->CreateRenderTargetView(slot.tex, nullptr, &slot.rtv)) || !slot.rtv ||
 	    FAILED(m_dev->CreateShaderResourceView(slot.tex, nullptr, &slot.srv)) || !slot.srv) {
 		if (slot.srv) { slot.srv->Release(); slot.srv = nullptr; }
 		if (slot.rtv) { slot.rtv->Release(); slot.rtv = nullptr; }
@@ -577,6 +579,7 @@ void D3D11Executor::FlushSimDynPrimBatch(uint32_t &passDrawCnt)
 		if (m_lastCoalesceIdx < m_dynPrimCache.size()) {
 			m_dynPrimCache[m_lastCoalesceIdx].baseVert  = baseV;
 			m_dynPrimCache[m_lastCoalesceIdx].vertCount = m_simBatchVerts;
+			if (m_hudCapturing) m_hudLayers[m_hudCaptureIdx].tileMask |= m_dynPrimCache[m_lastCoalesceIdx].tileMask;
 			if (m_world2d.HasActiveAnchors() && m_simBatchW2dOk) {
 				m_world2d.TagNonIndexedDraw(m_ctx, m_simBatchCpu.data(), static_cast<uint32_t>(m_simBatchCpu.size()), m_simBatchStride,
 				                            static_cast<uint32_t>(D3DPT_TRIANGLELIST), m_simBatchVerts / 3u, 0u,

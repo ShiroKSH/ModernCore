@@ -546,7 +546,7 @@ public:
 		case D3DFMT_A2B10G10R10: case D3DFMT_V8U8:  case D3DFMT_Q8W8V8U8:
 		case D3DFMT_R16F:     case D3DFMT_G16R16F:  case D3DFMT_A16B16G16R16F: case D3DFMT_R32F: case D3DFMT_G32R32F: case D3DFMT_A32B32G32R32F:
 		case D3DFMT_DXT1:     case D3DFMT_DXT2:     case D3DFMT_DXT3:     case D3DFMT_DXT4:     case D3DFMT_DXT5:
-		case MAKEFOURCC('A', 'T', 'I', '1'):        case MAKEFOURCC('A', 'T', 'I', '2'):
+		case MAKEFOURCC('A', 'T', 'I', '1'):        case MAKEFOURCC('A', 'T', 'I', '2'): if (u & D3DUSAGE_AUTOGENMIPMAP) return D3DERR_NOTAVAILABLE;
 		case D3DFMT_D24S8:    case D3DFMT_D24X8:    case D3DFMT_D24X4S4:  case D3DFMT_D32:      case D3DFMT_D16:      case D3DFMT_D16_LOCKABLE: case MAKEFOURCC('I', 'N', 'T', 'Z'):
 			return m_real->CheckDeviceFormat(a, t, af, u, rt, cf);
 		default: {

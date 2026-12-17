@@ -221,6 +221,7 @@ public:
 	const CpuHiZSnapshot &GetCpuHiZ() const { return m_cpuHiZ; }
 
 	bool Init(ID3D11Device *dev, ID3D11DeviceContext *ctx, bool isVirtualGpu = false);
+	void SetMipGenPipeline(ID3D11VertexShader *vs, ID3D11PixelShader *ps, ID3D11SamplerState *smp, ID3D11BlendState *bs, ID3D11DepthStencilState *ds, ID3D11RasterizerState *rs) { m_texPool.SetMipGenPipeline(vs, ps, smp, bs, ds, rs); }
 	void Shutdown();
 	void SetContext(ID3D11DeviceContext *ctx) { m_ctx = ctx; }
 	void SetNextBatchRawEnv(const RetainedFrameEnv &rawEnv, bool useLiveView);

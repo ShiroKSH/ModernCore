@@ -388,6 +388,7 @@ bool D3D11Executor::TryPromoteDynIndexedDraw(const FrameCmdBuffer &buf, uint32_t
 			else
 				TryTagW2dVertsOnly(promVData, promVBytes, m_streamStr[0], c.numVertices, c.primCount, outSpan.tagBaseIdx);
 		}
+		if (m_hudCapturing) m_hudLayers[m_hudCaptureIdx].tileMask |= outSpan.tileMask;
 		if (m_upCacheValid) m_dynIdxCache.push_back(outSpan);
 		return true;
 	}
@@ -421,6 +422,7 @@ bool D3D11Executor::TryPromoteSimDrawPrimGeneral(const FrameCmdBuffer &, uint32_
 	const uint8_t *primSrc = info->shadowCpu.data() + static_cast<size_t>(byteOff);
 	const uint32_t drawMask = ComputeRhwTileMask(
 		primSrc, srcVerts, stride, c.primType, IsRhwPosAtZero(m_vdecl, m_fvf), m_curRtW, m_curRtH);
+	if (m_hudCapturing) m_hudLayers[m_hudCaptureIdx].tileMask |= drawMask;
 	if (m_upCacheValid) {
 		m_dynPrimCache.push_back({ cmdOff, upBaseV, srcVerts, stride, drawMask, UINT32_MAX,
 		                           static_cast<uint16_t>(c.primType), static_cast<uint16_t>(c.primCount) });

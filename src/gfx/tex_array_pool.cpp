@@ -15,8 +15,23 @@ void TexArrayPool::Init(ID3D11Device *dev, ID3D11DeviceContext *ctx, bool compac
 	m_compact = compact;
 }
 
+void TexArrayPool::SetMipGenPipeline(ID3D11VertexShader *vs, ID3D11PixelShader *ps, ID3D11SamplerState *smp,
+                                     ID3D11BlendState *bs, ID3D11DepthStencilState *ds, ID3D11RasterizerState *rs)
+{
+	m_mipVs = vs; m_mipPs = ps; m_mipSmp = smp; m_mipBs = bs; m_mipDs = ds; m_mipRs = rs;
+}
+
+void TexArrayPool::ReleaseMipScratch()
+{
+	if (m_mipSrv) { m_mipSrv->Release(); m_mipSrv = nullptr; }
+	if (m_mipRtv) { m_mipRtv->Release(); m_mipRtv = nullptr; }
+	if (m_mipTex) { m_mipTex->Release(); m_mipTex = nullptr; }
+	m_mipW = m_mipH = m_mipLvls = 0u;
+}
+
 void TexArrayPool::Shutdown()
 {
+	ReleaseMipScratch();
 	for (auto &b : m_buckets) {
 		if (b.srv) { b.srv->Release(); b.srv = nullptr; }
 		if (b.tex) { b.tex->Release(); b.tex = nullptr; }
@@ -27,6 +42,7 @@ void TexArrayPool::Shutdown()
 	m_lastKey = 0; m_lastHandle = {};
 	m_dev = nullptr;
 	m_ctx = nullptr;
+	m_mipVs = nullptr; m_mipPs = nullptr; m_mipSmp = nullptr; m_mipBs = nullptr; m_mipDs = nullptr; m_mipRs = nullptr;
 }
 
 void TexArrayPool::BeginFrame()
@@ -38,6 +54,7 @@ void TexArrayPool::BeginFrame()
 
 void TexArrayPool::TrimUnused()
 {
+	ReleaseMipScratch();
 	m_entrySlots.clear();
 	m_entryUsed = m_entryTombs = 0;
 	m_lastKey = 0; m_lastHandle = {};
@@ -162,6 +179,111 @@ void TexArrayPool::CopyMipsToSlice(const Bucket &b, uint16_t slice, ID3D11Textur
 	}
 }
 
+bool TexArrayPool::CopyWithGpuMipGen(const Bucket &b, uint16_t slice, ID3D11Texture2D *srcTex, DXGI_FORMAT srcFmt)
+{
+	if (!m_dev || !m_ctx || !b.tex || !srcTex || !m_mipVs || !m_mipPs || !m_mipSmp || !m_mipBs || !m_mipDs || !m_mipRs)
+		return false;
+	if (!m_mipTex || m_mipW != b.key.w || m_mipH != b.key.h || m_mipLvls != b.key.mips) {
+		ReleaseMipScratch();
+		D3D11_TEXTURE2D_DESC td{};
+		td.Width      = b.key.w;
+		td.Height     = b.key.h;
+		td.MipLevels  = b.key.mips;
+		td.ArraySize  = 1u;
+		td.Format     = DXGI_FORMAT_B8G8R8A8_UNORM;
+		td.SampleDesc = { 1u, 0u };
+		td.Usage      = D3D11_USAGE_DEFAULT;
+		td.BindFlags  = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		td.MiscFlags  = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+		D3D11_RENDER_TARGET_VIEW_DESC rtd{};
+		rtd.Format             = DXGI_FORMAT_B8G8R8A8_UNORM;
+		rtd.ViewDimension      = D3D11_RTV_DIMENSION_TEXTURE2D;
+		rtd.Texture2D.MipSlice = 0u;
+		D3D11_SHADER_RESOURCE_VIEW_DESC srd{};
+		srd.Format                    = DXGI_FORMAT_B8G8R8A8_UNORM;
+		srd.ViewDimension             = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srd.Texture2D.MostDetailedMip = 0u;
+		srd.Texture2D.MipLevels       = b.key.mips;
+		if (FAILED(m_dev->CreateTexture2D(&td, nullptr, &m_mipTex)) || !m_mipTex ||
+		    FAILED(m_dev->CreateRenderTargetView(m_mipTex, &rtd, &m_mipRtv)) || !m_mipRtv ||
+		    FAILED(m_dev->CreateShaderResourceView(m_mipTex, &srd, &m_mipSrv)) || !m_mipSrv) {
+			ReleaseMipScratch();
+			return false;
+		}
+		m_mipW = b.key.w; m_mipH = b.key.h; m_mipLvls = b.key.mips;
+	}
+	D3D11_SHADER_RESOURCE_VIEW_DESC ssd{};
+	ssd.Format                    = srcFmt;
+	ssd.ViewDimension             = D3D11_SRV_DIMENSION_TEXTURE2D;
+	ssd.Texture2D.MostDetailedMip = 0u;
+	ssd.Texture2D.MipLevels       = 1u;
+	ID3D11ShaderResourceView *srcSrv = nullptr;
+	if (FAILED(m_dev->CreateShaderResourceView(srcTex, &ssd, &srcSrv)) || !srcSrv)
+		return false;
+
+	// Save & restore immediate-context pipeline state so mid-frame promotion is 100% transparent to D3D11Executor.
+	ID3D11RenderTargetView *svRtv[1] = {}; ID3D11DepthStencilView *svDsv = nullptr;
+	m_ctx->OMGetRenderTargets(1u, svRtv, &svDsv);
+	D3D11_VIEWPORT svVp[1] = {}; UINT svVpCnt = 1u;
+	m_ctx->RSGetViewports(&svVpCnt, svVp);
+	ID3D11VertexShader *svVs = nullptr; ID3D11PixelShader *svPs = nullptr;
+	m_ctx->VSGetShader(&svVs, nullptr, nullptr);
+	m_ctx->PSGetShader(&svPs, nullptr, nullptr);
+	ID3D11ShaderResourceView *svSrv = nullptr; ID3D11SamplerState *svSmp = nullptr;
+	m_ctx->PSGetShaderResources(0u, 1u, &svSrv);
+	m_ctx->PSGetSamplers(0u, 1u, &svSmp);
+	ID3D11BlendState *svBs = nullptr; FLOAT svBf[4]{}; UINT svSm = 0xFFFFFFFFu;
+	m_ctx->OMGetBlendState(&svBs, svBf, &svSm);
+	ID3D11DepthStencilState *svDs = nullptr; UINT svSr = 0u;
+	m_ctx->OMGetDepthStencilState(&svDs, &svSr);
+	ID3D11RasterizerState *svRs = nullptr;
+	m_ctx->RSGetState(&svRs);
+	ID3D11InputLayout *svIl = nullptr; D3D11_PRIMITIVE_TOPOLOGY svTopo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+	m_ctx->IAGetInputLayout(&svIl);
+	m_ctx->IAGetPrimitiveTopology(&svTopo);
+
+	ID3D11ShaderResourceView *nullSrv = nullptr;
+	m_ctx->PSSetShaderResources(0u, 1u, &nullSrv);
+	m_ctx->OMSetRenderTargets(1u, &m_mipRtv, nullptr);
+	D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(b.key.w), static_cast<float>(b.key.h), 0.0f, 1.0f };
+	m_ctx->RSSetViewports(1u, &vp);
+	m_ctx->IASetInputLayout(nullptr);
+	m_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	m_ctx->VSSetShader(m_mipVs, nullptr, 0u);
+	m_ctx->PSSetShader(m_mipPs, nullptr, 0u);
+	m_ctx->PSSetShaderResources(0u, 1u, &srcSrv);
+	m_ctx->PSSetSamplers(0u, 1u, &m_mipSmp);
+	const float zbf[4] = {};
+	m_ctx->OMSetBlendState(m_mipBs, zbf, 0xFFFFFFFFu);
+	m_ctx->OMSetDepthStencilState(m_mipDs, 0u);
+	m_ctx->RSSetState(m_mipRs);
+	m_ctx->Draw(3u, 0u);
+	m_ctx->PSSetShaderResources(0u, 1u, &nullSrv);
+	ID3D11RenderTargetView *nullRtv = nullptr;
+	m_ctx->OMSetRenderTargets(1u, &nullRtv, nullptr);
+	m_ctx->GenerateMips(m_mipSrv);
+	CopyMipsToSlice(b, slice, m_mipTex);
+
+	m_ctx->OMSetRenderTargets(svRtv[0] ? 1u : 0u, svRtv[0] ? svRtv : nullptr, svDsv);
+	if (svVpCnt > 0u) m_ctx->RSSetViewports(svVpCnt, svVp);
+	m_ctx->VSSetShader(svVs, nullptr, 0u);
+	m_ctx->PSSetShader(svPs, nullptr, 0u);
+	m_ctx->PSSetShaderResources(0u, 1u, &svSrv);
+	m_ctx->PSSetSamplers(0u, 1u, &svSmp);
+	m_ctx->OMSetBlendState(svBs, svBf, svSm);
+	m_ctx->OMSetDepthStencilState(svDs, svSr);
+	m_ctx->RSSetState(svRs);
+	m_ctx->IASetInputLayout(svIl);
+	m_ctx->IASetPrimitiveTopology(svTopo);
+	if (svRtv[0]) svRtv[0]->Release(); if (svDsv) svDsv->Release();
+	if (svVs) svVs->Release(); if (svPs) svPs->Release();
+	if (svSrv) svSrv->Release(); if (svSmp) svSmp->Release();
+	if (svBs) svBs->Release(); if (svDs) svDs->Release();
+	if (svRs) svRs->Release(); if (svIl) svIl->Release();
+	srcSrv->Release();
+	return true;
+}
+
 TexArrayPool::EntrySlot *TexArrayPool::FindSlot(uint64_t key)
 {
 	if (m_entrySlots.empty()) return nullptr;
@@ -240,11 +362,12 @@ TexArrayHandle TexArrayPool::ResolveOrUpload(ID3D11Texture2D *srcTex, uint64_t u
 	if (EntrySlot *slot = FindSlot(uniqueKey)) {
 		Entry &ent = slot->val;
 		if (ent.handle.Valid() && ent.handle.bucketId < m_buckets.size()) {
+			const bool promotedMips = (ent.pad != 0u);
 			const uint16_t cachedMips = ent.texMips;
 			const uint16_t useMips = (validMips > 0u && validMips < cachedMips)
 				? static_cast<uint16_t>(validMips)
 				: cachedMips;
-			if (m_buckets[ent.handle.bucketId].key.mips != useMips) {
+			if (!promotedMips && m_buckets[ent.handle.bucketId].key.mips != useMips) {
 				if (mc::IsRenderDebugRecording()) {
 					LARGE_INTEGER q{}; QueryPerformanceCounter(&q);
 					mc::RenderDebugRecordPoolEvent({ q.QuadPart, uniqueKey, m_buckets[ent.handle.bucketId].key.mips, useMips, 0u, 2u });
@@ -261,7 +384,12 @@ TexArrayHandle TexArrayPool::ResolveOrUpload(ID3D11Texture2D *srcTex, uint64_t u
 						LARGE_INTEGER q{}; QueryPerformanceCounter(&q);
 						mc::RenderDebugRecordPoolEvent({ q.QuadPart, uniqueKey, ent.rev, contentRev, 0u, 3u });
 					}
-					CopyMipsToSlice(m_buckets[ent.handle.bucketId], ent.handle.sliceIdx, srcTex);
+					if (promotedMips) {
+						D3D11_TEXTURE2D_DESC rtd{}; srcTex->GetDesc(&rtd);
+						CopyWithGpuMipGen(m_buckets[ent.handle.bucketId], ent.handle.sliceIdx, srcTex, rtd.Format);
+					} else {
+						CopyMipsToSlice(m_buckets[ent.handle.bucketId], ent.handle.sliceIdx, srcTex);
+					}
 					ent.rev = contentRev;
 					mc::DebugSessionRecordTexPoolEvent(2u);
 				} else {
@@ -296,8 +424,20 @@ TexArrayHandle TexArrayPool::ResolveOrUpload(ID3D11Texture2D *srcTex, uint64_t u
 		return {};
 	}
 
-	const BucketKey bk{ td.Format, static_cast<uint16_t>(td.Width),
-	                    static_cast<uint16_t>(td.Height), useMips, 0 };
+	// Promote un-mipped 3D world textures (e.g. custom Evolve/server TXDs exported with levels=1)
+	// into full-mip BGRA8 buckets via 1-time GPU GenerateMips to eliminate corrugated ceiling moire & distant sparkle.
+	const bool isPow2 = ((td.Width & (td.Width - 1u)) == 0u) && ((td.Height & (td.Height - 1u)) == 0u);
+	const bool wantMipGen = (!m_compact && m_mipVs && m_mipPs && useMips == 1u && isPow2 &&
+	                         td.Width >= 32u && td.Height >= 32u && td.Width <= 512u && td.Height <= 512u);
+	uint16_t bucketMips = useMips;
+	DXGI_FORMAT bucketFmt = td.Format;
+	if (wantMipGen) {
+		bucketFmt = DXGI_FORMAT_B8G8R8A8_UNORM;
+		bucketMips = 1u;
+		for (uint32_t s = (std::max)(td.Width, td.Height); s > 1u; s >>= 1u) ++bucketMips;
+	}
+	const BucketKey bk{ bucketFmt, static_cast<uint16_t>(td.Width),
+	                    static_cast<uint16_t>(td.Height), bucketMips, 0 };
 
 	uint16_t bucketId = TexArrayHandle::kInvalidBucket;
 	for (size_t i = 0; i < m_buckets.size(); ++i) {
@@ -362,11 +502,18 @@ TexArrayHandle TexArrayPool::ResolveOrUpload(ID3D11Texture2D *srcTex, uint64_t u
 		slice = static_cast<uint16_t>(b.used++);
 	}
 
-	CopyMipsToSlice(b, slice, srcTex);
+	if (wantMipGen) {
+		if (!CopyWithGpuMipGen(b, slice, srcTex, td.Format)) {
+			b.freeSlices.push_back(slice);
+			return {};
+		}
+	} else {
+		CopyMipsToSlice(b, slice, srcTex);
+	}
 	++m_framePromotions;
 	mc::DebugSessionRecordTexPoolEvent(1u);
 	const TexArrayHandle h{ bucketId, slice };
-	InsertEntry(uniqueKey, { h, contentRev, texMips, 0 });
+	InsertEntry(uniqueKey, { h, contentRev, texMips, wantMipGen ? static_cast<uint16_t>(1u) : static_cast<uint16_t>(0u) });
 	return h;
 }
 

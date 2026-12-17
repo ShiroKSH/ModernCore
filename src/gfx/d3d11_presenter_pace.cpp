@@ -317,7 +317,7 @@ HRESULT D3D11Presenter::PresentSwapChain(UINT flags, bool fromReplay, bool recor
 	LARGE_INTEGER tp0{}, tp1{};
 	QueryPerformanceCounter(&tp0);
 	m_inPresent.store(true, std::memory_order_release);
-	HRESULT hr = m_swapChain->Present(0, tryDoNotWait ? (flags | DXGI_PRESENT_DO_NOT_WAIT) : flags);
+	HRESULT hr = m_swapChain->Present((isFsPres && !g_cfg.allowTearing) ? 1u : 0u, tryDoNotWait ? (flags | DXGI_PRESENT_DO_NOT_WAIT) : flags);
 	if (hr == DXGI_ERROR_INVALID_CALL) {
 		const bool isFs = m_isExclusiveFs.load(std::memory_order_acquire);
 		if (tryDoNotWait && !isFs && (flags & DXGI_PRESENT_ALLOW_TEARING) == 0u) {

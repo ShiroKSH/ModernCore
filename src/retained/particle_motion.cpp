@@ -85,11 +85,11 @@ uint32_t MotionTracker::ResolveVehicleAttach(uint64_t frameId, const float currP
 		if (m_vehSnaps[i].isLocal && testVeh(m_vehSnaps[i])) return m_vehSnaps[i].mid;
 	for (uint32_t i = 0u; i < m_vehSnapCnt; ++i)
 		if (!m_vehSnaps[i].isLocal && testVeh(m_vehSnaps[i])) return m_vehSnaps[i].mid;
-	// Front-to-back render order: a rear plate CObject on a remote car can render BEFORE that car's CVehicle::Render.
-	// Track the nearby remote car on-demand from m_prevVehSnaps so its current-frame mid is ready immediately!
+	// Front-to-back render order: an attached plate/neon CObject on a car can render BEFORE that car's CVehicle::Render.
+	// Track the nearby car on-demand from m_prevVehSnaps so its current-frame mid is ready immediately!
 	for (uint32_t i = 0u; i < m_prevVehSnapCnt; ++i) {
 		const auto &pv = m_prevVehSnaps[i];
-		if (!pv.root || pv.isLocal) continue;
+		if (!pv.root) continue;
 		const float dx = currPos[0] - pv.pos[0], dy = currPos[1] - pv.pos[1], dz = currPos[2] - pv.pos[2];
 		if (dx * dx + dy * dy + dz * dz > 49.0f) continue;
 		bool already = false;
@@ -102,6 +102,10 @@ uint32_t MotionTracker::ResolveVehicleAttach(uint64_t frameId, const float currP
 		for (uint32_t j = before; j < m_vehSnapCnt; ++j)
 			if (testVeh(m_vehSnaps[j])) return m_vehSnaps[j].mid;
 	}
+	// Velocity-aligned fallback for SA-MP AttachObjectToVehicle (e.g. neon bars/spoilers) during 1-tick phase lag at high speed.
+	const float odx = currPos[0] - prevObjPos[0], ody = currPos[1] - prevObjPos[1], odz = currPos[2] - prevObjPos[2];
+	if (odx * odx + ody * ody + odz * odz > 4e-4f)
+		return FindNearestVehicleMotionIdByVelocity(currPos[0], currPos[1], currPos[2], odx, ody, odz, 20.25f);
 	return 0u;
 }
 
@@ -142,6 +146,38 @@ uint32_t MotionTracker::FindNearestVehicleMotionId(float wx, float wy, float wz,
 		const auto &gd = m_deltas[v.mid];
 		const float spd2 = gd.negDeltaPos[0] * gd.negDeltaPos[0] + gd.negDeltaPos[1] * gd.negDeltaPos[1] + gd.negDeltaPos[2] * gd.negDeltaPos[2];
 		if (!v.isLocal && spd2 < 4e-4f) continue; // ignore parked remote cars
+		if (v.isLocal) return v.mid;
+		bestD2 = d2; bestId = v.mid;
+	}
+	return bestId;
+}
+
+uint32_t MotionTracker::FindNearestVehicleMotionIdByVelocity(float wx, float wy, float wz,
+                                                             float dx, float dy, float dz, float maxDistSq) const
+{
+	uint32_t bestId = 0u;
+	float bestD2 = maxDistSq;
+	for (uint32_t i = 0u; i < m_vehSnapCnt; ++i) {
+		const auto &v = m_vehSnaps[i];
+		if (v.mid == 0u || v.mid >= m_deltas.size()) continue;
+		const float rx = wx - v.pos[0], ry = wy - v.pos[1], rz = wz - v.pos[2];
+		const float d2 = rx * rx + ry * ry + rz * rz;
+		const float lim = v.isLocal ? (maxDistSq > 30.25f ? maxDistSq : 30.25f) : bestD2;
+		if (d2 > lim) continue;
+		const auto &gd = m_deltas[v.mid];
+		const float r[3] = { rx, ry, rz };
+		float rPrev[3]{};
+		QuatRotVecPm(gd.backQuat, r, rPrev);
+		const float vx = -gd.negDeltaPos[0] + (r[0] - rPrev[0]);
+		const float vy = -gd.negDeltaPos[1] + (r[1] - rPrev[1]);
+		const float vz = -gd.negDeltaPos[2] + (r[2] - rPrev[2]);
+		const float vSpd2 = vx * vx + vy * vy + vz * vz;
+		if (vSpd2 < 1e-4f) continue;
+		if (dx * vx + dy * vy + dz * vz <= 0.0f) continue;
+		const float ex = dx - vx, ey = dy - vy, ez = dz - vz;
+		const float err2 = ex * ex + ey * ey + ez * ez;
+		const float maxErr2 = (vSpd2 * 0.35f > 0.49f) ? (vSpd2 * 0.35f) : 0.49f;
+		if (err2 >= maxErr2) continue;
 		if (v.isLocal) return v.mid;
 		bestD2 = d2; bestId = v.mid;
 	}
@@ -249,13 +285,16 @@ uint32_t ParticleMotionTracker::TrackQuad(uint64_t frameId, float cx, float cy, 
 
 	uint32_t mid = 0u;
 	float vx = 0.0f, vy = 0.0f, vz = 0.0f;
-	// Vehicle-emitted FX (nitro flames, tight exhaust glow): lock moving quads near a moving car (and seed
-	// velocity so next frame's predPos stays locked at 200-300 km/h instead of dropping to 0 every other frame!).
-	if (!wasStatic && bestIdx >= 0 && sizeSq <= 2.25f) {
+	// Vehicle-emitted FX (nitro flames, exhaust glow, 2.5-3.5m side-skirt neon bars): lock moving quads near a moving car
+	// (tight quads <= 2.25m^2 weld to nearest car; larger neon bars up to 16m^2 require velocity alignment with vehicle root).
+	if (!wasStatic && bestIdx >= 0 && sizeSq <= 16.0f) {
 		const ParticleRec &mp = prevArr[bestIdx];
 		const float mdx = cx - mp.pos[0], mdy = cy - mp.pos[1], mdz = cz - mp.pos[2];
 		if (mdx * mdx + mdy * mdy + mdz * mdz > 1e-3f) {
-			if (const uint32_t vehMid = MotionTracker::Instance().FindNearestVehicleMotionId(cx, cy, cz, 16.0f)) {
+			const uint32_t vehMid = (sizeSq <= 2.25f)
+				? MotionTracker::Instance().FindNearestVehicleMotionId(cx, cy, cz, 16.0f)
+				: MotionTracker::Instance().FindNearestVehicleMotionIdByVelocity(cx, cy, cz, mdx, mdy, mdz, 20.25f);
+			if (vehMid != 0u) {
 				prevArr[bestIdx].used = true;
 				vx = mdx; vy = mdy; vz = mdz;
 				mid = vehMid;

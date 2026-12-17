@@ -42,4 +42,8 @@ void ApplyIm3DStripParticleMotion(mc::gfx::WorldIm3DVertex *verts, uint32_t numV
 // CRadar::LimitRadarPoint (0x5832F0) and CRadar::DrawRadarMask (0x585700) prologues.
 bool IsSquareRadarActive();
 
+// Resolves corona motionId from aCoronas (supporting Open Limit Adjuster / EvolveLimits up to 4096 slots)
+// with universal spatial+velocity fallback against moving vehicle roots when unattached or outside aCoronas.
+uint32_t ResolveCoronaMotionIdImpl(uint64_t fid, float wx, float wy, float wz);
+
 } // namespace mc::retained

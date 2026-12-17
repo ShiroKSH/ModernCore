@@ -196,155 +196,8 @@ void __cdecl hkRenderStoredShadows()
 
 uint32_t ResolveCoronaMotionIdSeh(const rw::RwV3d &worldPos)
 {
-	if (!g_dev || !IsSubTickInterpActive()) return 0u;
-	struct CoronaPrev { uint32_t id = 0; uint64_t frame = 0; float pos[3]{}; };
-	static constexpr uint32_t kCorPrevSize = 1024u;
-	static constexpr uint32_t kCorPrevMask = kCorPrevSize - 1u;
-	static CoronaPrev s_corPrev[kCorPrevSize]{};
-	__try {
-		const uint64_t fid = g_dev->CurrentFrameId();
-		struct ActiveCor { float wx, wy, wz; const void *ent; uint32_t id; };
-		static const uint8_t *s_corBase = nullptr;
-		static uint32_t s_corMax = 0u;
-		static uint64_t s_corCacheFid = UINT64_MAX;
-		static ActiveCor s_activeCors[1024]{};
-		static uint32_t s_activeCnt = 0u;
-		static uint32_t s_corCursor = 0u;
-
-		if (s_corBase == nullptr) {
-			const uint8_t *base = reinterpret_cast<const uint8_t *>(gta::kCoronasArray);
-			uint32_t maxCoronas = 64u;
-			const auto *code = reinterpret_cast<const uint8_t *>(0x006FAF41u);
-			if (code[0] == 0xBFu) {
-				uintptr_t ptrPlus38 = 0;
-				memcpy(&ptrPlus38, code + 1, 4);
-				if (ptrPlus38 >= 0x10038u)
-					base = reinterpret_cast<const uint8_t *>(ptrPlus38 - 0x38u);
-			}
-			if (code[5] == 0xC7u && code[6] == 0x44u && code[7] == 0x24u && code[8] == 0x58u) {
-				uint32_t cnt = 0; memcpy(&cnt, code + 9, 4);
-				if (cnt >= 1u) maxCoronas = (cnt <= 1024u) ? cnt : 1024u;
-			} else if (base != reinterpret_cast<const uint8_t *>(gta::kCoronasArray)) {
-				maxCoronas = 512u; // Limit adjuster relocated aCoronas with non-standard count opcode
-			}
-			s_corBase = base;
-			s_corMax  = maxCoronas;
-		}
-		if (s_corCacheFid != fid) {
-			s_corCacheFid = fid;
-			s_activeCnt   = 0u;
-			s_corCursor   = 0u;
-			for (uint32_t i = 0; i < s_corMax && s_activeCnt < 1024u; ++i) {
-				const uint8_t *c = s_corBase + static_cast<size_t>(i) * 0x3Cu;
-				const uint32_t id = *reinterpret_cast<const uint32_t *>(c + 0x0Cu);
-				if (id == 0u) continue;
-				const uint8_t *ent = *reinterpret_cast<const uint8_t *const *>(c + 0x38u);
-				const float lx = *reinterpret_cast<const float *>(c + 0x00u);
-				const float ly = *reinterpret_cast<const float *>(c + 0x04u);
-				const float lz = *reinterpret_cast<const float *>(c + 0x08u);
-				float wx = lx, wy = ly, wz = lz;
-				const void *validEnt = nullptr;
-				if (ent && reinterpret_cast<uintptr_t>(ent) >= 0x10000u) {
-					validEnt = ent;
-					const uint8_t *mat = *reinterpret_cast<const uint8_t *const *>(ent + 0x14u);
-					if (mat && reinterpret_cast<uintptr_t>(mat) >= 0x10000u) {
-						const auto *m = reinterpret_cast<const rw::RwMatrix *>(mat);
-						wx = lx * m->right.x + ly * m->up.x + lz * m->at.x + m->pos.x;
-						wy = lx * m->right.y + ly * m->up.y + lz * m->at.y + m->pos.y;
-						wz = lx * m->right.z + ly * m->up.z + lz * m->at.z + m->pos.z;
-					} else {
-						wx += *reinterpret_cast<const float *>(ent + 0x04u);
-						wy += *reinterpret_cast<const float *>(ent + 0x08u);
-						wz += *reinterpret_cast<const float *>(ent + 0x0Cu);
-					}
-				}
-				s_activeCors[s_activeCnt++] = { wx, wy, wz, validEnt, id };
-			}
-		}
-
-		const void *bestEnt = nullptr;
-		uint32_t bestId = 0u;
-		float bestPos[3]{};
-		float bestD2 = 0.09f; // <= 0.30 m radius (tight match to avoid stealing motion from neighboring cars)
-		bool foundAny = false;
-		// Fast O(1) sequential cursor check (CCoronas::Render iterates aCoronas in order).
-		for (uint32_t step = 0; step < 2u && (s_corCursor + step) < s_activeCnt; ++step) {
-			const auto &ac = s_activeCors[s_corCursor + step];
-			const float dx = ac.wx - worldPos.x, dy = ac.wy - worldPos.y, dz = ac.wz - worldPos.z;
-			const float d2 = dx * dx + dy * dy + dz * dz;
-			if (d2 < 0.04f) {
-				bestD2 = d2; bestEnt = ac.ent; bestId = ac.id;
-				bestPos[0] = ac.wx; bestPos[1] = ac.wy; bestPos[2] = ac.wz;
-				foundAny = true;
-				s_corCursor = s_corCursor + step + 1u;
-				break;
-			}
-		}
-		if (!foundAny) {
-			for (uint32_t i = 0; i < s_activeCnt; ++i) {
-				const auto &ac = s_activeCors[i];
-				const float dx = ac.wx - worldPos.x, dy = ac.wy - worldPos.y, dz = ac.wz - worldPos.z;
-				const float d2 = dx * dx + dy * dy + dz * dz;
-				if (d2 < bestD2) {
-					bestD2 = d2; bestEnt = ac.ent; bestId = ac.id;
-					bestPos[0] = ac.wx; bestPos[1] = ac.wy; bestPos[2] = ac.wz;
-					foundAny = true;
-					s_corCursor = i + 1u;
-				}
-			}
-		}
-		if (foundAny && bestEnt)
-			return MotionTracker::Instance().TrackEntity(bestEnt, fid);
-		if (foundAny && bestId != 0u) {
-			// Unattached corona (streetlamps, traffic lights, server neons have ent == NULL):
-			// only allow nearest-vehicle motion if this corona's own ID moved and aligns with the vehicle velocity!
-			bool moved = false;
-			float corDx = 0.0f, corDy = 0.0f, corDz = 0.0f;
-			const uint32_t h0 = (bestId * 2654435761u) & kCorPrevMask;
-			int freeSlot = -1;
-			int oldestSlot = static_cast<int>(h0);
-			uint64_t oldestFrame = UINT64_MAX;
-			for (uint32_t probe = 0; probe < 32u; ++probe) {
-				const uint32_t slot = (h0 + probe) & kCorPrevMask;
-				CoronaPrev &cp = s_corPrev[slot];
-				if (cp.id == bestId) {
-					if (cp.frame < fid && fid - cp.frame <= 2u) {
-						const float invDt = (fid - cp.frame == 2u) ? 0.5f : 1.0f;
-						corDx = (bestPos[0] - cp.pos[0]) * invDt;
-						corDy = (bestPos[1] - cp.pos[1]) * invDt;
-						corDz = (bestPos[2] - cp.pos[2]) * invDt;
-						moved = (corDx * corDx + corDy * corDy + corDz * corDz) > 1e-4f;
-					}
-					cp.frame = fid;
-					cp.pos[0] = bestPos[0]; cp.pos[1] = bestPos[1]; cp.pos[2] = bestPos[2];
-					freeSlot = -2;
-					break;
-				}
-				if (cp.id == 0u) {
-					if (freeSlot < 0) freeSlot = static_cast<int>(slot);
-					break;
-				}
-				if (freeSlot < 0 && cp.frame + 4u < fid)
-					freeSlot = static_cast<int>(slot);
-				if (cp.frame < oldestFrame) {
-					oldestFrame = cp.frame;
-					oldestSlot = static_cast<int>(slot);
-				}
-			}
-			if (freeSlot >= 0) {
-				s_corPrev[freeSlot] = { bestId, fid, { bestPos[0], bestPos[1], bestPos[2] } };
-			} else if (freeSlot == -1) {
-				s_corPrev[oldestSlot] = { bestId, fid, { bestPos[0], bestPos[1], bestPos[2] } };
-			}
-			if (!moved)
-				return 0u;
-			return MotionTracker::Instance().FindNearestMovingMotionIdByVelocity(
-				bestPos[0], bestPos[1], bestPos[2], corDx, corDy, corDz, 16.0f);
-		}
-		return 0u;
-	} __except (EXCEPTION_EXECUTE_HANDLER) {
-		return 0u;
-	}
+	if (!g_dev) return 0u;
+	return ResolveCoronaMotionIdImpl(g_dev->CurrentFrameId(), worldPos.x, worldPos.y, worldPos.z);
 }
 
 uint8_t __cdecl hkCoronaCalcRawCoors(const rw::RwV3d *inPos, rw::RwV3d *outPos, float *outW, float *outH, uint8_t checkFar, uint8_t checkNear)
@@ -707,7 +560,7 @@ int32_t __cdecl hkRwIm3DRenderIndexedPrimitive(uint32_t primType, uint16_t *indi
 		} else if (g_curAllowNearFx) {
 			if (g_curNumVerts >= 4u && (g_curNumVerts & 3u) == 0u && n == (g_curNumVerts >> 2u) * 6u)
 				ApplyVerifiedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, indices, n, g_dev->CurrentFrameId());
-			else if (g_curNumVerts <= 16u && (n != g_curNumVerts || !ApplyUnindexedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId())))
+			else if (g_curNumVerts <= 256u && (n != g_curNumVerts || !ApplyUnindexedQuadParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId())))
 				ApplyIm3DStripParticleMotion(g_verts.data() + g_curBaseVert, g_curNumVerts, g_dev->CurrentFrameId());
 		}
 		for (uint32_t i = 0; i + 2u < n; i += 3u) {

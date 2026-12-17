@@ -24,6 +24,8 @@ public:
 	static constexpr uint32_t kMaxSlices         = 512u;
 
 	void Init(ID3D11Device *dev, ID3D11DeviceContext *ctx, bool compact = false);
+	void SetMipGenPipeline(ID3D11VertexShader *vs, ID3D11PixelShader *ps, ID3D11SamplerState *smp,
+	                       ID3D11BlendState *bs, ID3D11DepthStencilState *ds, ID3D11RasterizerState *rs);
 	void Shutdown();
 	void TrimUnused();
 	void BeginFrame();
@@ -89,9 +91,21 @@ private:
 	static bool IsBucketable(const D3D11_TEXTURE2D_DESC &d);
 	bool        AllocBucket(Bucket &b);
 	void        CopyMipsToSlice(const Bucket &b, uint16_t slice, ID3D11Texture2D *srcTex);
+	bool        CopyWithGpuMipGen(const Bucket &b, uint16_t slice, ID3D11Texture2D *srcTex, DXGI_FORMAT srcFmt);
+	void        ReleaseMipScratch();
 
 	ID3D11Device                          *m_dev = nullptr;
 	ID3D11DeviceContext                   *m_ctx = nullptr;
+	ID3D11VertexShader                    *m_mipVs   = nullptr;
+	ID3D11PixelShader                     *m_mipPs   = nullptr;
+	ID3D11SamplerState                    *m_mipSmp  = nullptr;
+	ID3D11BlendState                      *m_mipBs   = nullptr;
+	ID3D11DepthStencilState               *m_mipDs   = nullptr;
+	ID3D11RasterizerState                 *m_mipRs   = nullptr;
+	ID3D11Texture2D                       *m_mipTex  = nullptr;
+	ID3D11RenderTargetView                *m_mipRtv  = nullptr;
+	ID3D11ShaderResourceView              *m_mipSrv  = nullptr;
+	uint16_t                               m_mipW = 0, m_mipH = 0, m_mipLvls = 0;
 	std::vector<Bucket>                    m_buckets;
 	std::vector<EntrySlot>                 m_entrySlots;
 	uint32_t                               m_entryUsed       = 0;

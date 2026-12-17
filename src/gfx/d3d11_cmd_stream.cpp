@@ -206,13 +206,14 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 	auto flushSimDynPrimBatch = [&]() { FlushSimDynPrimBatch(passDrawCnt); };
 
 	const uint32_t hudCnt = mtInfo.hudSpanCount;
-	const bool simHudSplit = (!isReplay && !keepReplay && hudCnt > 0u);
+	const bool wantSimHudCap = (!isReplay && !keepReplay && !m_prepSkipDraw && effectiveMainRtv != nullptr && hudCnt > 0u && g_cfg.decoupledTick && g_cfg.cameraInterp);
+	const bool simHudSplit = (!isReplay && !keepReplay && !wantSimHudCap && hudCnt > 0u);
 	bool spanCached[2] = {}, spanCapture[2] = {};
 	bool anyRepHudCache = false, anyRepHudCapture = false;
 	uint32_t hudSavedDraws = 0u;
-	if (isReplay && effectiveMainRtv) {
+	if ((isReplay || wantSimHudCap) && effectiveMainRtv) {
 		for (uint32_t i = 0; i < hudCnt; ++i) {
-			spanCached[i]  = mtInfo.hudSpans[i].valid && m_hudLayers[i].valid && m_hudLayers[i].seq == buf.FrameSeq();
+			spanCached[i]  = isReplay && mtInfo.hudSpans[i].valid && m_hudLayers[i].valid && m_hudLayers[i].seq == buf.FrameSeq();
 			spanCapture[i] = mtInfo.hudSpans[i].valid && !spanCached[i];
 			if (spanCapture[i]) anyRepHudCapture = true;
 			if (spanCached[i])  { anyRepHudCache = true; hudSavedDraws += mtInfo.hudSpans[i].drawCount; }
@@ -288,14 +289,16 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 				if (simHudInside && cmdOff >= mtInfo.hudSpans[simHudIdx].endCmdOff) { flushSimDynPrimBatch(); m_canCoalesceDynPrim = false; simHudInside = false; ++simHudIdx; continue; }
 				break;
 			}
-		} else if (isReplay && activeMainRtv && hudCnt > 0u) {
+		} else if ((isReplay || wantSimHudCap) && activeMainRtv && hudCnt > 0u) {
 			while (activeHudIdx < hudCnt && (m_hudCapturing || hudSkipping) && cmdOff >= mtInfo.hudSpans[activeHudIdx].endCmdOff) {
+				if (wantSimHudCap) { flushSimDynPrimBatch(); m_canCoalesceDynPrim = false; }
 				if (m_hudCapturing) EndHudCaptureAndComposite(activeHudIdx, activeMainRtv, false);
 				else { hudSkipping = false; RestoreVpScissor(); }
 				++activeHudIdx;
 			}
 			if (activeHudIdx < hudCnt && !m_hudCapturing && !hudSkipping && cmdOff == mtInfo.hudSpans[activeHudIdx].firstCmdOff) {
 				if (spanCapture[activeHudIdx]) {
+					if (wantSimHudCap) { flushSimDynPrimBatch(); m_canCoalesceDynPrim = false; }
 					BeginHudCapture(activeHudIdx, m_curRtW, m_curRtH);
 				} else if (spanCached[activeHudIdx]) {
 					CompositeHudLayer(activeHudIdx, activeMainRtv, m_curRtW, m_curRtH, mtInfo.hudSpans[activeHudIdx].isTailOfFrame);
