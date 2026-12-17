@@ -20,6 +20,8 @@ constexpr uintptr_t kPhysProcessColFn      = 0x0054DFB0u; // 6A FF 64 A1 00 00 0
 constexpr uintptr_t kPhysProcessShiftFn    = 0x0054DB10u; // 55 8B EC 83 E4 F8 (6 bytes)
 constexpr uintptr_t kLocalPedPtrAddr       = 0x00B6F5F0u; // CWorld::Players[0].m_pPed (FindPlayerPed)
 constexpr uintptr_t kLocalVehPtrAddr       = 0x00BA18FCu; // FindPlayerVehicle cache (or ped+0x58C)
+constexpr uintptr_t kEntityUpdateRwMatFn   = 0x00446F90u; // CEntity::UpdateRwMatrix
+constexpr uintptr_t kEntityUpdateRwFrameFn = 0x00532B00u; // CEntity::UpdateRwFrame (marks root dirty for RwFrameGetLTM)
 
 // Verified GTA:SA 1.0 US struct offsets (sa_modern + gta_sa.exe)
 constexpr size_t   kOffEntityMatrix       = 0x14u;
@@ -261,16 +263,28 @@ void __cdecl HkWorldProcess()
 	}
 }
 
+// Preserve vanilla CWorld::Process Pass-1 contract: CAutomobile::OpenDoor / PreRender mutate child
+// door/wheel modelling matrices without calling RwFrameUpdateObjects(), relying on Pass-1 UpdateRwMatrix
+// + UpdateRwFrame to leave root->privateFlags dirty so RwFrameGetLTM syncs child door/wheel LTMs.
+inline void SyncSleepingVehicleRw(void *veh)
+{
+	if (!veh) return;
+	if (*reinterpret_cast<void *const *>(reinterpret_cast<const uint8_t *>(veh) + 0x18u) == nullptr) return;
+	reinterpret_cast<ThisCallVoid>(kEntityUpdateRwMatFn)(veh);
+	reinterpret_cast<ThisCallVoid>(kEntityUpdateRwFrameFn)(veh);
+}
+
 // Hook on CALL CPhysical::SkipPhysics inside CAutomobile::ProcessControl (0x006B2108).
 // Vanilla SkipPhysics sets bIsInSafePosition=false, forcing 7x O(N^2) collision passes on sleeping cars!
 // For verified safe abandoned/wrecked cars with zero velocity, mark bIsInSafePosition=true so CWorld::Process
-// skips all 7 collision/shift passes. Any moving entity hitting it via ms_aSectors still wakes it cleanly.
+// skips all 7 collision/shift passes, while preserving UpdateRwMatrix+UpdateRwFrame so door animations still sync.
 void __fastcall HkAutoSkipPhysics(void *veh, void *)
 {
 	if (g_origSkipPhysics) g_origSkipPhysics(veh);
 	if (!veh) return;
 	auto *v = reinterpret_cast<uint8_t *>(veh);
 	if (IsSafeToSleepVehicle(v) && IsNearZeroMotion(v)) {
+		SyncSleepingVehicleRw(veh);
 		*reinterpret_cast<uint32_t *>(v + kOffEntityFlags) |= kFlagIsInSafePos;
 	}
 }
@@ -293,6 +307,7 @@ void __fastcall HkAutoProcessControl(void *veh, void *)
 		// while local car + <24m vehicles ALWAYS run 100% every tick.
 		if (g_ctrlOverBudget && DistSqToLocal(veh) > kLocalPriorityDistSq) {
 			if (((PtrHash(veh) + g_worldTickId) & 7u) != 0u) {
+				if (DistSqToLocal(veh) <= kDriverPriorityDistSq) SyncSleepingVehicleRw(veh);
 				auto *flags = reinterpret_cast<uint32_t *>(v + kOffEntityFlags);
 				*flags = (*flags & ~kFlagWasPostponed) | kFlagIsInSafePos;
 				return;
@@ -303,6 +318,7 @@ void __fastcall HkAutoProcessControl(void *veh, void *)
 		if (v[kOffPhysStaticFrames] >= 10u && IsNearZeroMotion(v) && DistSqToLocal(veh) > (8.0f * 8.0f)) {
 			if (((PtrHash(veh) + g_worldTickId) & 3u) != 0u) {
 				if (g_origSkipPhysics) g_origSkipPhysics(veh);
+				if (!g_ctrlOverBudget || DistSqToLocal(veh) <= kDriverPriorityDistSq) SyncSleepingVehicleRw(veh);
 				*reinterpret_cast<uint32_t *>(v + kOffEntityFlags) |= kFlagIsInSafePos;
 				return;
 			}

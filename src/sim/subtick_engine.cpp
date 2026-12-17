@@ -278,20 +278,18 @@ Rel32Guard g_guards[] = {
 template <size_t Idx> void __cdecl GuardVoid() { if (g_inSimOnlyTick) return; if (auto f = reinterpret_cast<VoidFn>(g_guards[Idx].origTarget)) f(); }
 uint8_t *GetLocalOrContactVeh(uint8_t *p);
 bool HasLocalPedSwimTask();
-void SyncLocalRootsPreRender(bool hasVeh, bool syncPed);
+void SyncLocalRootsPreRender(bool hasVeh, bool syncPed, bool dirtyVehOnly);
 void __cdecl GuardPreRenderWater()
 {
 	if (g_inSimOnlyTick) return;
 	if (auto f = reinterpret_cast<VoidFn>(g_guards[5].origTarget)) f();
-	// Publish camera, local/contact vehicle, and local ped root together at the EXACT same (pubQpc, perQpc)
-	// before Scene3D (never touching UpdateRpHAnim/slope IK); skip ped root pre-sync while swimming so
-	// CPed::PreRenderAfterTest -> CTaskSimpleSwim::ApplyRollAndPitch runs first before RegisterLocalPedSkeleton publishes.
+	// Publish camera, local/contact veh & ped root at the exact same (pubQpc, perQpc) before Scene3D; skip ped while swimming.
 	if (g_subtickActive && !g_subtickExiting && !g_subtickDownsample && g_lastTargetSimHz > 0u && mc::retained::HasLocalLivePose()) {
 		const int64_t per = (std::max)((g_qpcFreq * kMinSafeSimUs) / 1000000LL, g_qpcFreq / static_cast<int64_t>(g_lastTargetSimHz));
 		const int64_t preT0 = QpcNow();
 		const bool hasVeh = (GetLocalOrContactVeh(GetLocalPlayerPed()) != nullptr);
 		const bool isSwim = HasLocalPedSwimTask();
-		SyncLocalRootsPreRender(hasVeh, !isSwim);
+		SyncLocalRootsPreRender(hasVeh, !isSwim, false);
 		auto &cam = mc::input::Camera1000Hz::Instance();
 		cam.PublishSubtickCamera(per, true);
 		const int64_t camPub = cam.LastSubPublishQpc(), camPer = cam.LastSubPeriodQpc();
@@ -301,6 +299,7 @@ void __cdecl GuardPreRenderWater()
 			if (hasVeh) mc::retained::PublishLocalVehPosePreRender(camPer, camPub, camSnap);
 			if (!isSwim) mc::retained::PublishLocalPedRootPreRender(camPer, camPub, camSnap);
 		}
+		if (hasVeh) SyncLocalRootsPreRender(true, false, true); // re-dirty root so CAutomobile::PreRender doors/wheels sync
 	}
 }
 template <size_t Idx> void __cdecl GuardBoolArg(uint8_t flag) { if (g_inSimOnlyTick) return; if (auto f = reinterpret_cast<BoolArgFn>(g_guards[Idx].origTarget)) f(flag); }
@@ -605,20 +604,20 @@ uint8_t *GetLocalOrContactVeh(uint8_t *p)
 	} __except (EXCEPTION_EXECUTE_HANDLER) {}
 	return nullptr;
 }
-void SyncEntityRootLtm(uint8_t *e)
+void SyncEntityRootLtm(uint8_t *e, bool dirtyOnly = false)
 {
 	if (!e || !*reinterpret_cast<void *const *>(e + 0x18)) return;
-	reinterpret_cast<void(__thiscall *)(void *)>(kUpdateRwMatrix)(e);
+	if (!dirtyOnly) reinterpret_cast<void(__thiscall *)(void *)>(kUpdateRwMatrix)(e);
 	reinterpret_cast<void(__thiscall *)(void *)>(kUpdateRwFrame)(e);
-	SyncRwObjectRootLtm(*reinterpret_cast<void **>(e + 0x18));
+	if (!dirtyOnly) SyncRwObjectRootLtm(*reinterpret_cast<void **>(e + 0x18));
 }
-void SyncLocalRootsPreRender(bool hasVeh, bool syncPed)
+void SyncLocalRootsPreRender(bool hasVeh, bool syncPed, bool dirtyVehOnly)
 {
 	__try {
 		if (*reinterpret_cast<const uint8_t *>(kUserPauseAddr) != 0 || *reinterpret_cast<const uint8_t *>(kCodePauseAddr) != 0) return;
 		uint8_t *p = GetLocalPlayerPed();
 		if (syncPed) SyncEntityRootLtm(p);
-		if (hasVeh) SyncEntityRootLtm(GetLocalOrContactVeh(p));
+		if (hasVeh) SyncEntityRootLtm(GetLocalOrContactVeh(p), dirtyVehOnly);
 	} __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
