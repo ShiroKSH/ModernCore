@@ -101,7 +101,7 @@ private:
 	Entry *FindOrAlloc(uintptr_t key);
 	Entry *FindExisting(uintptr_t key);
 	uint32_t TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, float &outDispPad, int depth,
-	                    const rw::RwMatrix *precomputedLtm = nullptr);
+	                    const rw::RwMatrix *precomputedLtm = nullptr, bool ignoreCurObj = false);
 
 	struct VehSnap {
 		rw::RwFrame *root = nullptr;
@@ -148,7 +148,7 @@ private:
 	VehSnap                          m_prevVehSnaps[kMaxVehSnaps]{};
 	uint32_t                         m_vehSnapCnt = 0u, m_prevVehSnapCnt = 0u;
 	float                            m_localPedPos[3] = {}, m_localVehPos[3] = {};
-	bool                             m_hasLocalPedPos = false, m_hasLocalVehPos = false;
+	bool                             m_hasLocalPedPos = false, m_hasLocalVehPos = false, m_inResolveVehAttach = false;
 	int64_t                          m_prevFrameQpc   = 0;
 	float                            m_frameMaxDistSq = 144.0f;
 };

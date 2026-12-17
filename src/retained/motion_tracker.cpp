@@ -265,7 +265,7 @@ void MotionTracker::ResetAll()
 	m_localRootNegDp[0] = m_localRootNegDp[1] = m_localRootNegDp[2] = 0.0f;
 	m_localBoneCnt = 0; m_prevLocalBoneCnt = 0; m_localRHandIdx = -1;
 	m_localBonesFrame = UINT64_MAX; m_prevLocalBonesFrame = UINT64_MAX;
-	m_vehSnapCnt = 0u; m_prevVehSnapCnt = 0u; m_hasLocalPedPos = false; m_hasLocalVehPos = false;
+	m_vehSnapCnt = 0u; m_prevVehSnapCnt = 0u; m_hasLocalPedPos = false; m_hasLocalVehPos = false; m_inResolveVehAttach = false;
 	m_prevFrameQpc = 0; m_frameMaxDistSq = 144.0f;
 }
 
@@ -311,7 +311,7 @@ void MotionTracker::BeginFrameIfNeeded(uint64_t frameId)
 		// Pre-track local vehicle root before any rear-bumper CObject/plate frame renders front-to-back!
 		if (Entry *ve = FindOrAlloc(reinterpret_cast<uintptr_t>(m_localVehRoot))) ve->vehicleRootFrame = frameId;
 		float vPad = 0.0f;
-		TrackFrame(m_localVehRoot, frameId, vPad, 0, nullptr);
+		TrackFrame(m_localVehRoot, frameId, vPad, 0, nullptr, true);
 	}
 	if (m_localAiming) {
 		uintptr_t rk = 0; float rPos[3]{}, rQ[4]{}; bool rFl = false;
@@ -393,13 +393,13 @@ MotionTracker::Entry *MotionTracker::FindExisting(uintptr_t key)
 }
 
 uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, float &outDispPad, int depth,
-                                   const rw::RwMatrix *precomputedLtm)
+                                   const rw::RwMatrix *precomputedLtm, bool ignoreCurObj)
 {
 	outDispPad = 0.0f;
 	if (!targetFr)
 		return 0u;
 
-	void *curObjUpfront = PedAttachLock::CurrentRenderObject();
+	void *curObjUpfront = ignoreCurObj ? nullptr : PedAttachLock::CurrentRenderObject();
 	const uintptr_t rawKey = reinterpret_cast<uintptr_t>(targetFr);
 	const uintptr_t key = curObjUpfront ? (rawKey ^ (reinterpret_cast<uintptr_t>(curObjUpfront) * 0x9E3779B9u)) : rawKey;
 	Entry *e = FindOrAlloc(key);
@@ -416,7 +416,7 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 
 	const rw::RwFrame *frRoot = (targetFr->root && reinterpret_cast<uintptr_t>(targetFr->root) >= 0x10000u)
 		? targetFr->root : targetFr;
-	const Entry *rootE = (frRoot == targetFr) ? e : FindExisting(reinterpret_cast<uintptr_t>(frRoot));
+	const Entry *rootE = (frRoot == targetFr && key == rawKey) ? e : FindExisting(reinterpret_cast<uintptr_t>(frRoot));
 	const bool isLocalWeapon = (m_localWeaponRoot && frRoot == m_localWeaponRoot) || PedAttachLock::IsInLocalWeaponRender();
 	const bool isLocalVeh    = (m_localVehRoot    && frRoot == m_localVehRoot);
 	const bool isVehOcc      = (!isLocalVeh && IsLocalVehOccupantRoot(frRoot));
@@ -461,9 +461,7 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 		const float sdx = currPos[0] - e->pos[0], sdy = currPos[1] - e->pos[1], sdz = currPos[2] - e->pos[2];
 		if (sdx * sdx + sdy * sdy + sdz * sdz <= 1e-4f) { outDispPad = e->dispPad; return e->motionId; }
 		// Same RwFrame reused at a different position (twin pistol or shared SA-MP CObject template):
-		// key by CObject* when inside CObject::Render so 3+ shared-template plate frames/accessories stay tracked!
-		void *curObj = PedAttachLock::CurrentRenderObject();
-		const uintptr_t altKey = curObj ? (key ^ (reinterpret_cast<uintptr_t>(curObj) * 0x9E3779B9u)) : (key ^ 0x9E3779B9u);
+		const uintptr_t altKey = key ^ 0x9E3779B9u;
 		e = FindOrAlloc(altKey);
 		if (!e) return 0u;
 		reusedKey = true;
@@ -546,12 +544,14 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 	bool isRemoteAttach = false;
 	if (!isLocalAttach && !isAnyVeh && !isLocalWeapon && !isLocalAim) {
 		const bool hasPrevObj = (e->lastFrame + 1u == frameId && e->flipped == flipped);
-		if (const uint32_t vehMid = ResolveVehicleAttach(frameId, currPos, currQuat, hasPrevObj, e->pos, e->quat)) {
-			e->pos[0] = currPos[0]; e->pos[1] = currPos[1]; e->pos[2] = currPos[2];
-			memcpy(e->quat, currQuat, sizeof(currQuat));
-			if (precomputedLtm) { memcpy(e->prevMat, m12, sizeof(m12)); e->hasMat = true; } else e->hasMat = false;
-			e->flipped = flipped; e->lastFrame = frameId; e->motionId = vehMid; e->dispPad = 4.0f; outDispPad = 4.0f;
-			return vehMid;
+		if (!m_inResolveVehAttach) {
+			if (const uint32_t vehMid = ResolveVehicleAttach(frameId, currPos, currQuat, hasPrevObj, e->pos, e->quat)) {
+				e->pos[0] = currPos[0]; e->pos[1] = currPos[1]; e->pos[2] = currPos[2];
+				memcpy(e->quat, currQuat, sizeof(currQuat));
+				if (precomputedLtm) { memcpy(e->prevMat, m12, sizeof(m12)); e->hasMat = true; } else e->hasMat = false;
+				e->flipped = flipped; e->lastFrame = frameId; e->motionId = vehMid; e->dispPad = 4.0f; outDispPad = 4.0f;
+				return vehMid;
+			}
 		}
 		isRemoteAttach = PedAttachLock::Instance().ResolveRemoteAttach(
 			frameId, reinterpret_cast<uintptr_t>(frRoot),
@@ -595,7 +595,7 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 			e->hasPrevDelta   = false;
 			e->wheelDelegated = true;
 			e->delegatedKey   = reinterpret_cast<uintptr_t>(parentFr);
-			const uint32_t parentMid = TrackFrame(parentFr, frameId, dispPad, depth + 1);
+			const uint32_t parentMid = TrackFrame(parentFr, frameId, dispPad, depth + 1, nullptr, ignoreCurObj);
 			if (isLocalVeh && parentMid != 0u) RecordLocalVehicleMotionId(parentMid);
 			e->motionId  = parentMid;
 			e->dispPad   = dispPad;
@@ -669,7 +669,7 @@ uint32_t MotionTracker::TrackFrame(rw::RwFrame *targetFr, uint64_t frameId, floa
 		// Cold-start vehicle sub-atomic (brake light, turn signal, damage/LOD/tuning part): inherit parent/root
 		// motionId for this 1 tick instead of snapping 30-50 cm ahead of the moving chassis!
 		if (rw::RwFrame *parentFr = GetParentFrameSeh(targetFr)) {
-			const uint32_t parentMid = TrackFrame(parentFr, frameId, dispPad, depth + 1);
+			const uint32_t parentMid = TrackFrame(parentFr, frameId, dispPad, depth + 1, nullptr, ignoreCurObj);
 			if (parentMid != 0u) {
 				mid = parentMid;
 				e->delegatedKey = reinterpret_cast<uintptr_t>(parentFr);

@@ -64,7 +64,8 @@ void MotionTracker::RecordVehSnap(rw::RwFrame *root, uint32_t mid, const float p
 uint32_t MotionTracker::ResolveVehicleAttach(uint64_t frameId, const float currPos[3], const float currQuat[4],
                                              bool hasPrevObj, const float prevObjPos[3], const float prevObjQuat[4])
 {
-	if (!hasPrevObj) return 0u;
+	if (!hasPrevObj || m_inResolveVehAttach) return 0u;
+	struct Guard { bool &f; explicit Guard(bool &b) : f(b) { f = true; } ~Guard() { f = false; } } guard(m_inResolveVehAttach);
 	auto testVeh = [&](const VehSnap &v) -> bool {
 		if (v.mid == 0u || !v.hasPrev) return false;
 		const float dx = currPos[0] - v.pos[0], dy = currPos[1] - v.pos[1], dz = currPos[2] - v.pos[2];
@@ -97,8 +98,8 @@ uint32_t MotionTracker::ResolveVehicleAttach(uint64_t frameId, const float currP
 		if (already) continue;
 		const uint32_t before = m_vehSnapCnt;
 		float pad = 0.0f;
-		if (Entry *ve = FindExisting(reinterpret_cast<uintptr_t>(pv.root))) ve->vehicleRootFrame = frameId;
-		TrackFrame(pv.root, frameId, pad, 0, nullptr);
+		if (Entry *ve = FindOrAlloc(reinterpret_cast<uintptr_t>(pv.root))) ve->vehicleRootFrame = frameId;
+		TrackFrame(pv.root, frameId, pad, 0, nullptr, true);
 		for (uint32_t j = before; j < m_vehSnapCnt; ++j)
 			if (testVeh(m_vehSnaps[j])) return m_vehSnaps[j].mid;
 	}
