@@ -323,7 +323,11 @@ private:
 	std::atomic<bool>         m_isExclusiveFs{false};
 	std::atomic<bool>         m_userWindowed{false};
 	std::atomic<bool>         m_fseSyncDue{false};
+	std::atomic<bool>         m_needSwapRecreate{false};
 	std::atomic<bool>         m_trimRequested{false};
+	uint32_t                  m_swapRecreateFailCnt = 0u;
+	uint64_t                  m_swapRecreateLastFailMs = 0ull;
+	bool            RecreateSwapChainMain();
 	uint64_t                  m_fseRetryAfterMs  = 0ull;
 	uint64_t                  m_fseLastCheckMs   = 0ull;
 	uint64_t                  m_rtFsePollMs      = 0ull;

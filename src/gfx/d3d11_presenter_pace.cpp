@@ -717,26 +717,18 @@ void D3D11Presenter::PauseRenderTask(void *user, ID3D11Device *, ID3D11DeviceCon
 
 bool D3D11Presenter::PauseForMainThreadSwapOp()
 {
-	if (!m_thread || !m_evMainPaused || !m_evMainResume || m_inSyncWait ||
-	    m_inMainSwapOp.load(std::memory_order_acquire))
+	if (!m_thread || !m_evMainPaused || !m_evMainResume || m_inSyncWait || m_inMainSwapOp.load(std::memory_order_acquire))
 		return false;
-	m_inSyncWait = true;
-	m_inMainSwapOp.store(true, std::memory_order_release);
-	ResetEvent(m_evMainPaused);
-	ResetEvent(m_evMainResume);
-	ResetEvent(m_evSyncDone);
+	m_inSyncWait = true; m_inMainSwapOp.store(true, std::memory_order_release);
+	ResetEvent(m_evMainPaused); ResetEvent(m_evMainResume); ResetEvent(m_evSyncDone);
 	AcquireSRWLockExclusive(&m_queueLock);
-	m_syncFn             = &D3D11Presenter::PauseRenderTask;
-	m_syncUser           = this;
-	m_syncPreserveReplay = false;
+	m_syncFn = &D3D11Presenter::PauseRenderTask; m_syncUser = this; m_syncPreserveReplay = false;
 	m_hasPendingWork.store(true, std::memory_order_release);
 	ReleaseSRWLockExclusive(&m_queueLock);
 	SetEvent(m_evWake);
 	WaitWithMsgPump(m_evMainPaused);
 	if (m_stop.load(std::memory_order_acquire)) {
-		SetEvent(m_evMainResume);
-		m_inMainSwapOp.store(false, std::memory_order_release);
-		m_inSyncWait = false;
+		SetEvent(m_evMainResume); m_inMainSwapOp.store(false, std::memory_order_release); m_inSyncWait = false;
 		return false;
 	}
 	return true;
@@ -744,66 +736,71 @@ bool D3D11Presenter::PauseForMainThreadSwapOp()
 
 void D3D11Presenter::ResumeFromMainThreadSwapOp()
 {
-	SetEvent(m_evMainResume);
-	WaitWithMsgPump(m_evSyncDone);
-	m_inMainSwapOp.store(false, std::memory_order_release);
-	m_inSyncWait = false;
+	SetEvent(m_evMainResume); WaitWithMsgPump(m_evSyncDone);
+	m_inMainSwapOp.store(false, std::memory_order_release); m_inSyncWait = false;
 }
 
 void D3D11Presenter::ResizeSwapChain(UINT width, UINT height, bool force)
 {
-	if (!m_swapChain || m_inMainSwapOp.load(std::memory_order_acquire))
-		return;
-	const UINT w = (std::max)(width, 64u);
-	const UINT h = (std::max)(height, 64u);
-	if (!force && w == m_swapW && h == m_swapH)
-		return;
+	if (!m_swapChain || m_inMainSwapOp.load(std::memory_order_acquire)) return;
+	const UINT w = (std::max)(width, 64u), h = (std::max)(height, 64u);
+	if (!force && m_isExclusiveFs.load(std::memory_order_acquire)) {
+		const UINT gw = m_gameW.load(std::memory_order_relaxed), gh = m_gameH.load(std::memory_order_relaxed);
+		if (gw >= 64u && gh >= 64u && (w != gw || h != gh)) return;
+	}
+	if (!force && w == m_swapW && h == m_swapH) return;
 	IssueReportNotifyDeviceReset();
 	if (GetCurrentThreadId() == m_hwndThreadId && PauseForMainThreadSwapOp()) {
-		const HRESULT hr = m_swapChain->ResizeBuffers(SwapBufferCount(), w, h,
-		                                              DXGI_FORMAT_B8G8R8A8_UNORM, m_swapChainFlags);
-		if (SUCCEEDED(hr)) {
-			m_swapW = w; m_swapH = h;
-			m_noTearFrames.store(4, std::memory_order_release);
-			RecordLifecycle(LifecycleEvent::Resize, w, h);
-		} else {
-			Diag().dxgiErr.fetch_add(1u, std::memory_order_relaxed);
-			LogWarn("D3D11Presenter: ResizeBuffers(%ux%u) failed (hr=0x%08X) -> recovering backbuffer",
-			        w, h, static_cast<unsigned>(hr));
-		}
+		const HRESULT hr = m_swapChain->ResizeBuffers(SwapBufferCount(), w, h, DXGI_FORMAT_B8G8R8A8_UNORM, m_swapChainFlags);
+		if (SUCCEEDED(hr)) { m_swapW = w; m_swapH = h; m_noTearFrames.store(4, std::memory_order_release); RecordLifecycle(LifecycleEvent::Resize, w, h); }
+		else { Diag().dxgiErr.fetch_add(1u, std::memory_order_relaxed); LogWarn("D3D11Presenter: ResizeBuffers(%ux%u) failed (hr=0x%08X) -> recovering backbuffer", w, h, static_cast<unsigned>(hr)); }
 		ResumeFromMainThreadSwapOp();
 		return;
 	}
 	struct ResizeCtx { D3D11Presenter *self; UINT w, h; bool force; };
 	ResizeCtx rc{ this, w, h, force };
 	RunSyncOnRenderThread([](void *u, ID3D11Device *, ID3D11DeviceContext *) {
-		auto *c = static_cast<ResizeCtx *>(u);
-		auto *s = c->self;
+		auto *c = static_cast<ResizeCtx *>(u); auto *s = c->self;
 		if (!s->m_swapChain || (!c->force && c->w == s->m_swapW && c->h == s->m_swapH)) return;
 		s->ReleaseBackbuffer();
-		const HRESULT hr = s->m_swapChain->ResizeBuffers(s->SwapBufferCount(), c->w, c->h,
-		                                                 DXGI_FORMAT_B8G8R8A8_UNORM, s->m_swapChainFlags);
-		if (SUCCEEDED(hr)) {
-			s->m_swapW = c->w; s->m_swapH = c->h;
-			s->m_noTearFrames.store(4, std::memory_order_release);
-			RecordLifecycle(LifecycleEvent::Resize, c->w, c->h);
-		} else {
-			Diag().dxgiErr.fetch_add(1u, std::memory_order_relaxed);
-			LogWarn("D3D11Presenter: ResizeBuffers(%ux%u) failed (hr=0x%08X) -> recovering backbuffer",
-			        c->w, c->h, static_cast<unsigned>(hr));
-		}
+		const HRESULT hr = s->m_swapChain->ResizeBuffers(s->SwapBufferCount(), c->w, c->h, DXGI_FORMAT_B8G8R8A8_UNORM, s->m_swapChainFlags);
+		if (SUCCEEDED(hr)) { s->m_swapW = c->w; s->m_swapH = c->h; s->m_noTearFrames.store(4, std::memory_order_release); RecordLifecycle(LifecycleEvent::Resize, c->w, c->h); }
+		else { Diag().dxgiErr.fetch_add(1u, std::memory_order_relaxed); LogWarn("D3D11Presenter: ResizeBuffers(%ux%u) failed (hr=0x%08X) -> recovering backbuffer", c->w, c->h, static_cast<unsigned>(hr)); }
 		s->AcquireBackbuffer();
 	}, &rc);
 }
 
+bool D3D11Presenter::RecreateSwapChainMain()
+{
+	if (!m_dev || !m_hwnd || !PauseForMainThreadSwapOp()) return false;
+	if (m_swapChain) {
+		BOOL fs = FALSE;
+		if (SUCCEEDED(m_swapChain->GetFullscreenState(&fs, nullptr)) && fs) m_swapChain->SetFullscreenState(FALSE, nullptr);
+		m_swapChain->Release(); m_swapChain = nullptr;
+	}
+	m_isExclusiveFs.store(false, std::memory_order_release);
+	IDXGIFactory1 *newFac = nullptr;
+	if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&newFac))) && newFac) { if (m_factory) m_factory->Release(); m_factory = newFac; }
+	const UINT rw = (std::max)(m_swapW, 64u), rh = (std::max)(m_swapH, 64u);
+	const bool ok = CreateSwapChainAndBackbuffer(rw, rh);
+	ResumeFromMainThreadSwapOp();
+	if (ok) { m_swapRecreateFailCnt = 0u; LogInfo("D3D11Presenter: swapchain recreated after display/MUX switch (%ux%u)", rw, rh); }
+	else {
+		const uint64_t nowMs = GetTickCount64();
+		if (nowMs - m_swapRecreateLastFailMs > 10000ull) m_swapRecreateFailCnt = 0u;
+		m_swapRecreateLastFailMs = nowMs;
+		if (++m_swapRecreateFailCnt >= 3u) { m_deviceRemoved.store(true, std::memory_order_release); LogError("D3D11Presenter: swapchain recreate failed %u times", m_swapRecreateFailCnt); SentinelOnTdr(); }
+		else { m_needSwapRecreate.store(true, std::memory_order_release); m_fseSyncDue.store(true, std::memory_order_release); }
+	}
+	return ok;
+}
+
 void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit)
 {
-	if (!m_swapChain || !m_dev || !m_hwnd || GetCurrentThreadId() != m_hwndThreadId)
-		return;
-	if (m_inSyncWait || m_inMainSwapOp.load(std::memory_order_acquire)) {
-		m_fseSyncDue.store(true, std::memory_order_release);
-		return;
-	}
+	if (!m_dev || !m_hwnd || GetCurrentThreadId() != m_hwndThreadId) return;
+	if (m_inSyncWait || m_inMainSwapOp.load(std::memory_order_acquire)) { m_fseSyncDue.store(true, std::memory_order_release); return; }
+	if (m_needSwapRecreate.exchange(false, std::memory_order_acq_rel)) { if (!RecreateSwapChainMain()) return; forceCheck = true; }
+	if (!m_swapChain) return;
 	const bool focused = IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd) && (GetForegroundWindow() == m_hwnd);
 	const bool want    = !forceExit && g_cfg.exclusiveFullscreen && !g_cfg.borderless && focused &&
 	                     !m_userWindowed.load(std::memory_order_acquire);
@@ -827,14 +824,15 @@ void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit
 	if (SUCCEEDED(m_swapChain->GetFullscreenState(&curFs, nullptr)))
 		m_isExclusiveFs.store(curFs != FALSE, std::memory_order_release);
 
-	bool exitedFse = false;
+	bool exitedFse = false, enteredNonNativeFse = false;
+	int fseMonX = 0, fseMonY = 0; UINT fseTargetW = 0u, fseTargetH = 0u;
 	if (want != m_isExclusiveFs.load(std::memory_order_relaxed)) {
 		if (want) {
 			RefreshDisplayHz();
 			HMONITOR hMon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
 			MONITORINFO mi{ sizeof(mi) };
 			UINT monW = m_swapW, monH = m_swapH;
-			if (hMon && GetMonitorInfoA(hMon, &mi)) { monW = static_cast<UINT>((std::max)(64L, mi.rcMonitor.right - mi.rcMonitor.left)); monH = static_cast<UINT>((std::max)(64L, mi.rcMonitor.bottom - mi.rcMonitor.top)); }
+			if (hMon && GetMonitorInfoA(hMon, &mi)) { fseMonX = mi.rcMonitor.left; fseMonY = mi.rcMonitor.top; monW = static_cast<UINT>((std::max)(64L, mi.rcMonitor.right - mi.rcMonitor.left)); monH = static_cast<UINT>((std::max)(64L, mi.rcMonitor.bottom - mi.rcMonitor.top)); }
 			IDXGIOutput *out = nullptr;
 			if (hMon && m_dxgiDev) {
 				IDXGIAdapter *ad = nullptr;
@@ -877,6 +875,7 @@ void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit
 			if (SUCCEEDED(hrFs)) {
 				const HRESULT hrRb = m_swapChain->ResizeBuffers(SwapBufferCount(), targetW, targetH, DXGI_FORMAT_B8G8R8A8_UNORM, m_swapChainFlags);
 				if (SUCCEEDED(hrRb)) { m_swapW = targetW; m_swapH = targetH; }
+				if (!isNativeRes) { enteredNonNativeFse = true; fseTargetW = m_swapW; fseTargetH = m_swapH; }
 				m_isExclusiveFs.store(true, std::memory_order_release); m_noTearFrames.store(0, std::memory_order_release);
 				DebugSessionRecordSwapMeta(m_swapW, m_swapH, SwapBufferCount(), m_curMaxLatency, m_swapChainHasTearing, true, m_hasWaitableLatency, IsVirtualGpu(), !IsVirtualGpu());
 				LogInfo("D3D11Presenter: True Exclusive Fullscreen ACTIVE (%ux%u@%uHz, native=%d, rb=0x%08X)", m_swapW, m_swapH, m_displayRefreshHz, isNativeRes ? 1 : 0, static_cast<unsigned>(hrRb));
@@ -898,6 +897,8 @@ void D3D11Presenter::SyncExclusiveFullscreenMain(bool forceCheck, bool forceExit
 	}
 
 	ResumeFromMainThreadSwapOp();
+	if (enteredNonNativeFse && fseTargetW >= 64u && fseTargetH >= 64u)
+		SetWindowPos(m_hwnd, HWND_TOPMOST, fseMonX, fseMonY, static_cast<int>(fseTargetW), static_cast<int>(fseTargetH), SWP_NOACTIVATE | SWP_FRAMECHANGED);
 	if (exitedFse && !IsIconic(m_hwnd)) {
 		const LONG exSt = GetWindowLongA(m_hwnd, GWL_EXSTYLE); if ((exSt & WS_EX_APPWINDOW) == 0 || (exSt & WS_EX_TOOLWINDOW) != 0) SetWindowLongA(m_hwnd, GWL_EXSTYLE, (exSt & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
 		if ((exSt & WS_EX_TOPMOST) != 0) SetWindowPos(m_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (!focused && (GetWindowLongA(m_hwnd, GWL_STYLE) & WS_CAPTION) == 0) ShowWindow(m_hwnd, SW_MINIMIZE);
