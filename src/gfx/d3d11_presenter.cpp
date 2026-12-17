@@ -759,8 +759,9 @@ void D3D11Presenter::ExecutePresent(const WorkItem &wi)
 	const bool paceWithCap = !wi.isMinimized && (wi.colorSrv != nullptr) &&
 	                         wantInterp && wi.allowReplay && (cap > 0u) && (effCfgSimHz == 0u || cap != effCfgSimHz);
 	if (wi.isMinimized) { WaitForGpuPaceSlot(1u, false); Sleep(16); }
-	else if (wantInterp && (wi.allowReplay || m_gpuPaceIssuedSeq > m_gpuPaceCompletedSeq) && g_cfg.decoupledTick && !ShouldBypassGpuPaceQuery(cap, curFps))
-		WaitForGpuPaceSlot(wi.allowReplay ? ComputeGpuPaceDepth(cap, curFps) : 1u, false);
+	else if ((wantInterp ? (wi.allowReplay || m_gpuPaceIssuedSeq > m_gpuPaceCompletedSeq) : m_gpuBoundNoReplay) &&
+	         g_cfg.decoupledTick && !ShouldBypassGpuPaceQuery(cap, curFps))
+		WaitForGpuPaceSlot(wantInterp ? (wi.allowReplay ? ComputeGpuPaceDepth(cap, curFps) : 1u) : 2u, false);
 	LARGE_INTEGER t0{}, t1{}; QueryPerformanceCounter(&t0);
 	const float presCapMs = (m_localEmaPresMs > 0.1f) ? (m_localEmaPresMs + 0.5f) : 2.5f;
 	const float simLeadMs = (std::min)((std::max)(m_localEmaSimLeadMs, 0.25f), (std::max)(0.8f, presCapMs));

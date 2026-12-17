@@ -748,37 +748,7 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 		if (noColorWr && !hasAT) {
 			targetPs = nullptr;
 		} else if (!prepSkip && !hasSpec && ffpStageCnt <= 1u) {
-			auto isDiffOrCur = [](uint32_t a) { return a == D3DTA_DIFFUSE || a == D3DTA_CURRENT; };
-			const uint32_t cop0 = m_tss[0][D3DTSS_COLOROP] & 0xFFu;
-			const uint32_t cA1  = m_tss[0][D3DTSS_COLORARG1] & 0xFFu;
-			const uint32_t cA2  = m_tss[0][D3DTSS_COLORARG2] & 0xFFu;
-			const uint32_t aop0 = m_tss[0][D3DTSS_ALPHAOP] & 0xFFu;
-			const uint32_t aA1  = m_tss[0][D3DTSS_ALPHAARG1] & 0xFFu;
-			const uint32_t aA2  = m_tss[0][D3DTSS_ALPHAARG2] & 0xFFu;
-			const bool proj0    = (m_tss[0][D3DTSS_TEXTURETRANSFORMFLAGS] & D3DTTFF_PROJECTED) != 0u;
-			if (!hasAT && (ffpStageCnt == 0u ||
-			               (!m_boundTex[0] &&
-			                (cop0 == D3DTOP_MODULATE || cop0 == D3DTOP_SELECTARG1) && (cA1 == D3DTA_TEXTURE || isDiffOrCur(cA1)) &&
-			                (aop0 <= 1u || ((aop0 == D3DTOP_MODULATE || aop0 == D3DTOP_SELECTARG1) && (aA1 == D3DTA_TEXTURE || isDiffOrCur(aA1))))))) {
-				if (m_shaders.psFfpColorNoAT) targetPs = m_shaders.psFfpColorNoAT;
-			} else if (ffpStageCnt == 1u && m_boundTex[0] != nullptr && !proj0) {
-				const bool cMod = (cop0 == D3DTOP_MODULATE) &&
-				                  ((cA1 == D3DTA_TEXTURE && isDiffOrCur(cA2)) || (cA2 == D3DTA_TEXTURE && isDiffOrCur(cA1)));
-				const bool aMod = (aop0 == D3DTOP_MODULATE) &&
-				                  ((aA1 == D3DTA_TEXTURE && isDiffOrCur(aA2)) || (aA2 == D3DTA_TEXTURE && isDiffOrCur(aA1)));
-				if (cMod && aMod) {
-					targetPs = hasAT
-						? (m_shaders.psFfpTexModAT   ? m_shaders.psFfpTexModAT   : m_shaders.psFfp)
-						: (m_shaders.psFfpTexModNoAT ? m_shaders.psFfpTexModNoAT : m_shaders.psFfp);
-				} else if (!hasAT) {
-					const bool cTex = (cop0 == D3DTOP_SELECTARG1 && cA1 == D3DTA_TEXTURE) ||
-					                  (cop0 == D3DTOP_SELECTARG2 && cA2 == D3DTA_TEXTURE);
-					const bool aTex = (aop0 == D3DTOP_SELECTARG1 && aA1 == D3DTA_TEXTURE) ||
-					                  (aop0 == D3DTOP_SELECTARG2 && aA2 == D3DTA_TEXTURE);
-					if (cTex && aTex && m_shaders.psFfpTexOnlyNoAT)
-						targetPs = m_shaders.psFfpTexOnlyNoAT;
-				}
-			}
+			targetPs = SelectFastFfpPs(m_shaders, ffpStageCnt, m_boundTex[0] != nullptr, hasAT, m_tss[0]);
 		}
 		if (targetPs != m_boundPs) { if (!prepSkip) m_ctx->PSSetShader(targetPs, nullptr, 0); m_boundPs = targetPs; }
 		if (targetPs != nullptr) {
