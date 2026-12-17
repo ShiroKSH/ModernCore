@@ -9,6 +9,7 @@
 #include "../core/patch.h"
 #include "../core/sentinel.h"
 #include "../core/telemetry.h"
+#include "../sim/renderer_opt.h"
 
 #include <algorithm>
 #include <math.h>
@@ -624,6 +625,7 @@ HRESULT ProxyD3D11Device9::PresentInternal()
 {
 	++m_presentInternalSeq; LARGE_INTEGER tp0{}, tp1{};
 	QueryPerformanceCounter(&tp0); SetSimCpuPhase(kSimPhasePresent);
+	mc::sim::SetRendererOptWidePhase(false);
 	FlushRetainedIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	DrainAsyncUploads(); FlushOffscreenCmdIfDirty(); m_mainColorCopied = false;

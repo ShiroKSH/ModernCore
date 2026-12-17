@@ -609,6 +609,7 @@ void DecoupledLoop::PaceBeforeTimerUpdate()
 	m_targetPeriodQpc = (periodHz > 0u) ? (m_qpcFreq / static_cast<int64_t>(periodHz)) : (m_qpcFreq / 1000LL);
 
 	const int64_t now = QpcNow();
+	SetRendererOptWidePhase(false);
 	const bool    subActive   = IsSubtickEngineActive();
 	const int64_t subSleepQpc = ConsumeSubtickPaceSleepQpc();
 	if (m_lastTickQpc > 0) {
@@ -650,7 +651,6 @@ void DecoupledLoop::PaceBeforeTimerUpdate()
 		return;
 	}
 
-	SetRendererOptWidePhase(false);
 	// Anti-spiral-of-death: clamp catch-up backlog to 1 tick so spikes never trigger 0-sleep Sim bursts that starve Replays.
 	const int64_t maxLag = m_targetPeriodQpc;
 	if (now - m_nextTickQpc > maxLag)
