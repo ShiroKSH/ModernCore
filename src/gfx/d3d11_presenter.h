@@ -12,6 +12,9 @@
 
 namespace mc::gfx {
 
+HRESULT CreateHighPerfD3D11Device(IDXGIFactory1 *factory, UINT flags, ID3D11Device **outDev,
+                                  ID3D11DeviceContext **outCtx, D3D_FEATURE_LEVEL *outFl);
+
 // Dedicated [RenderThread] owning ID3D11DeviceContext, IDXGISwapChain1, and D3D11Executor.
 class D3D11Presenter {
 public:

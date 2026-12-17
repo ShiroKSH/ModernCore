@@ -45,13 +45,9 @@ bool D3D11Presenter::Init(HWND hwnd, UINT width, UINT height)
 		fac5->Release();
 	}
 
-	static constexpr D3D_FEATURE_LEVEL kLevels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
 	D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
 	const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-	HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-	                               kLevels, 2, D3D11_SDK_VERSION, &m_dev, &fl, &m_ctx);
-	if (FAILED(hr))
-		hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, &kLevels[1], 1, D3D11_SDK_VERSION, &m_dev, &fl, &m_ctx);
+	HRESULT hr = CreateHighPerfD3D11Device(m_factory, flags, &m_dev, &m_ctx, &fl);
 	if (FAILED(hr) || !m_dev || !m_ctx) {
 		if (hr == DXGI_ERROR_UNSUPPORTED || hr == E_INVALIDARG || hr == E_NOINTERFACE) {
 			m_unsupportedHw = true;

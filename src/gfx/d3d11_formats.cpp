@@ -2,9 +2,12 @@
 #include "d3d11_formats.h"
 #include "../core/job_system.h"
 
+#include <d3d11.h>
+#include <dxgi1_6.h>
 #include <algorithm>
 #include <emmintrin.h>
 #include <string.h>
+#include <vector>
 
 namespace mc::gfx {
 
@@ -569,6 +572,80 @@ void ConvertFromBgra8(D3DFORMAT dstFmt, const uint8_t *srcBgra, int srcPitch,
 		return;
 	}
 	ConvertRowsFromBgra8(dstFmt, srcBgra, srcPitch, dst, dstPitch, w, 0u, h);
+}
+
+HRESULT CreateHighPerfD3D11Device(IDXGIFactory1 *factory, UINT flags, ID3D11Device **outDev,
+                                  ID3D11DeviceContext **outCtx, D3D_FEATURE_LEVEL *outFl)
+{
+	static constexpr D3D_FEATURE_LEVEL kLevels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+	auto tryCreateOnAdapter = [&](IDXGIAdapter1 *ad) -> HRESULT {
+		HRESULT r = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+		                              nullptr, flags, kLevels, 2, D3D11_SDK_VERSION, outDev, outFl, outCtx);
+		if (FAILED(r)) {
+			r = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+			                      nullptr, flags, &kLevels[1], 1, D3D11_SDK_VERSION, outDev, outFl, outCtx);
+		}
+		return r;
+	};
+
+	HRESULT lastHr = E_FAIL;
+	if (factory) {
+		// 1) Windows 10 1803+: let DXGI 1.6 pick the discrete / high-performance GPU automatically (Optimus / AMD Switchable).
+		IDXGIFactory6 *fac6 = nullptr;
+		if (SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&fac6))) && fac6) {
+			for (UINT idx = 0; ; ++idx) {
+				IDXGIAdapter1 *ad = nullptr;
+				if (fac6->EnumAdapterByGpuPreference(idx, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&ad)) == DXGI_ERROR_NOT_FOUND)
+					break;
+				if (!ad) continue;
+				DXGI_ADAPTER_DESC1 desc{};
+				const bool isSw = SUCCEEDED(ad->GetDesc1(&desc)) &&
+				                  ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0u || desc.VendorId == 0x1414u);
+				if (!isSw) {
+					lastHr = tryCreateOnAdapter(ad);
+					if (SUCCEEDED(lastHr) && *outDev && *outCtx) {
+						ad->Release(); fac6->Release();
+						return lastHr;
+					}
+				}
+				ad->Release();
+			}
+			fac6->Release();
+		}
+
+		// 2) Windows 7 / 8 / pre-1803 fallback: enumerate hardware adapters and prefer discrete GPU / largest dedicated VRAM.
+		struct AdCand { IDXGIAdapter1 *ad; bool discrete; SIZE_T vram; UINT idx; };
+		std::vector<AdCand> cands;
+		for (UINT idx = 0; ; ++idx) {
+			IDXGIAdapter1 *ad = nullptr;
+			if (factory->EnumAdapters1(idx, &ad) == DXGI_ERROR_NOT_FOUND) break;
+			if (!ad) continue;
+			DXGI_ADAPTER_DESC1 desc{};
+			const bool ok = SUCCEEDED(ad->GetDesc1(&desc));
+			const bool isSw = ok && ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0u || desc.VendorId == 0x1414u);
+			if (isSw) { ad->Release(); continue; }
+			const bool isDisc = ok && (desc.VendorId == 0x10DEu || desc.VendorId == 0x1002u) &&
+			                    desc.DedicatedVideoMemory >= (256ull * 1024ull * 1024ull);
+			cands.push_back({ ad, isDisc, ok ? desc.DedicatedVideoMemory : 0u, idx });
+		}
+		std::sort(cands.begin(), cands.end(), [](const AdCand &a, const AdCand &b) {
+			if (a.discrete != b.discrete) return a.discrete > b.discrete;
+			if (a.vram     != b.vram)     return a.vram     > b.vram;
+			return a.idx < b.idx;
+		});
+		bool created = false;
+		for (const auto &c : cands) {
+			if (!created) {
+				lastHr = tryCreateOnAdapter(c.ad);
+				if (SUCCEEDED(lastHr) && *outDev && *outCtx) created = true;
+			}
+			c.ad->Release();
+		}
+		if (created) return lastHr;
+	}
+
+	// 3) Final fallback: default adapter.
+	return tryCreateOnAdapter(nullptr);
 }
 
 } // namespace mc::gfx
