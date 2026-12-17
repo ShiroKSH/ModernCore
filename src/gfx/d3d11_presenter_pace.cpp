@@ -28,7 +28,7 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 {
 	// Pace Replay off Replay GPU time (rGpu), not max(rGpu, SimGpu): a 1.6 ms Sim frame (Hi-Z + CS pack)
 	// runs 10x less often than 0.7 ms Replay frames and must NOT crush Replay into 1-in-flight lockstep!
-	const float rGpu = m_repGpuMs.load(std::memory_order_relaxed);
+	const float rGpu = m_gpuBoundNoReplay ? 0.0f : m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
 	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
 	const bool directBb = m_exec.LastSimDirectBb();
@@ -80,7 +80,7 @@ uint32_t D3D11Presenter::ComputeGpuPaceDepth(uint32_t cap, float fps) const
 void D3D11Presenter::UpdateDynamicMaxFrameLatency(uint32_t cap, float fps)
 {
 	if (!m_dxgiDev) return;
-	const float rGpu = m_repGpuMs.load(std::memory_order_relaxed);
+	const float rGpu = m_gpuBoundNoReplay ? 0.0f : m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
 	const bool hasCef = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
 	const bool directBb = m_exec.LastSimDirectBb();
@@ -129,7 +129,7 @@ bool D3D11Presenter::WaitForGpuPaceSlot(uint32_t maxInFlight, bool yieldOnWork)
 
 	LARGE_INTEGER t0{}, now{};
 	QueryPerformanceCounter(&t0);
-	const float rGpu        = m_repGpuMs.load(std::memory_order_relaxed);
+	const float rGpu        = m_gpuBoundNoReplay ? 0.0f : m_repGpuMs.load(std::memory_order_relaxed);
 	const float effGpu      = (rGpu > 0.0f) ? rGpu : m_lastGpuMs;
 	const bool hasCefGpu    = SentinelEnv().hasAmazing || SentinelEnv().hasArizona;
 	// 35 ms safety cap on slow/unknown GPUs; on fast discrete GPUs (<4 ms, >=4 swap buffers) bound NEW_SIM wait so
@@ -220,9 +220,11 @@ bool D3D11Presenter::ExecuteDecoupledReplay(bool sleepIfIdle)
 			LARGE_INTEGER due{}; due.QuadPart = -wait100ns;
 			SetWaitableTimer(m_paceTimer, &due, 0, nullptr, nullptr, FALSE);
 			HANDLE hs[2] = { m_evWake, m_paceTimer };
-			if (WaitForMultipleObjects(2, hs, FALSE, 16) == WAIT_OBJECT_0 ||
-			    m_hasPendingWork.load(std::memory_order_acquire) || m_stop.load(std::memory_order_acquire))
+			if (WaitForMultipleObjects(2, hs, FALSE, 8) == WAIT_OBJECT_0 ||
+			    m_hasPendingWork.load(std::memory_order_acquire) || m_stop.load(std::memory_order_acquire)) {
+				m_presPaceDelayMs *= 0.5f;
 				return false;
+			}
 		}
 	}
 	// Adaptive GPU pipeline depth: 1-in-flight when GPU-bound (cuts queue lag 50% at 1440p/AO), 3-4 on >=1000-2000 FPS GPUs.

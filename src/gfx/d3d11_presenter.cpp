@@ -659,12 +659,12 @@ void D3D11Presenter::PresentBackbuffer(ID3D11ShaderResourceView *colorSrv, bool 
 	float presMs = 0.0f;
 	int64_t endQpc = 0;
 	const HRESULT hr = PresentSwapChain(flags, fromReplay && (noTear == 0), true, presMs, endQpc);
-	if (curCap != 0u) {
+	if (curCap != 0u || !IsHybridGpu() || m_isExclusiveFs.load(std::memory_order_relaxed)) {
 		m_presPaceDelayMs = 0.0f;
 	} else if (fromReplay && noTear == 0) {
-		if (presMs > 0.65f)
-			m_presPaceDelayMs = (std::min)(15.0f, m_presPaceDelayMs + (std::min)(2.0f, (presMs - 0.40f) * 0.45f));
-		else if (presMs < 0.22f && m_presPaceDelayMs > 0.0f)
+		if (presMs > 0.85f)
+			m_presPaceDelayMs = (std::min)(4.0f, m_presPaceDelayMs + (std::min)(1.0f, (presMs - 0.55f) * 0.35f));
+		else if (presMs < 0.28f && m_presPaceDelayMs > 0.0f)
 			m_presPaceDelayMs = (m_presPaceDelayMs > 0.20f) ? (m_presPaceDelayMs * 0.85f - 0.05f) : 0.0f;
 	}
 	m_localEmaPresMs = (m_localEmaPresMs <= 0.0f) ? presMs : (m_localEmaPresMs * 0.9f + presMs * 0.1f);

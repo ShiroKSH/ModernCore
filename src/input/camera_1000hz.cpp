@@ -299,6 +299,7 @@ bool Camera1000Hz::Install()
 	static constexpr uint8_t kExpPsMouse[5] = { 0xE8, 0xB4, 0x7A, 0x20, 0x00 };
 	uint8_t curPs[5]{};
 	m_vanillaDInputMouse = SafeReadBytes(reinterpret_cast<const void *>(0x53F417u), curPs, 5) && memcmp(curPs, kExpPsMouse, 5) == 0;
+	m_verifiedRawParityX = m_vanillaDInputMouse; m_verifiedRawParityY = m_vanillaDInputMouse; m_rawParityYSign = m_vanillaDInputMouse ? 1 : 0;
 	static constexpr uint8_t kExpPadUpd[6] = { 0x83, 0xEC, 0x18, 0x55, 0x8B, 0xE9 };
 	const bool okPad = PatchTrampoline(gta::kPadUpdateMouse, 6, kExpPadUpd, reinterpret_cast<void *>(&hkPadUpdateMouse), reinterpret_cast<void **>(&g_origPadUpdateMouse));
 	m_cacheGen.fetch_add(1u, std::memory_order_release);
@@ -425,7 +426,7 @@ void Camera1000Hz::OnPadUpdateMouse()
 		const bool finXY = isfinite(ms->x) && isfinite(ms->y);
 		const int32_t mx = finXY ? static_cast<int32_t>(lroundf(ms->x)) : 0, my = finXY ? static_cast<int32_t>(lroundf(ms->y)) : 0;
 		const bool exactInt = finXY && (fabsf(ms->x - static_cast<float>(mx)) < 1e-3f) && (fabsf(ms->y - static_cast<float>(my)) < 1e-3f);
-		if (!m_vanillaDInputMouse && finXY) {
+		if (finXY) {
 			if (abs(rawDx) >= 2) {
 				if (exactInt && abs(mx - rawDx) <= 2) { if (m_rawParityXStreak < 255u && ++m_rawParityXStreak >= 6u) m_verifiedRawParityX = true; }
 				else if (!exactInt || abs(mx - rawDx) > 8) { m_rawParityXStreak = 0u; m_verifiedRawParityX = false; }
@@ -435,13 +436,11 @@ void Camera1000Hz::OnPadUpdateMouse()
 				if (ds != 0) { if (m_rawParityYSign != ds) { m_rawParityYSign = ds; m_rawParityYStreak = 1u; m_verifiedRawParityY = false; } else if (m_rawParityYStreak < 255u && ++m_rawParityYStreak >= 4u) m_verifiedRawParityY = true; }
 				else if (!exactInt || (m_rawParityYSign != 0 && abs(m_rawParityYSign * my - rawDy) > 8)) { m_rawParityYStreak = 0u; m_verifiedRawParityY = false; }
 			}
-		} else if (m_rawParityYSign == 0 && exactInt && abs(rawDy) >= 2 && abs(my) >= 2) {
-			m_rawParityYSign = (abs(my - rawDy) <= 2) ? 1 : ((abs(my + rawDy) <= 2) ? -1 : 0);
 		}
 		const int8_t ySgn = (m_rawParityYSign != 0) ? m_rawParityYSign : (m_vanillaDInputMouse ? 1 : 0);
 		const int32_t myN = ySgn * my;
-		const bool okX = (m_vanillaDInputMouse || m_verifiedRawParityX) && finXY && abs(mx - rawDx) <= 8 && (rawDx == 0 || mx == 0 || ((mx > 0) == (rawDx > 0)));
-		const bool okY = (m_vanillaDInputMouse || m_verifiedRawParityY) && (ySgn != 0) && finXY && abs(myN - rawDy) <= 8 && (rawDy == 0 || myN == 0 || ((myN > 0) == (rawDy > 0)));
+		const bool okX = m_verifiedRawParityX && finXY && abs(mx - rawDx) <= 8 && (rawDx == 0 || mx == 0 || ((mx > 0) == (rawDx > 0)));
+		const bool okY = m_verifiedRawParityY && (ySgn != 0) && finXY && abs(myN - rawDy) <= 8 && (rawDy == 0 || myN == 0 || ((myN > 0) == (rawDy > 0)));
 		const int32_t stepX = okX ? mx : rawDx, stepY = okY ? myN : rawDy;
 		m_tickRawDx += curRawX - m_prevRawX; m_tickRawDy += curRawY - m_prevRawY; m_tickConsumedDx += stepX; m_tickConsumedDy += stepY; m_baseRawX += stepX; m_baseRawY += stepY;
 		m_tickBaseLagX = curRawX - m_baseRawX; m_tickBaseLagY = curRawY - m_baseRawY; m_tickBaseFb |= (!okX || !okY);

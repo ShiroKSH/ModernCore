@@ -40,7 +40,6 @@ struct VsToPs {
 	float4 tex3 : TEXCOORD3;
 	float  fog  : TEXCOORD8;
 };
-struct VsToPsMsaa { float4 pos : SV_POSITION; float4 col0 : COLOR0; float4 col1 : COLOR1; sample float4 tex0 : TEXCOORD0; sample float4 tex1 : TEXCOORD1; float4 tex2 : TEXCOORD2; float4 tex3 : TEXCOORD3; float fog : TEXCOORD8; };
 
 struct GpuLight {
 	float4 posType;   // xyz=pos, w=type (1=POINT,2=SPOT,3=DIR)
@@ -349,7 +348,6 @@ struct VsToPs {
 	float4 tex3 : TEXCOORD3;
 	float  fog  : TEXCOORD8;
 };
-struct VsToPsMsaa { float4 pos : SV_POSITION; float4 col0 : COLOR0; float4 col1 : COLOR1; sample float4 tex0 : TEXCOORD0; sample float4 tex1 : TEXCOORD1; float4 tex2 : TEXCOORD2; float4 tex3 : TEXCOORD3; float fog : TEXCOORD8; };
 
 cbuffer FfpPsCB : register(b0) {
 	float4 psFogColor;       // rgb = fog color
@@ -587,14 +585,14 @@ float4 PsFfpTexModAT(VsToPs inp) : SV_TARGET
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;
 }
-float4 PsFfpTexModATMsaa(VsToPsMsaa inp) : SV_TARGET
+float4 PsFfpTexModATMsaa(VsToPs inp, uint sid : SV_SampleIndex) : SV_TARGET
 {
-	VsToPs t = { inp.pos, inp.col0, inp.col1, inp.tex0, inp.tex1, inp.tex2, inp.tex3, inp.fog };
+	VsToPs t = inp; t.tex0 = EvaluateAttributeAtSample(inp.tex0, sid);
 	return PsFfpTexModAT(t);
 }
-float4 PsFfpATMsaa(VsToPsMsaa inp) : SV_TARGET
+float4 PsFfpATMsaa(VsToPs inp, uint sid : SV_SampleIndex) : SV_TARGET
 {
-	VsToPs t = { inp.pos, inp.col0, inp.col1, inp.tex0, inp.tex1, inp.tex2, inp.tex3, inp.fog };
+	VsToPs t = inp; t.tex0 = EvaluateAttributeAtSample(inp.tex0, sid); t.tex1 = EvaluateAttributeAtSample(inp.tex1, sid);
 	return PsFfp(t);
 }
 

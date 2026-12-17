@@ -291,12 +291,14 @@ private:
 		}
 		if (!m_gpuBoundNoReplay) {
 			if (m_replayExecForSim == 0u && curFps > 1.0f && curFps < static_cast<float>(effCfgSimHz) * 0.94f) {
-				if (++m_noReplaySimStreak >= 12u) { m_gpuBoundNoReplay = true; m_gpuRecoverStreak = 0u; }
+				if (++m_noReplaySimStreak >= 12u) { m_gpuBoundNoReplay = true; m_gpuRecoverStreak = 0u; m_repGpuMs.store(0.0f, std::memory_order_relaxed); }
 			} else { m_noReplaySimStreak = 0u; }
 		} else {
 			const float simBudgetMs = 1000.0f / static_cast<float>(effCfgSimHz);
-			const bool gpuFast = (m_lastGpuMs > 0.0f && m_lastGpuMs < simBudgetMs * 0.85f);
-			const bool fpsUp   = (curFps >= static_cast<float>(effCfgSimHz) * 0.98f);
+			const float rtFrameMs   = m_emaSimExecMs.load(std::memory_order_relaxed) + m_localEmaPresMs;
+			const bool  rtHeadroom  = (rtFrameMs > 0.0f && rtFrameMs < simBudgetMs * 0.78f);
+			const bool  gpuFast     = rtHeadroom && (m_lastGpuMs > 0.0f && m_lastGpuMs < simBudgetMs * 0.78f);
+			const bool  fpsUp       = (curFps >= static_cast<float>(effCfgSimHz) * 0.98f) && (rtFrameMs <= 0.0f || rtFrameMs < simBudgetMs * 0.88f);
 			if (gpuFast || fpsUp) {
 				if (++m_gpuRecoverStreak >= 12u) { m_gpuBoundNoReplay = false; m_noReplaySimStreak = 0u; m_gpuRecoverStreak = 0u; }
 			} else { m_gpuRecoverStreak = 0u; }

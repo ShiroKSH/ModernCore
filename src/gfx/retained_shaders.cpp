@@ -76,7 +76,6 @@ StructuredBuffer<GpuMotionDelta> g_motions     : register(t7);
 SamplerState                     g_smpLinear   : register(s0);
 
 struct VsOut { float4 pos : SV_POSITION; float4 color : COLOR0; float2 uv0 : TEXCOORD0; float fog : TEXCOORD1; nointerpolation uint texSlice : TEXCOORD2; nointerpolation uint flags : TEXCOORD3; nointerpolation float alphaRef : TEXCOORD4; float4 envTc : TEXCOORD5; float3 specCol : TEXCOORD6; };
-struct VsOutMsaa { float4 pos : SV_POSITION; float4 color : COLOR0; sample float2 uv0 : TEXCOORD0; float fog : TEXCOORD1; nointerpolation uint texSlice : TEXCOORD2; nointerpolation uint flags : TEXCOORD3; nointerpolation float alphaRef : TEXCOORD4; float4 envTc : TEXCOORD5; float3 specCol : TEXCOORD6; };
 
 float4 UnpackRgba8(uint p)
 {
@@ -258,7 +257,6 @@ struct VsOutOpaque {
 };
 
 struct VsOutCutout { float4 pos : SV_POSITION; float4 color : COLOR0; float3 uvFog : TEXCOORD0; nointerpolation uint texSlice : TEXCOORD2; nointerpolation float alphaRef : TEXCOORD3; };
-struct VsOutCutoutMsaa { float4 pos : SV_POSITION; float4 color : COLOR0; sample float3 uvFog : TEXCOORD0; nointerpolation uint texSlice : TEXCOORD2; nointerpolation float alphaRef : TEXCOORD3; };
 
 VsOutOpaque VsRetainedMergedOpaque(MergedVsIn inp)
 {
@@ -333,9 +331,9 @@ float4 FinishPsOpaque(VsOut inp, float4 tex)
 
 float4 PsRetainedArray(VsOut inp) : SV_TARGET { return FinishPs(inp, (inp.flags & 1u) ? g_texArray.Sample(g_smpLinear, float3(inp.uv0, (float)inp.texSlice)) : float4(1, 1, 1, 1)); }
 float4 PsRetainedSingle(VsOut inp) : SV_TARGET { return FinishPs(inp, (inp.flags & 1u) ? g_texSingle.Sample(g_smpLinear, inp.uv0) : float4(1, 1, 1, 1)); }
-float4 FinishPsMsaa(VsOutMsaa inp, float4 tex) { float4 col = (inp.flags & 1u) ? (tex * inp.color) : inp.color; if ((inp.flags & 8u) && col.a <= inp.alphaRef) discard; if (inp.flags & 16u) col.rgb = lerp(fogColor.rgb, col.rgb, saturate(inp.fog)); col.rgb = saturate(col.rgb) * motionParams.yzw; return col; }
-float4 PsRetainedArrayMsaa(VsOutMsaa inp) : SV_TARGET { return FinishPsMsaa(inp, (inp.flags & 1u) ? g_texArray.Sample(g_smpLinear, float3(inp.uv0, (float)inp.texSlice)) : float4(1, 1, 1, 1)); }
-float4 PsRetainedSingleMsaa(VsOutMsaa inp) : SV_TARGET { return FinishPsMsaa(inp, (inp.flags & 1u) ? g_texSingle.Sample(g_smpLinear, inp.uv0) : float4(1, 1, 1, 1)); }
+float4 FinishPsMsaa(VsOut inp, float4 tex) { float4 col = (inp.flags & 1u) ? (tex * inp.color) : inp.color; if ((inp.flags & 8u) && col.a <= inp.alphaRef) discard; if (inp.flags & 16u) col.rgb = lerp(fogColor.rgb, col.rgb, saturate(inp.fog)); col.rgb = saturate(col.rgb) * motionParams.yzw; return col; }
+float4 PsRetainedArrayMsaa(VsOut inp, uint sid : SV_SampleIndex) : SV_TARGET { float2 uv = EvaluateAttributeAtSample(inp.uv0, sid); return FinishPsMsaa(inp, (inp.flags & 1u) ? g_texArray.Sample(g_smpLinear, float3(uv, (float)inp.texSlice)) : float4(1, 1, 1, 1)); }
+float4 PsRetainedSingleMsaa(VsOut inp, uint sid : SV_SampleIndex) : SV_TARGET { float2 uv = EvaluateAttributeAtSample(inp.uv0, sid); return FinishPsMsaa(inp, (inp.flags & 1u) ? g_texSingle.Sample(g_smpLinear, uv) : float4(1, 1, 1, 1)); }
 
 [earlydepthstencil]
 float4 PsRetainedArrayOpaque(VsOut inp) : SV_TARGET
@@ -360,9 +358,10 @@ float4 PsRetainedArrayMergedCutout(VsOutCutout inp) : SV_TARGET
 	col.rgb = saturate(lerp(fogColor.rgb, col.rgb, inp.uvFog.z)) * motionParams.yzw;
 	return col;
 }
-float4 PsRetainedArrayMergedCutoutMsaa(VsOutCutoutMsaa inp) : SV_TARGET
+float4 PsRetainedArrayMergedCutoutMsaa(VsOutCutout inp, uint sid : SV_SampleIndex) : SV_TARGET
 {
-	float4 col = g_texArray.Sample(g_smpLinear, float3(inp.uvFog.xy, (float)inp.texSlice)) * inp.color;
+	float2 uv = EvaluateAttributeAtSample(inp.uvFog, sid).xy;
+	float4 col = g_texArray.Sample(g_smpLinear, float3(uv, (float)inp.texSlice)) * inp.color;
 	if (inp.alphaRef >= 0.0f && col.a <= inp.alphaRef) discard;
 	col.rgb = saturate(lerp(fogColor.rgb, col.rgb, inp.uvFog.z)) * motionParams.yzw;
 	return col;
