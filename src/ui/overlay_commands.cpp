@@ -18,7 +18,7 @@ void SendMcCommandList()
 {
 	char line[256]{};
 	if (g_cfg.language != 0u) {
-		SendSampChatInfo("{FF6EC7}=== ModernCore 1.1 Commands {CCCCCC}(tg @softik_inquisitor) {FF6EC7}===");
+		SendSampChatInfo("{FF6EC7}=== ModernCore 1.2 Commands {CCCCCC}(tg @softik_inquisitor) {FF6EC7}===");
 		_snprintf_s(line, sizeof(line), _TRUNCATE, "{FF6EC7}%s {CCCCCC}- open settings menu | {FF6EC7}/mc hud {CCCCCC}- toggle HUD | {FF6EC7}/mc lang {FFFFFF}[ru|en|zh] {CCCCCC}| {FF6EC7}/mc reset", g_cfg.hudToggleKeyName);
 		SendSampChatInfo(line);
 		SendSampChatInfo("{FF6EC7}/mc fps {FFFFFF}<0|10-10000> {CCCCCC}- FPS limit (0 = unlimited)");
@@ -27,9 +27,9 @@ void SendMcCommandList()
 		SendSampChatInfo("{FF6EC7}/mc ao {FFFFFF}<0|1|2> {CCCCCC}- Ambient Occlusion HBAO+ (0=off, 1=med, 2=high)");
 		SendSampChatInfo("{FF6EC7}/mc cam {FFFFFF}[0|1] {CCCCCC}- 0ms RawInput camera + GPU motion interp | {FF6EC7}/mc fse {FFFFFF}[0|1] {CCCCCC}- Exclusive Fullscreen");
 		SendSampChatInfo("{FF6EC7}/mc debug {FFFFFF}[sec] [note] {CCCCCC}- deep debug + upload to server (e.g. /mc debug 30)");
-		SendSampChatInfo("{FF6EC7}=== ModernCore 1.1 Commands {CCCCCC}(tg @softik_inquisitor) {FF6EC7}===");
+		SendSampChatInfo("{FF6EC7}=== ModernCore 1.2 Commands {CCCCCC}(tg @softik_inquisitor) {FF6EC7}===");
 	} else {
-		SendSampChatInfo("{FF6EC7}=== Команды ModernCore 1.1 {CCCCCC}(tg @softik_inquisitor) {FF6EC7}===");
+		SendSampChatInfo("{FF6EC7}=== Команды ModernCore 1.2 {CCCCCC}(tg @softik_inquisitor) {FF6EC7}===");
 		_snprintf_s(line, sizeof(line), _TRUNCATE, "{FF6EC7}%s {CCCCCC}- меню настроек | {FF6EC7}/mc hud {CCCCCC}- скрыть/показать HUD | {FF6EC7}/mc lang {FFFFFF}[ru|en|zh] {CCCCCC}| {FF6EC7}/mc reset", g_cfg.hudToggleKeyName);
 		SendSampChatInfo(line);
 		SendSampChatInfo("{FF6EC7}/mc fps {FFFFFF}<0|10-10000> {CCCCCC}- лимит FPS (0 = без лимита)");
@@ -38,7 +38,7 @@ void SendMcCommandList()
 		SendSampChatInfo("{FF6EC7}/mc ao {FFFFFF}<0|1|2> {CCCCCC}- Ambient Occlusion HBAO+ (0=выкл, 1=средний, 2=высокий)");
 		SendSampChatInfo("{FF6EC7}/mc cam {FFFFFF}[0|1] {CCCCCC}- 0ms камера + GPU интерполяция | {FF6EC7}/mc fse {FFFFFF}[0|1] {CCCCCC}- Exclusive Fullscreen");
 		SendSampChatInfo("{FF6EC7}/mc debug {FFFFFF}[сек] [описание] {CCCCCC}- полный дебаг + отправка на сервер (напр. /mc debug 30)");
-		SendSampChatInfo("{FF6EC7}=== Команды ModernCore 1.1 {CCCCCC}(tg @softik_inquisitor) {FF6EC7}===");
+		SendSampChatInfo("{FF6EC7}=== Команды ModernCore 1.2 {CCCCCC}(tg @softik_inquisitor) {FF6EC7}===");
 	}
 }
 

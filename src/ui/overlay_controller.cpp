@@ -825,7 +825,7 @@ void TickOverlayController()
 					g_welcomeSent = true;
 					char wmsg[256]{};
 					_snprintf_s(wmsg, sizeof(wmsg), _TRUNCATE,
-					            "{FF6EC7}<ModernCore 1.1> {FFFFFF}by {FF6EC7}Softik Inquisitor {FFFFFF}loaded! %s | /mc | tg: @softik_inquisitor",
+					            "{FF6EC7}<ModernCore 1.2> {FFFFFF}by {FF6EC7}Softik Inquisitor {FFFFFF}loaded! %s | /mc | tg: @softik_inquisitor",
 					            g_cfg.hudToggleKeyName);
 					SendSampChatInfo(wmsg);
 				}
