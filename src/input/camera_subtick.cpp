@@ -571,10 +571,10 @@ void Camera1000Hz::PublishSubtickCamera(int64_t subtickPeriodQpc, bool preRender
 	next.nonMouseDRoll  = WrapPiSub(actualDRoll + uPrev * prevNmR);
 	next.pitchClampDir  = pitClampDir;
 	next.pivotZ         = p.pivotZ;
+	InterpolateCameraTarget(prev.mode, prev.prevTargetPos, prev.currTargetPos, uPrev, next.prevTargetPos);
 	const float uPrevLoc = (std::clamp)(uPrev, -0.25f, 0.98f);
 	for (int i = 0; i < 3; ++i) {
 		next.currTargetPos[i] = p.targetPos[i];
-		next.prevTargetPos[i] = prev.currTargetPos[i] + uPrev    * (prev.prevTargetPos[i] - prev.currTargetPos[i]);
 		next.localOffCurr[i]  = p.localOff[i];
 		next.localOffPrev[i]  = prev.localOffCurr[i]  + uPrevLoc * (prev.localOffPrev[i]  - prev.localOffCurr[i]);
 	}
@@ -738,11 +738,10 @@ void Camera1000Hz::FinalizeSubtickHandoff(Snapshot &next, uint64_t frameId, int6
 		next.nonMouseDPitch = Fin0(((sWall && m_subLast.pitchClampDir != 0) || next.pitchClampDir != 0) ? 0.0f : (sActP - sPredP - gSP + uSub * Fin0(m_subLast.nonMouseDPitch)));
 		next.nonMouseDRoll  = WrapPiSub(WrapPiSub(next.currRoll - m_subLast.currRoll) + uSub * Fin0(m_subLast.nonMouseDRoll));
 		if (sWall) next.pitchClampDir = (sPredP > 0.0f) ? 1 : -1;
+		InterpolateCameraTarget(m_subLast.mode, m_subLast.prevTargetPos, m_subLast.currTargetPos, uSub, next.prevTargetPos);
 		const float uSubLoc = (std::clamp)(uSub, -0.25f, 0.98f);
-		for (int i = 0; i < 3; ++i) {
-			next.prevTargetPos[i] = m_subLast.currTargetPos[i] + uSub    * (m_subLast.prevTargetPos[i] - m_subLast.currTargetPos[i]);
+		for (int i = 0; i < 3; ++i)
 			next.localOffPrev[i]  = m_subLast.localOffCurr[i]  + uSubLoc * (m_subLast.localOffPrev[i]  - m_subLast.localOffCurr[i]);
-		}
 		if (fabsf(sPredP) > 1e-5f) {
 			const float cp = cosf(sPredP), sp = sinf(sPredP);
 			const float lz = next.localOffPrev[2] - next.pivotZ;

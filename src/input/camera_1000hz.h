@@ -18,6 +18,15 @@ inline float MapSmoothAlpha(float rawA)
 	return 1.0f + kMaxExtrap * (1.0f - expf(-ex / kMaxExtrap));
 }
 
+// Vehicle motion stops at the current pose on late frames. Use the same limit for
+// the camera target and its next handoff, independently of aim and orbit smoothing.
+inline void InterpolateCameraTarget(int16_t mode, const float prev[3], const float curr[3], float u, float out[3])
+{
+	if (u < 0.0f && (mode == 3 || mode == 18 || mode == 22)) u = 0.0f;
+	for (int i = 0; i < 3; ++i)
+		out[i] = curr[i] + (prev[i] - curr[i]) * u;
+}
+
 // Exact double-precision camera world position from a D3D9 View matrix: camPos = -t * R^-1 (Cramer's rule).
 // Never assumes R is orthonormal (R^T == R^-1): even 1e-4 float32 drift in RwMatrixInvert (cLen=0.9999)
 // causes 0.50-0.72m position jumps at 3500m from origin when using -t * R^T!

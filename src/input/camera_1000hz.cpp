@@ -616,11 +616,10 @@ void Camera1000Hz::PublishSimView(const D3DMATRIX &simView, const D3DMATRIX &sim
 
 	if (next.hasTarget) {
 		if (!next.snapped && m_prevSnap.hasTarget) {
+			InterpolateCameraTarget(m_prevSnap.mode, m_prevSnap.prevTargetPos, m_prevSnap.currTargetPos, uPrev, next.prevTargetPos);
 			const float uPrevLoc = (std::clamp)(uPrev, -0.25f, 0.98f);
-			for (int i = 0; i < 3; ++i) {
-				next.prevTargetPos[i] = m_prevSnap.currTargetPos[i] + uPrev    * (m_prevSnap.prevTargetPos[i] - m_prevSnap.currTargetPos[i]);
+			for (int i = 0; i < 3; ++i)
 				next.localOffPrev[i]  = m_prevSnap.localOffCurr[i]  + uPrevLoc * (m_prevSnap.localOffPrev[i]  - m_prevSnap.localOffCurr[i]);
-			}
 		} else {
 			memcpy(next.prevTargetPos, next.currTargetPos, sizeof(next.prevTargetPos));
 			memcpy(next.localOffPrev,  next.localOffCurr,  sizeof(next.localOffPrev));
@@ -911,10 +910,11 @@ bool Camera1000Hz::BuildLiveView(D3DMATRIX &outView, float &outSubTickAlpha, flo
 
 	float pos[3], dbgTgt[3]{}, dbgLoc[3]{}, dbgOrbitDP = 0.0f;
 	if (s.hasTarget && !s.isFirstPerson) {
-		const float uT = useSub ? uCam : u, uLoc = (std::clamp)(uT, -0.25f, 1.0f);
+		const float uLoc = (std::clamp)(uCam, -0.25f, 1.0f);
 		const float *cTgt = useSub ? sub.currTargetPos : s.currTargetPos, *pTgt = useSub ? sub.prevTargetPos : s.prevTargetPos;
 		const float *cLoc = useSub ? sub.localOffCurr  : s.localOffCurr,  *pLoc = useSub ? sub.localOffPrev  : s.localOffPrev;
-		const float tgt[3] = { cTgt[0] + (pTgt[0] - cTgt[0]) * uT, cTgt[1] + (pTgt[1] - cTgt[1]) * uT, cTgt[2] + (pTgt[2] - cTgt[2]) * uT };
+		float tgt[3];
+		InterpolateCameraTarget(useSub ? sub.mode : s.mode, pTgt, cTgt, uCam, tgt);
 		float loc[3] = { cLoc[0] + (pLoc[0] - cLoc[0]) * uLoc, cLoc[1] + (pLoc[1] - cLoc[1]) * uLoc, cLoc[2] + (pLoc[2] - cLoc[2]) * uLoc };
 		// Apply live vertical pitch orbit (sub.localOff already reflects sub.currPitch).
 		const float orbitDPitch = effLiveDPitch;
