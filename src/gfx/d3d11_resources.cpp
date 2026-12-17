@@ -529,7 +529,11 @@ HRESULT STDMETHODCALLTYPE D11Surface9::LockRect(D3DLOCKED_RECT *pLockedRect, CON
 	                                           static_cast<uint32_t>(pRect->bottom) == m_desc.Height);
 	const bool isDiscard          = ((Flags & D3DLOCK_DISCARD) != 0) && isFullRect;
 	const bool wasEmpty           = m_cpuBuf.empty();
-	const bool needEvictedRestore = wasEmpty && m_uploadedOnce && !isDiscard;
+	const bool isBcFmt            = IsBlockCompressedD3D9Format(m_desc.Format);
+	const bool singleLvlRgba      = !isBcFmt && m_desc.Pool == D3DPOOL_MANAGED &&
+	                                m_desc.Format == D3DFMT_A8R8G8B8 && (!m_ownerTex || m_ownerTex->Levels() <= 1u);
+	const bool needEvictedRestore = wasEmpty && m_uploadedOnce && !isDiscard &&
+	                                (!isFullRect || isReadOnly || singleLvlRgba);
 	const bool willReadback       = (m_isMainBB || m_gpuWritten || needEvictedRestore) && m_dev && m_tex;
 	if ((!isReadOnly || willReadback) && HasInflightUploads() && m_dev)
 		m_dev->DrainStaticTexUploads();

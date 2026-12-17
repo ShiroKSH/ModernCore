@@ -459,15 +459,26 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetFrontBufferData(UINT, IDirect3DS
 {
 	if (!dst || !m_mainColor) return D3DERR_INVALIDCALL;
 	auto *d = static_cast<D11Surface9 *>(dst);
-	if (d->Desc().Pool != D3DPOOL_SYSTEMMEM) return D3DERR_INVALIDCALL;
+	if (d->Desc().Pool != D3DPOOL_SYSTEMMEM && d->Desc().Pool != D3DPOOL_SCRATCH) return D3DERR_INVALIDCALL;
 	ApiLockGuard lock(&m_apiLock);
 	if (!ReadbackSurfaceToCpu(m_mainColor, "GetFrontBuf", true)) return E_FAIL;
 	d->EnsureCpuBuf();
-	const uint32_t h = (std::min)(m_mainColor->Desc().Height, d->Desc().Height);
-	const uint32_t row = (std::min)(static_cast<uint32_t>(m_mainColor->CpuPitch()), static_cast<uint32_t>(d->CpuPitch()));
-	for (uint32_t y = 0; y < h; ++y)
-		memcpy(d->CpuBuf().data() + static_cast<size_t>(y) * d->CpuPitch(),
-		       m_mainColor->CpuBuf().data() + static_cast<size_t>(y) * m_mainColor->CpuPitch(), row);
+	uint32_t dstOffX = 0u, dstOffY = 0u;
+	if (m_hwnd && (d->Desc().Width > m_mainColor->Desc().Width || d->Desc().Height > m_mainColor->Desc().Height)) {
+		POINT pt{ 0, 0 };
+		if (ClientToScreen(m_hwnd, &pt) && pt.x >= 0 && pt.y >= 0) {
+			if (static_cast<uint32_t>(pt.x) < d->Desc().Width)  dstOffX = static_cast<uint32_t>(pt.x);
+			if (static_cast<uint32_t>(pt.y) < d->Desc().Height) dstOffY = static_cast<uint32_t>(pt.y);
+		}
+	}
+	const uint32_t copyW = (std::min)(m_mainColor->Desc().Width, d->Desc().Width - dstOffX);
+	const uint32_t copyH = (std::min)(m_mainColor->Desc().Height, d->Desc().Height - dstOffY);
+	const uint32_t row   = (std::min)(copyW * 4u, static_cast<uint32_t>(m_mainColor->CpuPitch()));
+	const uint32_t dstRowCap = static_cast<uint32_t>(d->CpuPitch()) - (std::min)(dstOffX * 4u, static_cast<uint32_t>(d->CpuPitch()));
+	const uint32_t copyRow = (std::min)(row, dstRowCap);
+	for (uint32_t y = 0; y < copyH; ++y)
+		memcpy(d->CpuBuf().data() + static_cast<size_t>(dstOffY + y) * d->CpuPitch() + static_cast<size_t>(dstOffX) * 4u,
+		       m_mainColor->CpuBuf().data() + static_cast<size_t>(y) * m_mainColor->CpuPitch(), copyRow);
 	d->ClearGpuWritten();
 	return D3D_OK;
 }
