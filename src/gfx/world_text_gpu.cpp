@@ -425,20 +425,33 @@ const WorldTextGpuRenderer::GlyphInfo &WorldTextGpuRenderer::GetOrRasterizeGlyph
 	}
 
 	HFONT fbFont = nullptr;
-	if (ch > 0x7Fu && _wcsicmp(m_fontFace, L"Arial") != 0) {
+	bool missingInFont = false;
+	if (ch > 0x7Fu) {
 		WORD gIdx = 0u;
 		if (GetGlyphIndicesW(hdc, &ch, 1, &gIdx, GGI_MARK_NONEXISTING_GLYPHS) == 1u && gIdx == 0xFFFFu) {
-			fbFont = CreateFontW(m_fontPx, 0, 0, 0, static_cast<int>(m_fontWeight), m_fontItalic ? TRUE : FALSE, FALSE, FALSE,
-			                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, m_fontQuality,
-			                     DEFAULT_PITCH | FF_SWISS, L"Arial");
-			if (fbFont) SelectObject(hdc, fbFont);
+			missingInFont = true;
+			if (_wcsicmp(m_fontFace, L"Arial") != 0) {
+				fbFont = CreateFontW(m_fontPx, 0, 0, 0, static_cast<int>(m_fontWeight), m_fontItalic ? TRUE : FALSE, FALSE, FALSE,
+				                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, m_fontQuality,
+				                     DEFAULT_PITCH | FF_SWISS, L"Arial");
+				if (fbFont) {
+					SelectObject(hdc, fbFont);
+					WORD fbIdx = 0u;
+					if (GetGlyphIndicesW(hdc, &ch, 1, &fbIdx, GGI_MARK_NONEXISTING_GLYPHS) == 1u && fbIdx != 0xFFFFu)
+						missingInFont = false;
+				}
+			}
 		}
 	}
 
 	static constexpr MAT2 kIdentMat2 = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
 	GLYPHMETRICS gm{};
 	ABC abc{};
-	if (GetGlyphOutlineW(hdc, ch, GGO_METRICS, &gm, 0u, nullptr, &kIdentMat2) != GDI_ERROR && gm.gmCellIncX > 0) {
+	if (missingInFont) {
+		// GDI font linking (e.g. CJK ideographs linked from Arial -> SimSun/YaHei): GetGlyphOutlineW does NOT font-link!
+		SIZE sz{};
+		g.advance = GetTextExtentPoint32W(hdc, &ch, 1, &sz) ? static_cast<float>(sz.cx) : static_cast<float>(m_fontPx);
+	} else if (GetGlyphOutlineW(hdc, ch, GGO_METRICS, &gm, 0u, nullptr, &kIdentMat2) != GDI_ERROR && gm.gmCellIncX > 0) {
 		g.advance = static_cast<float>(gm.gmCellIncX);
 	} else if (GetCharABCWidthsW(hdc, ch, ch, &abc)) {
 		g.advance = static_cast<float>(abc.abcA + static_cast<int>(abc.abcB) + abc.abcC);
@@ -605,7 +618,7 @@ void WorldTextGpuRenderer::AppendAnchorInstances(const WorldTextAnchor &a)
 	}
 
 	wchar_t wbuf[168]{};
-	const int wlen = MultiByteToWideChar(1251, 0, a.text, -1, wbuf, 167);
+	const int wlen = MultiByteToWideChar(CP_ACP, 0, a.text, -1, wbuf, 167);
 	if (wlen <= 1) return;
 	const int nChars = wlen - 1;
 
