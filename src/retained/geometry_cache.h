@@ -18,6 +18,8 @@ struct CachedSubmesh {
 	bool     hasVertexAlpha = false;
 };
 
+enum class PrelightMode : uint8_t { Standard, DayNight, Live };
+
 struct CachedGeometry {
 	const rw::RpGeometry      *geomKey          = nullptr;
 	uint32_t                   baseVertex       = 0;
@@ -34,7 +36,7 @@ struct CachedGeometry {
 	uint8_t                    relockStreak     = 0;
 	bool                       isDynamicBypass  = false;
 	bool                       hasDayNight      = false;
-	bool                       isDnLivePrelit   = false;
+	PrelightMode               prelightMode     = PrelightMode::Standard;
 	bool                       hasNormals       = false;
 	std::vector<CachedSubmesh> submeshes;
 };
@@ -44,7 +46,7 @@ class GeometryCache {
 public:
 	GeometryCache();
 
-	const CachedGeometry *PeekCached(const rw::RpGeometry *geom, uint64_t curFid);
+	const CachedGeometry *PeekCached(const rw::RpGeometry *geom, uint64_t curFid, bool allowDayNight);
 	const CachedGeometry *GetOrExtract(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpGeometry *geom, bool allowDayNight = true);
 	void                  Evict(const rw::RpGeometry *geom);
 	void                  Clear();

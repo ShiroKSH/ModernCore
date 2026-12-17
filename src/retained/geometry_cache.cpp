@@ -16,6 +16,19 @@ namespace mc::retained {
 
 namespace {
 
+PrelightMode GetPrelightMode(const rw::RpGeometry *geom, bool allowDayNight)
+{
+	if (!allowDayNight) return PrelightMode::Standard;
+	if (!mc::sim::IsBuildingDnExternalMod()) return PrelightMode::DayNight;
+	return geom->preLitLum ? PrelightMode::Live : PrelightMode::Standard;
+}
+
+bool CanReuse(const CachedGeometry &cg, const rw::RpGeometry *geom, uint64_t curFid, PrelightMode mode)
+{
+	return !cg.isDynamicBypass && cg.meshSerial == geom->mesh->serialNum &&
+	       cg.prelightMode == mode && (mode != PrelightMode::Live || curFid < cg.lastPrelitCheckFid + 4u);
+}
+
 uint32_t PackSnorm10(float x, float y, float z)
 {
 	auto enc = [](float v) -> uint32_t {
@@ -367,15 +380,13 @@ void GeometryCache::Evict(const rw::RpGeometry *geom)
 	--m_count;
 }
 
-const CachedGeometry *GeometryCache::PeekCached(const rw::RpGeometry *geom, uint64_t curFid)
+const CachedGeometry *GeometryCache::PeekCached(const rw::RpGeometry *geom, uint64_t curFid, bool allowDayNight)
 {
 	if (!geom || !geom->mesh || geom->lockedSinceLastInst != 0) return nullptr;
 	Slot *const s = FindSlot(geom);
 	if (!s) return nullptr;
 	CachedGeometry &cg = m_entries[s->entryIdx];
-	if (cg.isDynamicBypass || cg.meshSerial != geom->mesh->serialNum ||
-	    (cg.hasDayNight && mc::sim::IsBuildingDnExternalMod()) ||
-	    (cg.isDnLivePrelit && curFid >= cg.lastPrelitCheckFid + 4u)) return nullptr;
+	if (!CanReuse(cg, geom, curFid, GetPrelightMode(geom, allowDayNight))) return nullptr;
 	cg.lastUsedFid = curFid;
 	m_lastCurFid   = curFid;
 	return &cg;
@@ -390,7 +401,7 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 
 	const uint64_t curFid = dev->CurrentFrameId();
 	m_lastCurFid = curFid;
-	const bool dnExtMod = mc::sim::IsBuildingDnExternalMod();
+	const PrelightMode mode = GetPrelightMode(geom, allowDayNight);
 	const rw::RpMeshHeader *mh = geom->mesh;
 	Slot *const fastSlot = FindSlot(geom);
 	if (fastSlot) {
@@ -406,9 +417,7 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 				return nullptr;
 			cg.isDynamicBypass = false;
 			cg.relockStreak    = 0u;
-		} else if (cg.meshSerial == mh->serialNum && geom->lockedSinceLastInst == 0 &&
-		           !(cg.hasDayNight && dnExtMod) &&
-		           !(cg.isDnLivePrelit && curFid >= cg.lastPrelitCheckFid + 4u)) {
+		} else if (geom->lockedSinceLastInst == 0 && CanReuse(cg, geom, curFid, mode)) {
 			cg.lastUsedFid = curFid;
 			return &cg;
 		}
@@ -425,7 +434,7 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 		int32_t off = 0;
 		s_extraOff = (SafeReadBytes(reinterpret_cast<const void *>(gta::kExtraVertColPluginOff), &off, 4) && off > 0) ? off : 0;
 	}
-	if (allowDayNight && !dnExtMod && s_extraOff > 0) {
+	if (mode == PrelightMode::DayNight && s_extraOff > 0) {
 		const auto *ext = reinterpret_cast<const rw::CDNGeomExtension *>(
 			reinterpret_cast<const uint8_t *>(geom) + s_extraOff);
 		if (ext->dayColTable && ext->nightColTable) {
@@ -456,9 +465,11 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 		const uint32_t lockBits = static_cast<uint32_t>(geom->lockedSinceLastInst);
 		const bool sameTopo = (cg.vertCount == nVerts && cg.numMeshes == mh->numMeshes &&
 		                       cg.totalRawIdx == mh->totalIndicesInMesh);
-		if (sameTopo) {
+		// A day-only fallback can have the same colors as preLitLum but requires a different refresh policy.
+		const bool sameMode = cg.prelightMode == mode;
+		if (sameMode && sameTopo) {
 			// GPU shader interpolates dayCols/nightCols directly: ignore redundant CPU prelight-only locks!
-			if (!dnExtMod && cg.hasDayNight && lockBits != 0u && (lockBits & ~0x08u) == 0u) {
+			if (cg.hasDayNight && lockBits != 0u && (lockBits & ~0x08u) == 0u) {
 				cg.meshSerial  = mh->serialNum;
 				cg.lastUsedFid = curFid;
 				return &cg;
@@ -466,14 +477,14 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 			// Fast sample hash: RpGeometryUnlock bumps mesh->serialNum even when vertices/colors/UVs didn't change!
 			curHash = ComputeFastGeomHash(geom->morphTarget[0].verts, dayCols, nightCols, geom->texCoords[0], nVerts);
 			haveCurHash = true;
-			if (!(cg.hasDayNight && dnExtMod) && curHash == cg.dataHash) {
+			if (curHash == cg.dataHash) {
 				cg.meshSerial         = mh->serialNum;
 				cg.lastPrelitCheckFid = curFid;
 				cg.lastUsedFid        = curFid;
 				return &cg;
 			}
 			// In-place Mega-VB vertex refresh when external 0x5D6850 lighting mod (e.g. GameTweaker World Ambient) updates preLitLum.
-			if (cg.isDnLivePrelit && curHash != cg.dataHash) {
+			if (mode == PrelightMode::Live) {
 				m_scratchVerts.resize(nVerts);
 				VertexPackCtx vctxInPlace{
 					geom->morphTarget[0].verts,
@@ -493,9 +504,11 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 				}
 			}
 		}
-		prevStreak = (cg.lastRelockFid != 0u && curFid <= cg.lastRelockFid + 2u)
-			? static_cast<uint8_t>((cg.relockStreak < 255u) ? (cg.relockStreak + 1u) : 255u) : 1u;
-		prevRelockFid = curFid;
+		if (sameMode) {
+			prevStreak = (cg.lastRelockFid != 0u && curFid <= cg.lastRelockFid + 2u)
+				? static_cast<uint8_t>((cg.relockStreak < 255u) ? (cg.relockStreak + 1u) : 255u) : 1u;
+			prevRelockFid = curFid;
+		}
 		// Flush pending draws referencing the old Mega-VB/IB span before retiring it.
 		FlushLeafCaptureBatch();
 		if (prevStreak >= 3u) {
@@ -574,7 +587,7 @@ const CachedGeometry *GeometryCache::GetOrExtract(mc::gfx::ProxyD3D11Device9 *de
 	entry.numMeshes     = mh->numMeshes;
 	entry.relockStreak  = prevStreak;
 	entry.hasDayNight        = (dayCols != nullptr && nightCols != nullptr);
-	entry.isDnLivePrelit     = (allowDayNight && dnExtMod && geom->preLitLum != nullptr);
+	entry.prelightMode       = mode;
 	entry.lastPrelitCheckFid = curFid;
 	entry.hasNormals         = (vctx.normals != nullptr);
 	entry.submeshes.resize(mh->numMeshes);

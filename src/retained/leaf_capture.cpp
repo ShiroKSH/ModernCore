@@ -536,7 +536,7 @@ bool TryCaptureSeh(rw::RpAtomic *atomic, uint32_t flags, bool isDn, bool isBuild
 	if (g_sehFaults == 0 && reinterpret_cast<uintptr_t>(atomic) >= 0x10000u &&
 	    reinterpret_cast<uintptr_t>(atomic->geometry) >= 0x10000u &&
 	    reinterpret_cast<uintptr_t>(atomic->object.object.parent) >= 0x10000u) {
-		if (const CachedGeometry *cg = g_geomCache->PeekCached(atomic->geometry, g_dev->CurrentFrameId()))
+		if (const CachedGeometry *cg = g_geomCache->PeekCached(atomic->geometry, g_dev->CurrentFrameId(), isDn))
 			return TryCaptureBuildingAtomic(atomic, flags, isDn, isBuildingPipe, isCarPipe, isMatFxPipe, cg);
 	}
 	__try {
@@ -769,7 +769,7 @@ int32_t __cdecl hkD3D9AtomicAllInOneNode(void *self, const rw::RxPipelineNodePar
 			// (e.g. Arizona core.asi+0x72DB0) with vanilla ricb/lcb/rcb is 100% safe for RetainedGpu after 1st draw.
 			const bool icbSafe = isGtaCb(icb) || (atomic && (atomic->repEntry != nullptr || (atomic->geometry && atomic->geometry->repEntry != nullptr)));
 			if (!g_dev->HasCustomShadersBound() && icbSafe && isGtaCb(ricb) && isGtaCb(lcb)) {
-				if (rcb == gta::kBuildingDnRenderCB && g_origBuildingDnCb) { matched = true; isDn = true; isBld = true; }
+				if (rcb == gta::kBuildingDnRenderCB && g_origBuildingDnCb) { matched = true; isDn = ResolveBuildingAtomicIsDnSeh(atomic); isBld = true; }
 				else if (rcb == gta::kBuildingRenderCB && g_origBuildingCb) { matched = true; isBld = true; }
 				else if (rcb == gta::kCarEnvMapRenderCB && g_cfg.retainedDynamic && g_origCarEnvMapCb &&
 				         !ShouldRouteCurCarToPassthrough(g_dev->CurrentFrameId(), reinterpret_cast<uintptr_t>(&hkCarEnvMapRenderCB), atomic)) { matched = true; isCar = true; }
