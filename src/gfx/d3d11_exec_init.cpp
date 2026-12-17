@@ -421,8 +421,8 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 		const bool persp = !isRhw && isPersp3d(scanProj);
 		if (persp) sawMain3d = true;
 		const bool zOff  = !scanZEnable || (!scanZWrite && scanZFunc == D3DCMP_ALWAYS);
-		const bool rhw2d = isRhw && !scanStencilEn && scanRadarMode == 0u && (zOff || (flatRhw2d && !(scanZEnable && scanZWrite && scanZFunc == D3DCMP_ALWAYS)));
-		if (rhw2d || (zOff && !scanStencilEn && !persp && scanRadarMode == 0u)) { if (msaa2dCand == UINT32_MAX) msaa2dCand = cOff; }
+		const bool rhw2d = isRhw && !scanStencilEn && scanRadarMode != 1u && (zOff || (flatRhw2d && !(scanZEnable && scanZWrite && scanZFunc == D3DCMP_ALWAYS)));
+		if (rhw2d || (zOff && !scanStencilEn && !persp && scanRadarMode != 1u)) { if (msaa2dCand == UINT32_MAX) msaa2dCand = cOff; }
 		else resetMsaa2d(cOff);
 	};
 
@@ -595,7 +595,7 @@ D3D11Executor::MainTargetInfo D3D11Executor::AnalyzeMainTarget(const FrameCmdBuf
 			const LONG dh = c.hasDstRect ? (c.dstRect.bottom - c.dstRect.top) : static_cast<LONG>(c.dstH);
 			const bool isScaled = (sw != dw || sh != dh || c.forceBlit != 0u);
 			bool fm = (mainColorRes != nullptr && c.srcTex == mainColorRes);
-			if (fm || (mainColorRes && c.dstTex == mainColorRes)) resetMsaa2d(cmdOff);
+			if (mainColorRes && c.dstTex == mainColorRes) resetMsaa2d(cmdOff);
 			if (fm && info.has3dAoWorld) aoWorldLocked = true;
 			for (uint32_t j = 0; j < scanStretchCnt; ++j) {
 				auto &prev = scanStretches[j];

@@ -494,17 +494,19 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			}
 			if (!isReplay && !keepReplay) {
 				if (c.srcTex) NoteDeadStretchSrvRead(c.srcTex);
-				if (ShouldSkipDeadSimStretch(mtInfo, cmdOff, c.dstTex)) break;
+				if (ShouldSkipDeadSimStretch(mtInfo, cmdOff, c.dstTex)) { if (dumping) DebugDumpLine("  StretchRect [DEAD_SKIP] src=%ux%u -> dst=%ux%u", c.srcW, c.srcH, c.dstW, c.dstH); break; }
 			}
 			SwitchGpuProfBucket(GpuProfBucket::Off);
-			ID3D11Texture2D *const srcTex = (directToBb && c.srcTex == mainColorRes) ? overrideMainTex : c.srcTex;
+			const bool srcIsMsaa2d = msaa2dActive && mainColorRes && c.srcTex == mainColorRes && m_msaa2dTex && m_msaa2dSrv;
+			ID3D11Texture2D *const srcTex = srcIsMsaa2d ? m_msaa2dTex : ((directToBb && c.srcTex == mainColorRes) ? overrideMainTex : c.srcTex);
+			const UINT srcSubres = srcIsMsaa2d ? 0u : c.srcSubres;
 			if (!srcTex || !c.dstTex) break;
 			const LONG sw = c.hasSrcRect ? (c.srcRect.right - c.srcRect.left) : static_cast<LONG>(c.srcW), sh = c.hasSrcRect ? (c.srcRect.bottom - c.srcRect.top) : static_cast<LONG>(c.srcH);
 			const LONG dw = c.hasDstRect ? (c.dstRect.right - c.dstRect.left) : static_cast<LONG>(c.dstW), dh = c.hasDstRect ? (c.dstRect.bottom - c.dstRect.top) : static_cast<LONG>(c.dstH);
 			if (dumping)
 				DebugDumpLine("  StretchRect src=%ux%u(%ldx%ld) -> dst=%ux%u(%ldx%ld) lin=%u scaled=%d", c.srcW, c.srcH, sw, sh, c.dstW, c.dstH, dw, dh, static_cast<unsigned>(c.linearFilter), (sw != dw || sh != dh) ? 1 : 0);
 			bool handledMsaa = false;
-			if (srcTex == mainColorRes) {
+			if (!srcIsMsaa2d && srcTex == mainColorRes) {
 				D3D11_TEXTURE2D_DESC sd{}, dd{}; srcTex->GetDesc(&sd); c.dstTex->GetDesc(&dd);
 				if (sd.SampleDesc.Count > 1u && dd.SampleDesc.Count == 1u) {
 					handledMsaa = true;
@@ -517,13 +519,13 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			}
 			if (handledMsaa) break;
 			if (sw != dw || sh != dh || c.forceBlit) {
-				if (directToBb && c.srcTex == mainColorRes && overrideMainTex && !mainCopiedToSrc) { m_ctx->CopyResource(c.srcTex, overrideMainTex); mainCopiedToSrc = true; }
-				ExecuteScaledStretch(c);
+				if (srcIsMsaa2d) { CmdStretchRect cc = c; cc.srcTex = m_msaa2dTex; cc.srcSrv = m_msaa2dSrv; cc.srcSubres = 0u; ExecuteScaledStretch(cc); }
+				else { if (directToBb && c.srcTex == mainColorRes && overrideMainTex && !mainCopiedToSrc) { m_ctx->CopyResource(c.srcTex, overrideMainTex); mainCopiedToSrc = true; } ExecuteScaledStretch(c); }
 			} else if (!c.hasSrcRect && !c.hasDstRect) {
-				m_ctx->CopySubresourceRegion(c.dstTex, c.dstSubres, 0, 0, 0, srcTex, c.srcSubres, nullptr);
+				m_ctx->CopySubresourceRegion(c.dstTex, c.dstSubres, 0, 0, 0, srcTex, srcSubres, nullptr);
 			} else {
 				D3D11_BOX box{ static_cast<UINT>(c.srcRect.left), static_cast<UINT>(c.srcRect.top), 0, static_cast<UINT>(c.srcRect.right), static_cast<UINT>(c.srcRect.bottom), 1 };
-				m_ctx->CopySubresourceRegion(c.dstTex, c.dstSubres, c.hasDstRect ? static_cast<UINT>(c.dstRect.left) : 0u, c.hasDstRect ? static_cast<UINT>(c.dstRect.top) : 0u, 0, srcTex, c.srcSubres, c.hasSrcRect ? &box : nullptr);
+				m_ctx->CopySubresourceRegion(c.dstTex, c.dstSubres, c.hasDstRect ? static_cast<UINT>(c.dstRect.left) : 0u, c.hasDstRect ? static_cast<UINT>(c.dstRect.top) : 0u, 0, srcTex, srcSubres, c.hasSrcRect ? &box : nullptr);
 			}
 			if (c.dstTex == mainColorRes) mainCopiedToSrc = false;
 			if (!isReplay && !keepReplay && mtInfo.smallOffReuseOk) {

@@ -548,7 +548,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::Reset(D3DPRESENT_PARAMETERS *pPP)
 
 HRESULT ProxyD3D11Device9::ResetInternal(D3DPRESENT_PARAMETERS *pPP)
 {
-	if (m_presenter.IsDeviceRemoved()) return D3DERR_DEVICELOST;
+	if (m_presenter.IsDeviceRemoved()) { if (m_curCmd) m_curCmd->Reset(static_cast<uint32_t>(m_frameId.fetch_add(1u, std::memory_order_relaxed) + 1u)); return D3DERR_DEVICELOST; }
 	++m_resetInternalSeq; if (m_retainedResetFn) m_retainedResetFn();
 	ApiLockGuard lock(&m_apiLock);
 	DrainAsyncUploads(); FlushOffscreenCmdIfDirty(); m_mainColorCopied = false;
@@ -655,7 +655,7 @@ HRESULT ProxyD3D11Device9::PresentInternal()
 	FlushRetainedIfPending(); FlushRwDirtyStatesIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	DrainAsyncUploads(); FlushOffscreenCmdIfDirty(); m_mainColorCopied = false;
-	if (m_presenter.IsDeviceRemoved()) return D3DERR_DEVICELOST;
+	if (m_presenter.IsDeviceRemoved()) { if (m_curCmd) m_curCmd->Reset(static_cast<uint32_t>(m_frameId.fetch_add(1u, std::memory_order_relaxed) + 1u)); return D3DERR_DEVICELOST; }
 	m_presenter.SyncExclusiveFullscreenMain(false);
 
 	const bool minimized = (m_hwnd && IsIconic(m_hwnd) != FALSE);
