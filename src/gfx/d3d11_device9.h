@@ -162,6 +162,8 @@ public:
 	void DeferTrimCpuBuf(D11Surface9 *surf, uint32_t bytes);
 	void FlushPendingCpuTrims(uint64_t minAgeFrames);
 	ID3D11RenderTargetView *CreateLevelRtv(ID3D11Texture2D *tex, D3DFORMAT fmt, UINT mip);
+	ID3D11DepthStencilView *CreateLevelDsv(ID3D11Texture2D *tex, D3DFORMAT fmt, UINT mip, bool readOnly = false);
+	UINT ResolveMsaaSampleCount(D3DMULTISAMPLE_TYPE msType, DWORD msQual, DXGI_FORMAT fmt1, DXGI_FORMAT fmt2 = DXGI_FORMAT_UNKNOWN) const;
 	void RecordUploadBuffer(D11VertexBuffer9 *owner, ID3D11Buffer *buf, uint32_t off,
 	                        const void *data, uint32_t size, bool isDyn, bool discard);
 	void RecordUploadBuffer(D11IndexBuffer9 *owner, ID3D11Buffer *buf, uint32_t off,
@@ -418,7 +420,7 @@ private:
 	void RestoreDisplayModeIfNeeded();
 	void EmitTargets();
 	D11Surface9 *ResolveEffectiveDsv();
-	D11Surface9 *GetOrCreateScratchDsv(UINT w, UINT h);
+	D11Surface9 *GetOrCreateScratchDsv(UINT w, UINT h, UINT sampleCount = 1u);
 	void ClearScratchDsvPool();
 	void FlushRetainedIfPending();
 	void FlushRetainedIfTransparent();

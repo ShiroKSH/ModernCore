@@ -140,10 +140,16 @@ D11Surface9::D11Surface9(ProxyD3D11Device9 *dev, IUnknown *ownerContainer, ID3D1
 	  m_subresource(subresource), m_desc(desc), m_needsCpuConv(needsCpuConv),
 	  m_isMainBB(isMainBB), m_isMainDS(isMainDS)
 {
-	if (m_tex) m_tex->AddRef();
+	if (m_tex) {
+		m_tex->AddRef();
+		D3D11_TEXTURE2D_DESC td{}; m_tex->GetDesc(&td);
+		m_sampleCount = (td.SampleDesc.Count > 1u) ? td.SampleDesc.Count : 1u;
+	}
 	if (m_rtv) m_rtv->AddRef();
 	if (m_dsv) m_dsv->AddRef();
 	if (m_srv) m_srv->AddRef();
+	if (m_dsv && m_srv && m_tex && m_dev)
+		m_roDsv = m_dev->CreateLevelDsv(m_tex, m_desc.Format, m_subresource, true);
 	if (!m_owner && !m_isMainBB && !m_isMainDS && m_dev)
 		m_dev->AddRef();
 }
@@ -167,10 +173,12 @@ D11Surface9::~D11Surface9()
 			m_dev->DeferRelease(m_srv);
 			m_dev->DeferRelease(m_tex);
 		}
+		m_dev->DeferRelease(m_roDsv);
 		m_dev->DeferRelease(m_dsv);
 		m_dev->DeferRelease(m_rtv);
 	} else {
 		if (m_srv) m_srv->Release();
+		if (m_roDsv) m_roDsv->Release();
 		if (m_dsv) m_dsv->Release();
 		if (m_rtv) m_rtv->Release();
 		if (m_tex) m_tex->Release();
@@ -255,6 +263,7 @@ void D11Surface9::UpdateMainTargets(ID3D11Texture2D *tex, ID3D11RenderTargetView
 
 	if (m_dev) {
 		m_dev->DeferRelease(m_srv);
+		m_dev->DeferRelease(m_roDsv);
 		m_dev->DeferRelease(m_dsv);
 		m_dev->DeferRelease(m_rtv);
 		m_dev->DeferRelease(m_tex);
@@ -262,7 +271,11 @@ void D11Surface9::UpdateMainTargets(ID3D11Texture2D *tex, ID3D11RenderTargetView
 	m_tex = tex;
 	m_rtv = rtv;
 	m_dsv = dsv;
+	m_roDsv = nullptr;
 	m_srv = srv;
+	m_sampleCount = 1u;
+	if (m_tex) { D3D11_TEXTURE2D_DESC td{}; m_tex->GetDesc(&td); if (td.SampleDesc.Count > 1u) m_sampleCount = td.SampleDesc.Count; }
+	if (m_dsv && m_srv && m_tex && m_dev) m_roDsv = m_dev->CreateLevelDsv(m_tex, m_desc.Format, m_subresource, true);
 	m_desc.Width              = w;
 	m_desc.Height             = h;
 	m_desc.MultiSampleType    = msaaType;
@@ -737,6 +750,7 @@ D11Texture9::D11Texture9(ProxyD3D11Device9 *dev, ID3D11Texture2D *tex, ID3D11Sha
 	if (m_srv) m_srv->AddRef();
 	if (m_srvMip0) m_srvMip0->AddRef();
 
+	m_isDepth = ((usage & D3DUSAGE_DEPTHSTENCIL) != 0) || GetFormatInfo(fmt, false).isDepth;
 	m_surfs.resize(levels, nullptr);
 	for (UINT lvl = 0; lvl < levels; ++lvl) {
 		D3DSURFACE_DESC sd{};
@@ -748,13 +762,17 @@ D11Texture9::D11Texture9(ProxyD3D11Device9 *dev, ID3D11Texture2D *tex, ID3D11Sha
 		sd.Height = (std::max)(1u, h >> lvl);
 
 		ID3D11RenderTargetView *rtv = nullptr;
+		ID3D11DepthStencilView *dsv = nullptr;
 		if ((usage & D3DUSAGE_RENDERTARGET) && m_dev && m_tex)
 			rtv = m_dev->CreateLevelRtv(m_tex, fmt, lvl);
+		else if (m_isDepth && m_dev && m_tex)
+			dsv = m_dev->CreateLevelDsv(m_tex, fmt, lvl, false);
 
 		auto *s = new D11Surface9(m_dev, static_cast<IDirect3DTexture9 *>(this), m_tex,
-		                          rtv, nullptr, m_srv, lvl, sd, needsCpuConv);
+		                          rtv, dsv, m_srv, lvl, sd, needsCpuConv);
 		s->SetOwnerTex(this);
 		if (rtv) rtv->Release();
+		if (dsv) dsv->Release();
 		m_surfs[lvl] = s;
 	}
 }

@@ -179,6 +179,7 @@ struct CmdGenerateMips {
 struct CmdSetTargets {
 	ID3D11RenderTargetView   *rtv;
 	ID3D11DepthStencilView   *dsv;
+	ID3D11DepthStencilView   *roDsv;
 	ID3D11ShaderResourceView *dsSrv;
 	uint32_t                  rtW, rtH;
 };
@@ -234,6 +235,7 @@ struct CmdSetTexture {
 	uint32_t                  stage;
 	ID3D11ShaderResourceView *srv;
 	ID3D11Resource           *res;
+	uint8_t                   isDepth;
 };
 
 struct CmdSetTransform {
@@ -513,7 +515,7 @@ private:
 	ID3D11DepthStencilState *GetDepthStencilState();
 	ID3D11RasterizerState   *GetRasterizerState();
 	ID3D11SamplerState      *GetSamplerState(uint32_t stage);
-	ID3D11Buffer            *GetImmutableMetaCb(uint32_t a, uint32_t b, uint32_t c);
+	ID3D11Buffer            *GetImmutableMetaCb(uint32_t a, uint32_t b, uint32_t c, uint32_t d = 0u);
 	void                     BindCustomVsReproj(bool isReplay, bool forRhw = false, uint32_t primCount = 0u);
 	void                     UploadVsReprojCb(ID3D11DeviceContext *ctx, ID3D11Buffer *dstCb, const D3DMATRIX &simView, const D3DMATRIX &simProj,
 	                                          const D3DMATRIX &liveView, float projScale, const D3DMATRIX *motionMat, uint32_t *outMaps);
@@ -720,6 +722,9 @@ private:
 	ID3D11RasterizerState    *m_boundRs         = nullptr;
 	ID3D11SamplerState       *m_boundSmp[8]     = {};
 	ID3D11ShaderResourceView *m_boundTex[8]     = {};
+	uint8_t                   m_texIsDepth[8]   = {};
+	ID3D11DepthStencilView   *m_curRoDsv        = nullptr;
+	bool                      m_dsvBoundRo      = false;
 	ID3D11Buffer             *m_boundVbs[4]     = {};
 	UINT                      m_boundVbStr[4]   = {};
 	UINT                      m_boundVbOff[4]   = {};
@@ -729,7 +734,8 @@ private:
 	uint32_t                  m_boundUb4Mask = 0xFFFFFFFFu, m_cachedIlUb4Mask = 0u;
 	uint32_t                  m_boundVsBool     = 0xFFFFFFFFu;
 	uint32_t                  m_boundPsBool     = 0xFFFFFFFFu;
-	uint32_t                  m_boundPsAtState  = 0xFFFFFFFFu;
+	uint32_t                  m_boundPsAtState   = 0xFFFFFFFFu;
+	uint32_t                  m_boundPsDepthMask = 0xFFFFFFFFu;
 	bool                      m_boundVsMetaCb   = false;
 	bool                      m_boundPsMetaCb   = false;
 	ID3D11Buffer             *m_boundVsMetaObj  = nullptr;

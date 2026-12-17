@@ -932,38 +932,34 @@ D11Surface9 *ProxyD3D11Device9::ResolveEffectiveDsv()
 {
 	if (!m_curDS) return nullptr;
 	if (!m_curRT) return m_curDS;
-	const UINT rw = m_curRT->Desc().Width, rh = m_curRT->Desc().Height;
-	const UINT dw = m_curDS->Desc().Width, dh = m_curDS->Desc().Height;
-	if (dw == rw && dh == rh) return m_curDS;
+	const UINT rw = m_curRT->Desc().Width, rh = m_curRT->Desc().Height, rs = m_curRT->SampleCount();
+	const UINT dw = m_curDS->Desc().Width, dh = m_curDS->Desc().Height, ds = m_curDS->SampleCount();
+	if (dw == rw && dh == rh && ds == rs) return m_curDS;
 	if (dw < rw || dh < rh) return nullptr;
-	// D3D9 allows binding a smaller offscreen RT (e.g. 496x94 Amazing license plates or 640x360 blur)
-	// while a larger main DSV remains bound; D3D11 unbinds ALL render targets on RTV/DSV size mismatch!
-	return GetOrCreateScratchDsv(rw, rh);
+	// D3D9 allows binding a smaller or 1x offscreen RT while a larger/MSAA main DSV remains bound;
+	// D3D11 silently unbinds ALL targets on RTV/DSV size or SampleDesc.Count mismatch!
+	return GetOrCreateScratchDsv(rw, rh, rs);
 }
 
-D11Surface9 *ProxyD3D11Device9::GetOrCreateScratchDsv(UINT w, UINT h)
+D11Surface9 *ProxyD3D11Device9::GetOrCreateScratchDsv(UINT w, UINT h, UINT sampleCount)
 {
 	if (w == 0 || h == 0) return nullptr;
+	if (sampleCount < 1u) sampleCount = 1u;
 	for (size_t i = 0; i < m_scratchDsvCount; ++i) {
-		if (m_scratchDsvPool[i] && m_scratchDsvPool[i]->Desc().Width == w && m_scratchDsvPool[i]->Desc().Height == h)
+		if (m_scratchDsvPool[i] && m_scratchDsvPool[i]->Desc().Width == w &&
+		    m_scratchDsvPool[i]->Desc().Height == h && m_scratchDsvPool[i]->SampleCount() == sampleCount)
 			return m_scratchDsvPool[i];
 	}
 	ID3D11Device *dev = m_presenter.Device();
 	if (!dev) return nullptr;
 	const bool virtGpu = m_presenter.IsVirtualGpu();
-	D3D11_TEXTURE2D_DESC dd{};
-	dd.Width      = w;
-	dd.Height     = h;
-	dd.MipLevels  = 1;
-	dd.ArraySize  = 1;
-	dd.Format     = virtGpu ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_D24_UNORM_S8_UINT;
-	dd.SampleDesc = { 1, 0 };
-	dd.Usage      = D3D11_USAGE_DEFAULT;
-	dd.BindFlags  = D3D11_BIND_DEPTH_STENCIL;
-	ID3D11Texture2D *dTex = nullptr;
-	ID3D11DepthStencilView *dDsv = nullptr;
+	const DXGI_FORMAT fmt = virtGpu ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_D24_UNORM_S8_UINT;
+	D3D11_TEXTURE2D_DESC dd{ w, h, 1u, 1u, fmt, { sampleCount, 0u }, D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL, 0u, 0u };
+	ID3D11Texture2D *dTex = nullptr; ID3D11DepthStencilView *dDsv = nullptr;
 	if (FAILED(dev->CreateTexture2D(&dd, nullptr, &dTex)) || !dTex) return nullptr;
-	if (FAILED(dev->CreateDepthStencilView(dTex, nullptr, &dDsv)) || !dDsv) { dTex->Release(); return nullptr; }
+	D3D11_DEPTH_STENCIL_VIEW_DESC dsvd{}; dsvd.Format = fmt;
+	dsvd.ViewDimension = (sampleCount > 1u) ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
+	if (FAILED(dev->CreateDepthStencilView(dTex, &dsvd, &dDsv)) || !dDsv) { dTex->Release(); return nullptr; }
 	D3DSURFACE_DESC sd{};
 	sd.Format = D3DFMT_D24S8; sd.Type = D3DRTYPE_SURFACE; sd.Usage = D3DUSAGE_DEPTHSTENCIL;
 	sd.Pool = D3DPOOL_DEFAULT; sd.Width = w; sd.Height = h;

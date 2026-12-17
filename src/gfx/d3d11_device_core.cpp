@@ -122,23 +122,7 @@ bool ProxyD3D11Device9::CreateMainTargets(UINT w, UINT h)
 	const DXGI_FORMAT dFmt = virtGpu ? (needDsSrv ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_D32_FLOAT)
 	                                 : DXGI_FORMAT_R32G8X24_TYPELESS;
 
-	UINT msaaCount = 1u;
-	if (m_pp.MultiSampleType != D3DMULTISAMPLE_NONE) {
-		UINT req = 1u;
-		if (m_pp.MultiSampleType == D3DMULTISAMPLE_NONMASKABLE)
-			req = (m_pp.MultiSampleQuality >= 2u) ? 8u : ((m_pp.MultiSampleQuality == 1u) ? 4u : 2u);
-		else if (m_pp.MultiSampleType >= D3DMULTISAMPLE_2_SAMPLES)
-			req = static_cast<UINT>(m_pp.MultiSampleType);
-		const UINT startCand = (req >= 8u) ? 8u : ((req >= 4u) ? 4u : ((req >= 2u) ? 2u : 1u));
-		for (UINT cand = startCand; cand >= 2u; cand >>= 1u) {
-			UINT qC = 0u, qD = 0u;
-			if (SUCCEEDED(dev->CheckMultisampleQualityLevels(DXGI_FORMAT_B8G8R8A8_UNORM, cand, &qC)) && qC > 0u &&
-			    SUCCEEDED(dev->CheckMultisampleQualityLevels(dFmt, cand, &qD)) && qD > 0u) {
-				msaaCount = cand;
-				break;
-			}
-		}
-	}
+	const UINT msaaCount = ResolveMsaaSampleCount(m_pp.MultiSampleType, m_pp.MultiSampleQuality, DXGI_FORMAT_B8G8R8A8_UNORM, dFmt);
 	const bool isMsaa = (msaaCount > 1u);
 
 	D3D11_TEXTURE2D_DESC cd{ w, h, 1u, 1u, DXGI_FORMAT_B8G8R8A8_UNORM, { msaaCount, 0u }, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0u, 0u };
@@ -221,6 +205,7 @@ void ProxyD3D11Device9::EmitTargets()
 	CmdSetTargets st{};
 	st.rtv   = m_curRT ? m_curRT->Rtv() : nullptr;
 	st.dsv   = effDs ? effDs->Dsv() : nullptr;
+	st.roDsv = effDs ? effDs->RoDsv() : nullptr;
 	st.dsSrv = effDs ? effDs->Srv() : nullptr;
 	st.rtW   = m_curRT ? m_curRT->Desc().Width  : m_pp.BackBufferWidth;
 	st.rtH   = m_curRT ? m_curRT->Desc().Height : m_pp.BackBufferHeight;
@@ -385,6 +370,43 @@ ID3D11RenderTargetView *ProxyD3D11Device9::CreateLevelRtv(ID3D11Texture2D *tex, 
 	ID3D11RenderTargetView *rtv = nullptr;
 	dev->CreateRenderTargetView(tex, &d, &rtv);
 	return rtv;
+}
+
+UINT ProxyD3D11Device9::ResolveMsaaSampleCount(D3DMULTISAMPLE_TYPE msType, DWORD msQual, DXGI_FORMAT fmt1, DXGI_FORMAT fmt2) const
+{
+	ID3D11Device *dev = m_presenter.Device();
+	if (!dev || msType == D3DMULTISAMPLE_NONE) return 1u;
+	UINT req = 1u;
+	if (msType == D3DMULTISAMPLE_NONMASKABLE) req = (msQual >= 2u) ? 8u : ((msQual == 1u) ? 4u : 2u);
+	else if (msType >= D3DMULTISAMPLE_2_SAMPLES) req = static_cast<UINT>(msType);
+	const UINT startCand = (req >= 8u) ? 8u : ((req >= 4u) ? 4u : ((req >= 2u) ? 2u : 1u));
+	for (UINT cand = startCand; cand >= 2u; cand >>= 1u) {
+		UINT q1 = 0u, q2 = 1u;
+		if (SUCCEEDED(dev->CheckMultisampleQualityLevels(fmt1, cand, &q1)) && q1 > 0u &&
+		    (fmt2 == DXGI_FORMAT_UNKNOWN || (SUCCEEDED(dev->CheckMultisampleQualityLevels(fmt2, cand, &q2)) && q2 > 0u)))
+			return cand;
+	}
+	return 1u;
+}
+
+ID3D11DepthStencilView *ProxyD3D11Device9::CreateLevelDsv(ID3D11Texture2D *tex, D3DFORMAT fmt, UINT mip, bool readOnly)
+{
+	ID3D11Device *dev = m_presenter.Device();
+	if (!dev || !tex) return nullptr;
+	const FormatInfo fi = GetFormatInfo(fmt, false);
+	D3D11_TEXTURE2D_DESC td{}; tex->GetDesc(&td);
+	D3D11_DEPTH_STENCIL_VIEW_DESC d{};
+	d.Format = (td.Format == DXGI_FORMAT_R32_TYPELESS || td.Format == DXGI_FORMAT_D32_FLOAT) ? DXGI_FORMAT_D32_FLOAT
+	         : (fi.isDepth ? fi.dsvFmt : DXGI_FORMAT_D32_FLOAT_S8X24_UINT);
+	if (readOnly) {
+		const bool hasSt = (d.Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT || d.Format == DXGI_FORMAT_D24_UNORM_S8_UINT);
+		d.Flags = D3D11_DSV_READ_ONLY_DEPTH | (hasSt ? D3D11_DSV_READ_ONLY_STENCIL : 0u);
+	}
+	if (td.SampleDesc.Count > 1u) { d.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMS; }
+	else { d.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D; d.Texture2D.MipSlice = mip; }
+	ID3D11DepthStencilView *dsv = nullptr;
+	dev->CreateDepthStencilView(tex, &d, &dsv);
+	return dsv;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::QueryInterface(REFIID riid, void **ppv)

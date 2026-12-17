@@ -14,7 +14,7 @@ namespace {
 
 // Persistent disk DXBC shader cache (eliminates 25-50ms D3DCompile hitches on Amazing/Arizona).
 constexpr uint32_t kShaderCacheMagic = 0x4353434Du; // "MCSC"
-constexpr uint32_t kShaderCacheVer   = 9u; // v9: vs_3_0/ps_3_0 POS1+/NORMAL/TANGENT/BINORMAL routing + zero-safe NRM/RCP
+constexpr uint32_t kShaderCacheVer   = 10u; // v10: INTZ/depth-SRV Reversed-Z un-reverse + broadcast & oDepth SV_Depth
 
 struct DiskShaderRecHdr {
 	uint64_t hash;
@@ -315,7 +315,7 @@ std::string FormatSrc(DWORD tok, bool isPs, bool hasRel, DWORD relTok,
 std::string FormatDstBase(DWORD tok, bool isPs, uint8_t majorVer,
                           const std::string vsOutputMap[16], const bool vsOutputScalar[16],
                           bool &outIsScalar, uint32_t &psTexRegMask,
-                          bool &vsWroteCol1, bool &vsWroteFog, uint32_t &vsTexMask)
+                          bool &vsWroteCol1, bool &vsWroteFog, uint32_t &vsTexMask, bool &psWroteDepth)
 {
 	const uint32_t rt  = RegType(tok);
 	const uint32_t idx = tok & 0x7FFu;
@@ -349,6 +349,8 @@ std::string FormatDstBase(DWORD tok, bool isPs, uint8_t majorVer,
 		_snprintf_s(buf, sizeof(buf), _TRUNCATE, "o.tex%u", idx & 7u);
 	} else if (rt == D3DSPR_COLOROUT) {
 		_snprintf_s(buf, sizeof(buf), _TRUNCATE, isPs ? ((idx == 0u) ? "oColor" : "oColorExtra") : "o.col0");
+	} else if (rt == D3DSPR_DEPTHOUT && isPs) {
+		outIsScalar = true; psWroteDepth = true; _snprintf_s(buf, sizeof(buf), _TRUNCATE, "oDepth");
 	} else if (rt == D3DSPR_SAMPLER) {
 		vsTexMask |= (1u << (idx & 7u));
 		_snprintf_s(buf, sizeof(buf), _TRUNCATE, "o.tex%u", idx & 7u);
@@ -422,7 +424,7 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 	int32_t  intConsts[16][4]   = {};
 	bool     intConstUsed[16]   = {};
 	bool     usesVFace          = false;
-	bool     psUsesTexkill      = false;
+	bool     psUsesTexkill = false, psWroteDepth = false;
 	bool     hasRepLoop         = false;
 	bool     vsWroteCol1        = false;
 	bool     vsWroteFog         = false;
@@ -630,7 +632,7 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 			psUsesTexkill = true;
 			bool sc = false;
 			const std::string t = FormatDstBase(bc[i], true, out.majorVer, vsOutputMap, vsOutputScalar, sc,
-			                                    psTexRegMask, vsWroteCol1, vsWroteFog, vsTexMask);
+			                                    psTexRegMask, vsWroteCol1, vsWroteFog, vsTexMask, psWroteDepth);
 			body += "\tclip((" + t + ").xyz);\n";
 			i += nParam;
 			continue;
@@ -640,7 +642,7 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 			out.samplerMask |= (1u << tIdx);
 			psTexRegMask    |= (1u << tIdx);
 			char tb[128];
-			_snprintf_s(tb, sizeof(tb), _TRUNCATE, "\tt%u = g_tex%u.Sample(g_smp%u, t%u.xy);\n", tIdx, tIdx, tIdx, tIdx);
+			_snprintf_s(tb, sizeof(tb), _TRUNCATE, "\tt%u = _mcTexFix(g_tex%u.Sample(g_smp%u, t%u.xy), %uu);\n", tIdx, tIdx, tIdx, tIdx, 1u << tIdx);
 			body += tb;
 			i += nParam;
 			continue;
@@ -660,7 +662,7 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 		const bool sat = ((dstTok >> 20) & 1u) != 0;
 		bool isScalarDst = false;
 		const std::string baseDst = FormatDstBase(dstTok, isPs, out.majorVer, vsOutputMap, vsOutputScalar, isScalarDst,
-		                                          psTexRegMask, vsWroteCol1, vsWroteFog, vsTexMask);
+		                                          psTexRegMask, vsWroteCol1, vsWroteFog, vsTexMask, psWroteDepth);
 		const std::string wm      = isScalarDst ? std::string(".x") : WriteMaskStr(dstTok);
 		const std::string dst     = isScalarDst ? baseDst : (baseDst + wm);
 		const int mc              = isScalarDst ? 1 : MaskCount(dstTok);
@@ -742,30 +744,33 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "g_tex%u.Sample(g_smp%u, (%s).xyz)%s",
 				            sIdx, sIdx, src[0].c_str(), wm.c_str());
 			} else if (texMod == 1u) { // D3DSI_TEXLD_PROJECT
-				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "g_tex%u.Sample(g_smp%u, (%s).xy / max((%s).w, 1e-6f))%s",
-				            sIdx, sIdx, src[0].c_str(), src[0].c_str(), wm.c_str());
+				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "_mcTexFix(g_tex%u.Sample(g_smp%u, (%s).xy / max((%s).w, 1e-6f)), %uu)%s",
+				            sIdx, sIdx, src[0].c_str(), src[0].c_str(), 1u << sIdx, wm.c_str());
 			} else if (texMod == 2u) { // D3DSI_TEXLD_BIAS
-				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "g_tex%u.SampleBias(g_smp%u, (%s).xy, (%s).w)%s",
-				            sIdx, sIdx, src[0].c_str(), src[0].c_str(), wm.c_str());
+				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "_mcTexFix(g_tex%u.SampleBias(g_smp%u, (%s).xy, (%s).w), %uu)%s",
+				            sIdx, sIdx, src[0].c_str(), src[0].c_str(), 1u << sIdx, wm.c_str());
 			} else {
-				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "g_tex%u.Sample(g_smp%u, (%s).xy)%s",
-				            sIdx, sIdx, src[0].c_str(), wm.c_str());
+				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "_mcTexFix(g_tex%u.Sample(g_smp%u, (%s).xy), %uu)%s",
+				            sIdx, sIdx, src[0].c_str(), 1u << sIdx, wm.c_str());
 			}
 			expr = tb;
 		} else if (op == D3DSIO_TEXLDL && isPs && nSrc >= 2) {
 			const uint32_t sIdx = srcToks[1] & 7u;
 			out.samplerMask |= (1u << sIdx);
-			char tb[256];
-			_snprintf_s(tb, sizeof(tb), _TRUNCATE, "g_tex%u.SampleLevel(g_smp%u, (%s).%s, (%s).w)%s",
-			            sIdx, sIdx, src[0].c_str(), samplerIsCube[sIdx] ? "xyz" : "xy", src[0].c_str(), wm.c_str());
+			char tb[300];
+			if (samplerIsCube[sIdx])
+				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "g_tex%u.SampleLevel(g_smp%u, (%s).xyz, (%s).w)%s", sIdx, sIdx, src[0].c_str(), src[0].c_str(), wm.c_str());
+			else
+				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "_mcTexFix(g_tex%u.SampleLevel(g_smp%u, (%s).xy, (%s).w), %uu)%s", sIdx, sIdx, src[0].c_str(), src[0].c_str(), 1u << sIdx, wm.c_str());
 			expr = tb;
 		} else if (op == D3DSIO_TEXLDD && isPs && nSrc >= 4) {
 			const uint32_t sIdx = srcToks[1] & 7u;
 			out.samplerMask |= (1u << sIdx);
-			const char *cSwiz = samplerIsCube[sIdx] ? "xyz" : "xy";
-			char tb[320];
-			_snprintf_s(tb, sizeof(tb), _TRUNCATE, "g_tex%u.SampleGrad(g_smp%u, (%s).%s, (%s).%s, (%s).%s)%s",
-			            sIdx, sIdx, src[0].c_str(), cSwiz, src[2].c_str(), cSwiz, src[3].c_str(), cSwiz, wm.c_str());
+			char tb[360];
+			if (samplerIsCube[sIdx])
+				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "g_tex%u.SampleGrad(g_smp%u, (%s).xyz, (%s).xyz, (%s).xyz)%s", sIdx, sIdx, src[0].c_str(), src[2].c_str(), src[3].c_str(), wm.c_str());
+			else
+				_snprintf_s(tb, sizeof(tb), _TRUNCATE, "_mcTexFix(g_tex%u.SampleGrad(g_smp%u, (%s).xy, (%s).xy, (%s).xy), %uu)%s", sIdx, sIdx, src[0].c_str(), src[2].c_str(), src[3].c_str(), 1u << sIdx, wm.c_str());
 			expr = tb;
 		} else if (op == D3DSIO_TEXCOORD && isPs && nSrc >= 1) {
 			expr = "saturate(" + src[0] + ")" + wm;
@@ -906,14 +911,14 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 			            samplerIsCube[s] ? "TextureCube" : "Texture2D", s, s, s, s);
 			hlsl += tline;
 		}
-		std::string psBody;
-		psBody.reserve(body.size() + 1024);
-		psBody += usesVFace
-			? "float4 main(VsToPs inp, bool isFrontFace : SV_IsFrontFace) : SV_TARGET {\n"
-			: "float4 main(VsToPs inp) : SV_TARGET {\n";
+		if (out.samplerMask != 0u)
+			hlsl += "float4 _mcTexFix(float4 v, uint b) { float z = 1.0f - v.x; return (psMeta.w & b) ? float4(z, z, z, 1.0f) : v; }\n";
+		std::string psBody; psBody.reserve(body.size() + 1024);
+		psBody += "float4 main(VsToPs inp"; if (usesVFace) psBody += ", bool isFrontFace : SV_IsFrontFace"; if (psWroteDepth) psBody += ", out float _mcDepth : SV_Depth"; psBody += ") : SV_TARGET {\n";
 		psBody += "\tfloat4 r0=0,r1=0,r2=0,r3=0,r4=0,r5=0,r6=0,r7=0,r8=0,r9=0,r10=0,r11=0,r12=0,r13=0,r14=0,r15=0;\n"
 		          "\tfloat4 r16=0,r17=0,r18=0,r19=0,r20=0,r21=0,r22=0,r23=0,r24=0,r25=0,r26=0,r27=0,r28=0,r29=0,r30=0,r31=0;\n";
 		psBody += needCol0 ? ((out.majorVer < 3u) ? "\tfloat4 oColor=saturate(inp.col0), oColorExtra=0;\n" : "\tfloat4 oColor=inp.col0, oColorExtra=0;\n") : "\tfloat4 oColor=float4(1,1,1,1), oColorExtra=0;\n";
+		if (psWroteDepth) psBody += "\tfloat oDepth = 0.0f;\n";
 		for (int ii = 0; ii < 16; ++ii) {
 			if (!intConstUsed[ii]) continue;
 			char iline[96];
@@ -942,16 +947,15 @@ bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bc, size_t dwords, Tran
 			         "else { float _d = abs(inp.pos.w); float _e = _d * psFogParams.z; "
 			         "_f = (psFogParams.w < 1.5f) ? saturate((psFogParams.x - _d) * psFogParams.y) : ((psFogParams.w < 2.5f) ? exp(-_e) : exp(-_e * _e)); } "
 			         "_mcOut.rgb = lerp(psFogColor.rgb, _mcOut.rgb, _f); }\n";
-		// Variant A (AT=0): zero discard + [earlydepthstencil] restores hardware Early-Z/Hi-Z on opaque snow/world passes.
+		const std::string depthEpi = psWroteDepth ? "\t_mcDepth = saturate(1.0f - oDepth);\n" : std::string();
 		std::string hlslNoAt = hlsl;
-		if (!psUsesTexkill) hlslNoAt += "[earlydepthstencil]\n";
-		hlslNoAt += psBody + fogEpi + "\treturn _mcOut;\n}\n";
-		// Variant B (AT=1): exact 8-bit D3D9 OM alpha-test discard BEFORE fog blending via D3D9PsMeta (b1).
+		if (!psUsesTexkill && !psWroteDepth) hlslNoAt += "[earlydepthstencil]\n";
+		hlslNoAt += psBody + fogEpi + depthEpi + "\treturn _mcOut;\n}\n";
 		std::string hlslWithAt = hlsl + psBody +
 			"\tuint _a = (uint)round(saturate(_mcOut.a) * 255.0f), _r = psMeta.z; bool _pass = true;\n"
 			"\tif (psMeta.y == 1u) _pass = false; else if (psMeta.y == 2u) _pass = (_a < _r); else if (psMeta.y == 3u) _pass = (_a == _r);\n"
 			"\telse if (psMeta.y == 4u) _pass = (_a <= _r); else if (psMeta.y == 5u) _pass = (_a > _r); else if (psMeta.y == 6u) _pass = (_a != _r);\n"
-			"\telse if (psMeta.y == 7u) _pass = (_a >= _r); if (!_pass) discard;\n" + fogEpi + "\treturn _mcOut;\n}\n";
+			"\telse if (psMeta.y == 7u) _pass = (_a >= _r); if (!_pass) discard;\n" + fogEpi + depthEpi + "\treturn _mcOut;\n}\n";
 
 		auto compileVariant = [&](const std::string &src, std::vector<uint8_t> &dxbc) -> bool {
 			if (!hasRepLoop)

@@ -214,7 +214,9 @@ public:
 	ID3D11Texture2D          *D3DTex() const { return m_tex; }
 	ID3D11RenderTargetView   *Rtv() const { return m_rtv; }
 	ID3D11DepthStencilView   *Dsv() const { return m_dsv; }
+	ID3D11DepthStencilView   *RoDsv() const { return m_roDsv; }
 	ID3D11ShaderResourceView *Srv() const { return m_srv; }
+	UINT                      SampleCount() const { return m_sampleCount; }
 	UINT                      Subresource() const { return m_subresource; }
 	const D3DSURFACE_DESC    &Desc() const { return m_desc; }
 	bool                      IsMainBackBuffer() const { return m_isMainBB; }
@@ -244,8 +246,10 @@ private:
 	ID3D11Texture2D          *m_tex = nullptr;
 	ID3D11RenderTargetView   *m_rtv = nullptr;
 	ID3D11DepthStencilView   *m_dsv = nullptr;
+	ID3D11DepthStencilView   *m_roDsv = nullptr;
 	ID3D11ShaderResourceView *m_srv = nullptr;
 	UINT                      m_subresource  = 0;
+	UINT                      m_sampleCount  = 1u;
 	D3DSURFACE_DESC           m_desc{};
 	bool                      m_needsCpuConv = false;
 	bool                      m_isMainBB     = false;
@@ -315,6 +319,7 @@ public:
 	D3DPOOL                   Pool() const { return m_pool; }
 	bool                      HasAutoGenMips() const { return m_autoGenMips; }
 	bool                      CanGenerateMips() const { return m_canGenMips; }
+	bool                      IsDepth() const { return m_isDepth; }
 	uint32_t                  ContentRevision() const { return m_contentRev; }
 	void                      BumpContentRev() { ++m_contentRev; }
 	void                      MarkMipUploaded(UINT level)
@@ -371,6 +376,7 @@ private:
 	D3DPOOL                   m_pool;
 	bool                      m_autoGenMips     = false;
 	bool                      m_canGenMips      = false;
+	bool                      m_isDepth         = false;
 	bool                      m_poolable        = false;
 	DXGI_FORMAT               m_dxgiTexFmt      = DXGI_FORMAT_UNKNOWN;
 	DXGI_FORMAT               m_dxgiSrvFmt      = DXGI_FORMAT_UNKNOWN;

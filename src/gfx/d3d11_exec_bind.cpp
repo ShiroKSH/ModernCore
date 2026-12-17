@@ -588,6 +588,10 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 			bindTex[s] = m_tex[s];
 		}
 		int firstDiff = -1, lastDiff = -1;
+		bool wantRoDsv = false;
+		if (m_curRoDsv && m_curDsSrv) {
+			for (int s = 0; s < 8; ++s) if (bindTex[s] == m_curDsSrv) { wantRoDsv = true; break; }
+		}
 		for (int s = 0; s < 8; ++s) {
 			if (m_boundTex[s] != bindTex[s]) {
 				if (firstDiff < 0) firstDiff = s;
@@ -595,10 +599,20 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 				m_boundTex[s] = bindTex[s];
 			}
 		}
-		if (!prepSkip && firstDiff >= 0) {
-			m_ctx->PSSetShaderResources(static_cast<UINT>(firstDiff),
-			                            static_cast<UINT>(lastDiff - firstDiff + 1),
-			                            &bindTex[firstDiff]);
+		if (!prepSkip) {
+			if (wantRoDsv && !m_dsvBoundRo) {
+				m_ctx->OMSetRenderTargets(m_curRtv ? 1u : 0u, m_curRtv ? &m_curRtv : nullptr, m_curRoDsv);
+				m_dsvBoundRo = true;
+			}
+			if (firstDiff >= 0) {
+				m_ctx->PSSetShaderResources(static_cast<UINT>(firstDiff),
+				                            static_cast<UINT>(lastDiff - firstDiff + 1),
+				                            &bindTex[firstDiff]);
+			}
+			if (!wantRoDsv && m_dsvBoundRo) {
+				m_ctx->OMSetRenderTargets(m_curRtv ? 1u : 0u, m_curRtv ? &m_curRtv : nullptr, m_curDsv);
+				m_dsvBoundRo = false;
+			}
 		}
 		m_dirtyFlags &= ~0x0100u;
 	}
@@ -648,20 +662,23 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 		if (!isReplay && !m_preserveReplayActive && m_curCustPsRingCount > 0u) {
 			recCb.psFirst = m_curCustPsRingFirst; recCb.psCount = m_curCustPsRingCount; didRecordCb = true;
 		}
-		if (!prepSkip && (effAtFunc != 0u || pc.usesBoolConst)) {
+		if (!prepSkip && (effAtFunc != 0u || pc.usesBoolConst || pc.samplerMask != 0u)) {
 			const uint32_t effPsBool = pc.usesBoolConst ? ((m_psConstB & ~pc.defBoolMask) | pc.defBoolVal) : 0u;
 			const uint32_t effAtRef  = m_rs[D3DRS_ALPHAREF] & 0xFFu, effAtKey = (effAtFunc << 8u) | effAtRef;
-			if (effPsBool != m_boundPsBool || effAtKey != m_boundPsAtState || !m_boundPsMetaCb) {
-				if (ID3D11Buffer *imm = GetImmutableMetaCb(effPsBool, effAtFunc, effAtRef)) {
+			uint32_t effDepthMask = 0u;
+			for (int s = 0; s < 8; ++s)
+				if ((pc.samplerMask & (1u << s)) && m_texIsDepth[s] && m_boundTex[s]) effDepthMask |= (1u << s);
+			if (effPsBool != m_boundPsBool || effAtKey != m_boundPsAtState || effDepthMask != m_boundPsDepthMask || !m_boundPsMetaCb) {
+				if (ID3D11Buffer *imm = GetImmutableMetaCb(effPsBool, effAtFunc, effAtRef, effDepthMask)) {
 					if (m_boundPsMetaObj != imm || !m_boundPsMetaCb) { m_ctx->PSSetConstantBuffers(1, 1, &imm); m_boundPsMetaObj = imm; m_boundPsMetaCb = true; }
-					m_boundPsBool = effPsBool; m_boundPsAtState = effAtKey;
+					m_boundPsBool = effPsBool; m_boundPsAtState = effAtKey; m_boundPsDepthMask = effDepthMask;
 				} else if (m_cbPsMeta) {
-					if (effPsBool != m_boundPsBool || effAtKey != m_boundPsAtState) {
+					if (effPsBool != m_boundPsBool || effAtKey != m_boundPsAtState || effDepthMask != m_boundPsDepthMask) {
 						if (m_recordingReplayCl) { AbortReplayCl("cbPsMeta"); return; }
 						if (m_preserveReplayActive) InvalidateReplayCl();
-						uint32_t meta[4] = { effPsBool, effAtFunc, effAtRef, 0 };
+						uint32_t meta[4] = { effPsBool, effAtFunc, effAtRef, effDepthMask };
 						UpdateCB(m_ctx, m_cbPsMeta, meta, sizeof(meta), isReplay ? &m_curRepMapCnt : nullptr);
-						m_boundPsBool = effPsBool; m_boundPsAtState = effAtKey;
+						m_boundPsBool = effPsBool; m_boundPsAtState = effAtKey; m_boundPsDepthMask = effDepthMask;
 					}
 					if (!m_boundPsMetaCb || m_boundPsMetaObj != m_cbPsMeta) {
 						m_ctx->PSSetConstantBuffers(1, 1, &m_cbPsMeta); m_boundPsMetaObj = m_cbPsMeta; m_boundPsMetaCb = true;

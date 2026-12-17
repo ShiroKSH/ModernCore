@@ -278,7 +278,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			if (m_curRtv == effectiveMainRtv) {
 				if (m_curRtRes) m_curRtRes->Release();
 				m_curRtRes = m_msaa2dTex; m_curRtRes->AddRef();
-				m_curRtv = m_msaa2dRtv; m_curDsv = nullptr; m_curDsSrv = nullptr;
+				m_curRtv = m_msaa2dRtv; m_curDsv = nullptr; m_curRoDsv = nullptr; m_curDsSrv = nullptr; m_dsvBoundRo = false;
 				m_ctx->OMSetRenderTargets(1u, &m_curRtv, nullptr);
 			}
 		}
@@ -374,7 +374,8 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 				if (!replayOffTarget && boundRtv) boundRtv->GetResource(&m_curRtRes);
 			}
 			if (boundDsv != m_curDsv && m_retainedReady) m_retained.InvalidateHiZ();
-			m_curRtv = boundRtv; m_curDsv = boundDsv; m_curDsSrv = (isMainTarget && msaa2dActive) ? nullptr : c.dsSrv;
+			m_curRtv = boundRtv; m_curDsv = boundDsv; m_curRoDsv = (isMainTarget && msaa2dActive) ? nullptr : c.roDsv;
+			m_curDsSrv = (isMainTarget && msaa2dActive) ? nullptr : c.dsSrv; m_dsvBoundRo = false;
 			m_curRtW = c.rtW; m_curRtH = c.rtH;
 			// Force CB/SRV re-bind on RT switch so Sim records CbReplayEntry for Replay (both MAIN and reused OFF).
 			m_dirtyFlags |= 0x016Fu;
@@ -567,9 +568,9 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 					for (uint32_t k = 0; k < mtInfo.smallOffCount; ++k) if (mtInfo.smallOffRes[k] == c.res && !smallOffSnapOk[k]) { disableSmallOff(); break; }
 			}
 			ID3D11ShaderResourceView *const effSrv = (isReplay && mtInfo.smallOffReuseOk && c.res) ? LookupSmallOffSrv(c.res, c.srv, smallOffMap, smallOffMapCnt) : c.srv;
-			if (c.stage < 8u && (m_tex[c.stage] != effSrv || m_texRes[c.stage] != c.res)) {
+			if (c.stage < 8u && (m_tex[c.stage] != effSrv || m_texRes[c.stage] != c.res || m_texIsDepth[c.stage] != c.isDepth)) {
 				const bool nullChanged = (c.stage < 4u) && ((m_tex[c.stage] != nullptr) != (effSrv != nullptr));
-				m_tex[c.stage] = effSrv; m_texRes[c.stage] = c.res; m_dirtyFlags |= nullChanged ? 0x0108u : 0x0100u;
+				m_tex[c.stage] = effSrv; m_texRes[c.stage] = c.res; m_texIsDepth[c.stage] = c.isDepth; m_dirtyFlags |= nullChanged ? 0x0108u : 0x0100u;
 			}
 			break;
 		}
@@ -880,6 +881,10 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 		case CmdOp::RetainedBatch: case CmdOp::RetainedSkinnedBatch:
 		case CmdOp::RetainedIm3DBatch: case CmdOp::WorldTextBatch:
 			flushSimDynPrimBatch(); m_canCoalesceDynPrim = false; if (m_curRtv == activeMainRtv) mainCopiedToSrc = false;
+			if (m_dsvBoundRo) {
+				ID3D11ShaderResourceView *nullSrvs[8] = {}; m_ctx->PSSetShaderResources(0, 8, nullSrvs); memset(m_boundTex, 0, sizeof(m_boundTex));
+				m_ctx->OMSetRenderTargets(m_curRtv ? 1u : 0u, m_curRtv ? &m_curRtv : nullptr, m_curDsv); m_dsvBoundRo = false; m_dirtyFlags |= 0x0100u;
+			}
 			if (m_gpuProfActive)
 				SwitchGpuProfBucket(hdr->op == CmdOp::RetainedSkinnedBatch ? GpuProfBucket::Skin : GpuProfBucket::Ret);
 			if (profExec) QueryPerformanceCounter(&exOp0);

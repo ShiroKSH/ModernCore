@@ -238,7 +238,7 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateIndexBuffer(UINT len, DWORD u
 }
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateRenderTarget(UINT w, UINT h, D3DFORMAT fmt,
-                                                                D3DMULTISAMPLE_TYPE, DWORD, BOOL,
+                                                                D3DMULTISAMPLE_TYPE msType, DWORD msQual, BOOL,
                                                                 IDirect3DSurface9 **pp, HANDLE *)
 {
 	if (!pp) return D3DERR_INVALIDCALL;
@@ -247,34 +247,27 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateRenderTarget(UINT w, UINT h, 
 	if (!dev) return D3DERR_DEVICELOST;
 
 	const FormatInfo fi = GetFormatInfo(fmt, true, w, h);
-	D3D11_TEXTURE2D_DESC td{};
-	td.Width      = (std::max)(1u, w);
-	td.Height     = (std::max)(1u, h);
-	td.MipLevels  = 1;
-	td.ArraySize  = 1;
-	td.Format     = fi.texFmt;
-	td.SampleDesc = { 1, 0 };
-	td.Usage      = D3D11_USAGE_DEFAULT;
-	td.BindFlags  = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-
+	const UINT msaaCount = ResolveMsaaSampleCount(msType, msQual, fi.texFmt);
+	const bool isMsaa = (msaaCount > 1u);
+	D3D11_TEXTURE2D_DESC td{ (std::max)(1u, w), (std::max)(1u, h), 1u, 1u, fi.texFmt, { msaaCount, 0u },
+	                         D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0u, 0u };
 	ID3D11Texture2D *tex = nullptr;
-	if (FAILED(dev->CreateTexture2D(&td, nullptr, &tex)) || !tex)
-		return D3DERR_OUTOFVIDEOMEMORY;
-	ID3D11RenderTargetView *rtv = nullptr;
-	ID3D11ShaderResourceView *srv = nullptr;
-	dev->CreateRenderTargetView(tex, nullptr, &rtv);
-	dev->CreateShaderResourceView(tex, nullptr, &srv);
-
-	D3DSURFACE_DESC sd{ fmt, D3DRTYPE_SURFACE, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, D3DMULTISAMPLE_NONE, 0, td.Width, td.Height };
+	if (FAILED(dev->CreateTexture2D(&td, nullptr, &tex)) || !tex) return D3DERR_OUTOFVIDEOMEMORY;
+	ID3D11RenderTargetView *rtv = nullptr; ID3D11ShaderResourceView *srv = nullptr;
+	D3D11_RENDER_TARGET_VIEW_DESC rtvd{}; rtvd.Format = fi.rtvFmt != DXGI_FORMAT_UNKNOWN ? fi.rtvFmt : fi.texFmt;
+	rtvd.ViewDimension = isMsaa ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvd{}; srvd.Format = fi.srvFmt;
+	srvd.ViewDimension = isMsaa ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
+	if (!isMsaa) srvd.Texture2D.MipLevels = 1;
+	dev->CreateRenderTargetView(tex, &rtvd, &rtv); dev->CreateShaderResourceView(tex, &srvd, &srv);
+	D3DSURFACE_DESC sd{ fmt, D3DRTYPE_SURFACE, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, isMsaa ? msType : D3DMULTISAMPLE_NONE, isMsaa ? msQual : 0u, td.Width, td.Height };
 	*pp = new D11Surface9(this, nullptr, tex, rtv, nullptr, srv, 0, sd, fi.needsCpuConv);
-	if (rtv) rtv->Release();
-	if (srv) srv->Release();
-	tex->Release();
+	if (rtv) rtv->Release(); if (srv) srv->Release(); tex->Release();
 	return D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateDepthStencilSurface(UINT w, UINT h, D3DFORMAT fmt,
-                                                                       D3DMULTISAMPLE_TYPE, DWORD, BOOL,
+                                                                       D3DMULTISAMPLE_TYPE msType, DWORD msQual, BOOL,
                                                                        IDirect3DSurface9 **pp, HANDLE *)
 {
 	if (!pp) return D3DERR_INVALIDCALL;
@@ -283,29 +276,21 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::CreateDepthStencilSurface(UINT w, U
 	if (!dev) return D3DERR_DEVICELOST;
 
 	const FormatInfo fi = GetFormatInfo(fmt, false, w, h);
-	D3D11_TEXTURE2D_DESC td{};
-	td.Width      = (std::max)(1u, w);
-	td.Height     = (std::max)(1u, h);
-	td.MipLevels  = 1;
-	td.ArraySize  = 1;
-	td.Format     = fi.isDepth ? fi.texFmt : DXGI_FORMAT_R32G8X24_TYPELESS;
-	td.SampleDesc = { 1, 0 };
-	td.Usage      = D3D11_USAGE_DEFAULT;
-	td.BindFlags  = D3D11_BIND_DEPTH_STENCIL;
-
+	const DXGI_FORMAT dFmt = fi.isDepth ? fi.texFmt : DXGI_FORMAT_R32G8X24_TYPELESS;
+	const UINT msaaCount = ResolveMsaaSampleCount(msType, msQual, dFmt);
+	const bool isMsaa = (msaaCount > 1u);
+	D3D11_TEXTURE2D_DESC td{ (std::max)(1u, w), (std::max)(1u, h), 1u, 1u, dFmt, { msaaCount, 0u },
+	                         D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL, 0u, 0u };
 	ID3D11Texture2D *tex = nullptr;
-	if (FAILED(dev->CreateTexture2D(&td, nullptr, &tex)) || !tex)
-		return D3DERR_OUTOFVIDEOMEMORY;
+	if (FAILED(dev->CreateTexture2D(&td, nullptr, &tex)) || !tex) return D3DERR_OUTOFVIDEOMEMORY;
 	D3D11_DEPTH_STENCIL_VIEW_DESC dsvd{};
 	dsvd.Format        = fi.isDepth ? fi.dsvFmt : DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
-	dsvd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+	dsvd.ViewDimension = isMsaa ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
 	ID3D11DepthStencilView *dsv = nullptr;
 	dev->CreateDepthStencilView(tex, &dsvd, &dsv);
-
-	D3DSURFACE_DESC sd{ fmt, D3DRTYPE_SURFACE, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT, D3DMULTISAMPLE_NONE, 0, td.Width, td.Height };
+	D3DSURFACE_DESC sd{ fmt, D3DRTYPE_SURFACE, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT, isMsaa ? msType : D3DMULTISAMPLE_NONE, isMsaa ? msQual : 0u, td.Width, td.Height };
 	*pp = new D11Surface9(this, nullptr, tex, nullptr, dsv, nullptr, 0, sd, false);
-	if (dsv) dsv->Release();
-	tex->Release();
+	if (dsv) dsv->Release(); tex->Release();
 	return D3D_OK;
 }
 

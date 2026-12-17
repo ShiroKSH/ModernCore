@@ -648,7 +648,7 @@ void D3D11Executor::InvalidateBindCache()
 	m_boundUb4Mask     = 0xFFFFFFFFu;
 	m_boundVsBool      = 0xFFFFFFFFu;
 	m_boundPsBool      = 0xFFFFFFFFu;
-	m_boundPsAtState   = 0xFFFFFFFFu;
+	m_boundPsAtState   = 0xFFFFFFFFu; m_boundPsDepthMask = 0xFFFFFFFFu; m_dsvBoundRo = false;
 	m_boundVsMetaCb    = false; m_lastRepVsFrameValid = false; m_lastRepVsFrameCb = nullptr;
 	m_boundPsMetaCb    = false;
 	m_boundVsMetaObj   = nullptr;
@@ -810,7 +810,7 @@ void D3D11Executor::ResetDefaultState()
 	memset(m_lights, 0, sizeof(m_lights));
 	memset(m_lightEn, 0, sizeof(m_lightEn));
 	memset(m_tex, 0, sizeof(m_tex));
-	memset(m_texRes, 0, sizeof(m_texRes));
+	memset(m_texRes, 0, sizeof(m_texRes)); memset(m_texIsDepth, 0, sizeof(m_texIsDepth));
 	memset(m_streams, 0, sizeof(m_streams));
 	memset(m_streamOff, 0, sizeof(m_streamOff));
 	memset(m_streamStr, 0, sizeof(m_streamStr));
@@ -874,7 +874,7 @@ void D3D11Executor::BlitToBackbuffer(ID3D11RenderTargetView *dstRtv, UINT dstW, 
 	D3D11_VIEWPORT rvp{
 		static_cast<float>(m_vp.X), static_cast<float>(m_vp.Y),
 		static_cast<float>(m_vp.Width), static_cast<float>(m_vp.Height),
-		m_vp.MinZ, m_vp.MaxZ
+		1.0f - m_vp.MaxZ, 1.0f - m_vp.MinZ
 	};
 	m_ctx->RSSetViewports(1, &rvp);
 	InvalidateBindCache();
@@ -918,7 +918,7 @@ void D3D11Executor::BlitCursorOverlay(ID3D11RenderTargetView *dstRtv, UINT dstW,
 	D3D11_VIEWPORT rvp{
 		static_cast<float>(m_vp.X), static_cast<float>(m_vp.Y),
 		static_cast<float>(m_vp.Width), static_cast<float>(m_vp.Height),
-		m_vp.MinZ, m_vp.MaxZ
+		1.0f - m_vp.MaxZ, 1.0f - m_vp.MinZ
 	};
 	m_ctx->RSSetViewports(1, &rvp);
 	InvalidateBindCache();

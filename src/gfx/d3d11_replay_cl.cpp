@@ -254,18 +254,19 @@ void D3D11Executor::InvalidateReplayCache()
 	m_replayClSeqCount    = 0u;
 }
 
-ID3D11Buffer *D3D11Executor::GetImmutableMetaCb(uint32_t a, uint32_t b, uint32_t c)
+ID3D11Buffer *D3D11Executor::GetImmutableMetaCb(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
 	if (!m_dev) return nullptr;
 	const uint64_t key = static_cast<uint64_t>(a) |
 	                     ((static_cast<uint64_t>(b) & 0xFFFFu) << 32u) |
-	                     ((static_cast<uint64_t>(c) & 0xFFFFu) << 48u);
+	                     ((static_cast<uint64_t>(c) & 0xFFu) << 48u) |
+	                     ((static_cast<uint64_t>(d) & 0xFFu) << 56u);
 	auto it = m_metaCbCache.find(key);
 	if (it != m_metaCbCache.end())
 		return it->second;
 	if (m_metaCbCache.size() >= 256u)
 		return nullptr;
-	const uint32_t initData[4] = { a, b, c, 0u };
+	const uint32_t initData[4] = { a, b, c, d };
 	D3D11_BUFFER_DESC bd{};
 	bd.ByteWidth = 16u;
 	bd.Usage     = D3D11_USAGE_IMMUTABLE;
