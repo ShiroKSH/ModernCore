@@ -589,10 +589,12 @@ void RetainedGpuRenderer::BindRigidMaterialState(RigidBindState &st, uint8_t cul
 		st.curEnv = envSrv;
 		m_ctx->PSSetShaderResources(5, 1, &envSrv);
 	}
+	const bool msaaCut = m_rtIsMsaa && !opaqueEarlyZ && (st.curDs == m_dsWrite);
 	if (bucketId != TexArrayHandle::kInvalidBucket) {
 		ID3D11PixelShader *wantPs = (carShader != 0u && m_shaders.psArrayCar)
 			? m_shaders.psArrayCar
-			: ((opaqueEarlyZ && m_shaders.psArrayOpaque) ? m_shaders.psArrayOpaque : m_shaders.psArray);
+			: ((opaqueEarlyZ && m_shaders.psArrayOpaque) ? m_shaders.psArrayOpaque
+			   : ((msaaCut && m_shaders.psArrayMsaa) ? m_shaders.psArrayMsaa : m_shaders.psArray));
 		if (st.curPs != wantPs) {
 			st.curPs = wantPs;
 			m_ctx->PSSetShader(wantPs, nullptr, 0);
@@ -606,7 +608,8 @@ void RetainedGpuRenderer::BindRigidMaterialState(RigidBindState &st, uint8_t cul
 	} else {
 		ID3D11PixelShader *wantPs = (carShader != 0u && m_shaders.psSingleCar)
 			? m_shaders.psSingleCar
-			: ((opaqueEarlyZ && m_shaders.psSingleOpaque) ? m_shaders.psSingleOpaque : m_shaders.psSingle);
+			: ((opaqueEarlyZ && m_shaders.psSingleOpaque) ? m_shaders.psSingleOpaque
+			   : ((msaaCut && m_shaders.psSingleMsaa) ? m_shaders.psSingleMsaa : m_shaders.psSingle));
 		if (st.curPs != wantPs) {
 			st.curPs = wantPs;
 			m_ctx->PSSetShader(wantPs, nullptr, 0);
@@ -812,7 +815,7 @@ void RetainedGpuRenderer::DrawDirectSmallPass(const FrameCB &baseCb, const std::
 	m_ctx->OMSetBlendState(bs, bf, 0xFFFFFFFFu);
 	m_ctx->OMSetDepthStencilState(ds, 0);
 
-	RigidBindState st{};
+	RigidBindState st{}; st.curDs = ds;
 	const size_t nRefs = refs.size();
 	for (size_t i = 0; i < nRefs; ) {
 		const TransDrawRef &r = refs[i];

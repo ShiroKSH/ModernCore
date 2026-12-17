@@ -780,8 +780,9 @@ void RetainedGpuRenderer::DrawStaticSuperBuckets(const FrameCB &baseCb, const st
 
 	const bool allowSlim = opaqueEarlyZ && (m_shaders.vsMergedOpaque != nullptr) &&
 	                       (m_shaders.psArrayMergedOpaque != nullptr);
-	const bool allowSlimCut = !opaqueEarlyZ && (m_shaders.vsMergedCutout != nullptr) &&
-	                          (m_shaders.psArrayMergedCutout != nullptr);
+	const bool msaaCut = m_rtIsMsaa && !opaqueEarlyZ && (ds == m_dsWrite);
+	ID3D11PixelShader *const cutPs = (msaaCut && m_shaders.psArrayMergedCutoutMsaa) ? m_shaders.psArrayMergedCutoutMsaa : m_shaders.psArrayMergedCutout;
+	const bool allowSlimCut = !opaqueEarlyZ && (m_shaders.vsMergedCutout != nullptr) && (cutPs != nullptr);
 
 	auto flushRun = [&](uint16_t sbIdx, uint32_t startV, uint32_t vertCnt) {
 		if (vertCnt == 0u) return;
@@ -791,7 +792,7 @@ void RetainedGpuRenderer::DrawStaticSuperBuckets(const FrameCB &baseCb, const st
 		const bool useSlimCut  = allowSlimCut && isArrNonCar;
 		if (useSlimOp || useSlimCut) {
 			ID3D11VertexShader *wantVs = useSlimOp ? m_shaders.vsMergedOpaque : m_shaders.vsMergedCutout;
-			ID3D11PixelShader  *wantPs = useSlimOp ? m_shaders.psArrayMergedOpaque : m_shaders.psArrayMergedCutout;
+			ID3D11PixelShader  *wantPs = useSlimOp ? m_shaders.psArrayMergedOpaque : cutPs;
 			if (st.curVs != wantVs) {
 				st.curVs = wantVs;
 				m_ctx->VSSetShader(st.curVs, nullptr, 0);

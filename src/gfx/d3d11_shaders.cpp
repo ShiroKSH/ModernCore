@@ -40,6 +40,7 @@ struct VsToPs {
 	float4 tex3 : TEXCOORD3;
 	float  fog  : TEXCOORD8;
 };
+struct VsToPsMsaa { float4 pos : SV_POSITION; float4 col0 : COLOR0; float4 col1 : COLOR1; sample float4 tex0 : TEXCOORD0; sample float4 tex1 : TEXCOORD1; float4 tex2 : TEXCOORD2; float4 tex3 : TEXCOORD3; float fog : TEXCOORD8; };
 
 struct GpuLight {
 	float4 posType;   // xyz=pos, w=type (1=POINT,2=SPOT,3=DIR)
@@ -348,6 +349,7 @@ struct VsToPs {
 	float4 tex3 : TEXCOORD3;
 	float  fog  : TEXCOORD8;
 };
+struct VsToPsMsaa { float4 pos : SV_POSITION; float4 col0 : COLOR0; float4 col1 : COLOR1; sample float4 tex0 : TEXCOORD0; sample float4 tex1 : TEXCOORD1; float4 tex2 : TEXCOORD2; float4 tex3 : TEXCOORD3; float fog : TEXCOORD8; };
 
 cbuffer FfpPsCB : register(b0) {
 	float4 psFogColor;       // rgb = fog color
@@ -585,6 +587,16 @@ float4 PsFfpTexModAT(VsToPs inp) : SV_TARGET
 	if (psFlags.x & 128u) cur.a = 1.0f;
 	return cur;
 }
+float4 PsFfpTexModATMsaa(VsToPsMsaa inp) : SV_TARGET
+{
+	VsToPs t = { inp.pos, inp.col0, inp.col1, inp.tex0, inp.tex1, inp.tex2, inp.tex3, inp.fog };
+	return PsFfpTexModAT(t);
+}
+float4 PsFfpATMsaa(VsToPsMsaa inp) : SV_TARGET
+{
+	VsToPs t = { inp.pos, inp.col0, inp.col1, inp.tex0, inp.tex1, inp.tex2, inp.tex3, inp.fog };
+	return PsFfp(t);
+}
 
 [earlydepthstencil]
 float4 PsFfpTexOnlyNoAT(VsToPs inp) : SV_TARGET
@@ -817,15 +829,17 @@ bool FfpShaders::Init(ID3D11Device *dev)
 	if (!dev) return false;
 	const size_t vsLen = sizeof(kFfpVsHlsl) - 1;
 	const size_t psLen = sizeof(kFfpPsHlsl) - 1;
-	std::vector<uint8_t> psDxbc, psTexModNoAtBc, psTexModAtBc, psTexOnlyNoAtBc, psColorNoAtBc;
+	std::vector<uint8_t> psDxbc, psAtMsaaBc, psTexModNoAtBc, psTexModAtBc, psTexModAtMsaaBc, psTexOnlyNoAtBc, psColorNoAtBc;
 	std::vector<uint8_t> psColorAtBc, psTfacNoAtBc, psTfacTexAlphaAtBc, psConstTexAlphaBc, psCarEnvNoAtBc, psCarEnvAtBc;
 	std::vector<uint8_t> blitVsDxbc, blitRectVsDxbc, hudTileVsDxbc, blitPsDxbc, blitGammaPsDxbc, solidPsDxbc, hudCompPsDxbc;
 
 	if (!CompileHlsl(kFfpVsHlsl, vsLen, "VsFfp3D",             "vs_5_0", vs3dDxbc)           ||
 	    !CompileHlsl(kFfpVsHlsl, vsLen, "VsFfpRHW",            "vs_5_0", vsRhwDxbc)          ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfp",               "ps_5_0", psDxbc)             ||
+	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpATMsaa",         "ps_5_0", psAtMsaaBc)         ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpTexModNoAT",     "ps_5_0", psTexModNoAtBc)     ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpTexModAT",       "ps_5_0", psTexModAtBc)       ||
+	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpTexModATMsaa",   "ps_5_0", psTexModAtMsaaBc)   ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpTexOnlyNoAT",    "ps_5_0", psTexOnlyNoAtBc)    ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpColorNoAT",      "ps_5_0", psColorNoAtBc)      ||
 	    !CompileHlsl(kFfpPsHlsl, psLen, "PsFfpColorAT",        "ps_5_0", psColorAtBc)        ||
@@ -851,8 +865,10 @@ bool FfpShaders::Init(ID3D11Device *dev)
 	if (FAILED(dev->CreateVertexShader(vs3dDxbc.data(),           vs3dDxbc.size(),           nullptr, &vs3d))                ||
 	    FAILED(dev->CreateVertexShader(vsRhwDxbc.data(),          vsRhwDxbc.size(),          nullptr, &vsRhw))               ||
 	    FAILED(dev->CreatePixelShader(psDxbc.data(),              psDxbc.size(),             nullptr, &psFfp))               ||
+	    FAILED(dev->CreatePixelShader(psAtMsaaBc.data(),          psAtMsaaBc.size(),         nullptr, &psFfpATMsaa))         ||
 	    FAILED(dev->CreatePixelShader(psTexModNoAtBc.data(),      psTexModNoAtBc.size(),     nullptr, &psFfpTexModNoAT))     ||
 	    FAILED(dev->CreatePixelShader(psTexModAtBc.data(),        psTexModAtBc.size(),       nullptr, &psFfpTexModAT))       ||
+	    FAILED(dev->CreatePixelShader(psTexModAtMsaaBc.data(),    psTexModAtMsaaBc.size(),   nullptr, &psFfpTexModATMsaa))   ||
 	    FAILED(dev->CreatePixelShader(psTexOnlyNoAtBc.data(),     psTexOnlyNoAtBc.size(),    nullptr, &psFfpTexOnlyNoAT))    ||
 	    FAILED(dev->CreatePixelShader(psColorNoAtBc.data(),       psColorNoAtBc.size(),      nullptr, &psFfpColorNoAT))      ||
 	    FAILED(dev->CreatePixelShader(psColorAtBc.data(),         psColorAtBc.size(),        nullptr, &psFfpColorAT))        ||
@@ -881,9 +897,11 @@ void FfpShaders::Shutdown()
 	ShaderCacheFlush();
 	if (vs3d)            { vs3d->Release();            vs3d            = nullptr; }
 	if (vsRhw)           { vsRhw->Release();           vsRhw           = nullptr; }
-	if (psFfp)           { psFfp->Release();           psFfp           = nullptr; }
-	if (psFfpTexModNoAT) { psFfpTexModNoAT->Release(); psFfpTexModNoAT = nullptr; }
-	if (psFfpTexModAT)   { psFfpTexModAT->Release();   psFfpTexModAT   = nullptr; }
+	if (psFfp)             { psFfp->Release();             psFfp             = nullptr; }
+	if (psFfpATMsaa)       { psFfpATMsaa->Release();       psFfpATMsaa       = nullptr; }
+	if (psFfpTexModNoAT)   { psFfpTexModNoAT->Release();   psFfpTexModNoAT   = nullptr; }
+	if (psFfpTexModAT)     { psFfpTexModAT->Release();     psFfpTexModAT     = nullptr; }
+	if (psFfpTexModATMsaa) { psFfpTexModATMsaa->Release(); psFfpTexModATMsaa = nullptr; }
 	if (psFfpTexOnlyNoAT)   { psFfpTexOnlyNoAT->Release();   psFfpTexOnlyNoAT    = nullptr; }
 	if (psFfpColorNoAT)     { psFfpColorNoAT->Release();     psFfpColorNoAT      = nullptr; }
 	if (psFfpColorAT)       { psFfpColorAT->Release();       psFfpColorAT        = nullptr; }
@@ -903,10 +921,12 @@ void FfpShaders::Shutdown()
 }
 
 ID3D11PixelShader *SelectFastFfpPs(const FfpShaders &sh, uint32_t ffpStageCnt, bool hasTex0,
-                                   bool hasTex1, bool hasAT, bool hasSpec,
+                                   bool hasTex1, bool hasAT, bool hasSpec, bool useMsaaAt,
                                    const uint32_t (&tss0)[33], const uint32_t (&tss1)[33])
 {
-	auto pickOrFfp = [&](ID3D11PixelShader *fast) { return fast ? fast : sh.psFfp; };
+	ID3D11PixelShader *const fbPs = (useMsaaAt && hasAT && sh.psFfpATMsaa) ? sh.psFfpATMsaa : sh.psFfp;
+	ID3D11PixelShader *const tmAt = (useMsaaAt && sh.psFfpTexModATMsaa) ? sh.psFfpTexModATMsaa : sh.psFfpTexModAT;
+	auto pickOrFfp = [&](ID3D11PixelShader *fast) { return fast ? fast : fbPs; };
 	if (ffpStageCnt == 0u)
 		return pickOrFfp(hasAT ? sh.psFfpColorAT : sh.psFfpColorNoAT);
 	const uint32_t cop0 = tss0[D3DTSS_COLOROP] & 0xFFu;
@@ -953,10 +973,10 @@ ID3D11PixelShader *SelectFastFfpPs(const FfpShaders &sh, uint32_t ffpStageCnt, b
 			const bool isEnv1    = (cop1 == D3DTOP_MULTIPLYADD) && (cA0_1 == D3DTA_CURRENT) &&
 			                       ((cA1_1 == D3DTA_TEXTURE && cA2_1 == D3DTA_TFACTOR) || (cA1_1 == D3DTA_TFACTOR && cA2_1 == D3DTA_TEXTURE));
 			if (cSrc == ChSrc::TexMulDiff && aSrc == ChSrc::TexMulDiff && !proj0 && !proj1 && isEnv1 && aPass1) {
-				if (!hasTex1) return pickOrFfp(hasAT ? sh.psFfpTexModAT : sh.psFfpTexModNoAT);
-				return pickOrFfp(hasAT ? sh.psFfpCarEnvAT : sh.psFfpCarEnvNoAT);
+				if (!hasTex1) return pickOrFfp(hasAT ? tmAt : sh.psFfpTexModNoAT);
+				return pickOrFfp(hasAT ? (useMsaaAt ? fbPs : sh.psFfpCarEnvAT) : sh.psFfpCarEnvNoAT);
 			}
-			return sh.psFfp;
+			return fbPs;
 		}
 	}
 	if (cSrc == ChSrc::Diff && aSrc == ChSrc::Diff)
@@ -965,15 +985,15 @@ ID3D11PixelShader *SelectFastFfpPs(const FfpShaders &sh, uint32_t ffpStageCnt, b
 		return pickOrFfp(sh.psFfpTfacNoAT);
 	if (!proj0) {
 		if (!hasSpec && cSrc == ChSrc::Tfac && aSrc == ChSrc::TexMulTfac)
-			return pickOrFfp(sh.psFfpTfacTexAlphaAT);
+			return pickOrFfp(useMsaaAt ? fbPs : sh.psFfpTfacTexAlphaAT);
 		if (!hasSpec && !hasAT && cSrc == ChSrc::ConstMulDiff && aSrc == ChSrc::TexMulDiff)
 			return pickOrFfp(sh.psFfpConstTexAlpha);
 		if (cSrc == ChSrc::TexMulDiff && aSrc == ChSrc::TexMulDiff)
-			return pickOrFfp(hasAT ? sh.psFfpTexModAT : sh.psFfpTexModNoAT);
+			return pickOrFfp(hasAT ? tmAt : sh.psFfpTexModNoAT);
 		if (cSrc == ChSrc::Tex && aSrc == ChSrc::Tex && !hasAT)
 			return pickOrFfp(sh.psFfpTexOnlyNoAT);
 	}
-	return sh.psFfp;
+	return fbPs;
 }
 
 } // namespace mc::gfx

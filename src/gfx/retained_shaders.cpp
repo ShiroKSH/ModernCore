@@ -75,17 +75,8 @@ Texture2D                        g_texEnv      : register(t5);
 StructuredBuffer<GpuMotionDelta> g_motions     : register(t7);
 SamplerState                     g_smpLinear   : register(s0);
 
-struct VsOut {
-	float4 pos      : SV_POSITION;
-	float4 color    : COLOR0;
-	float2 uv0      : TEXCOORD0;
-	float  fog      : TEXCOORD1;
-	nointerpolation uint  texSlice : TEXCOORD2;
-	nointerpolation uint  flags    : TEXCOORD3;
-	nointerpolation float alphaRef : TEXCOORD4;
-	float4 envTc    : TEXCOORD5; // xyz = projected envmap UV, w = envFactor
-	float3 specCol  : TEXCOORD6; // D3D9 Blinn-Phong specular add
-};
+struct VsOut { float4 pos : SV_POSITION; float4 color : COLOR0; float2 uv0 : TEXCOORD0; float fog : TEXCOORD1; nointerpolation uint texSlice : TEXCOORD2; nointerpolation uint flags : TEXCOORD3; nointerpolation float alphaRef : TEXCOORD4; float4 envTc : TEXCOORD5; float3 specCol : TEXCOORD6; };
+struct VsOutMsaa { float4 pos : SV_POSITION; float4 color : COLOR0; sample float2 uv0 : TEXCOORD0; float fog : TEXCOORD1; nointerpolation uint texSlice : TEXCOORD2; nointerpolation uint flags : TEXCOORD3; nointerpolation float alphaRef : TEXCOORD4; float4 envTc : TEXCOORD5; float3 specCol : TEXCOORD6; };
 
 float4 UnpackRgba8(uint p)
 {
@@ -266,13 +257,8 @@ struct VsOutOpaque {
 	nointerpolation uint texSlice : TEXCOORD2;
 };
 
-struct VsOutCutout {
-	float4 pos                    : SV_POSITION;
-	float4 color                  : COLOR0;
-	float3 uvFog                  : TEXCOORD0;
-	nointerpolation uint  texSlice : TEXCOORD2;
-	nointerpolation float alphaRef : TEXCOORD3;
-};
+struct VsOutCutout { float4 pos : SV_POSITION; float4 color : COLOR0; float3 uvFog : TEXCOORD0; nointerpolation uint texSlice : TEXCOORD2; nointerpolation float alphaRef : TEXCOORD3; };
+struct VsOutCutoutMsaa { float4 pos : SV_POSITION; float4 color : COLOR0; sample float3 uvFog : TEXCOORD0; nointerpolation uint texSlice : TEXCOORD2; nointerpolation float alphaRef : TEXCOORD3; };
 
 VsOutOpaque VsRetainedMergedOpaque(MergedVsIn inp)
 {
@@ -331,7 +317,7 @@ float4 FinishPs(VsOut inp, float4 tex)
 {
 	float4 col = (inp.flags & 1u) ? (tex * inp.color) : inp.color;
 	float fw = fwidth(col.a);
-	if (inp.flags & 8u) { if (col.a <= inp.alphaRef) discard; if (inp.alphaRef > 0.05f && fw > 1e-4f) col.a *= saturate((col.a - inp.alphaRef) / fw); }
+	if (inp.flags & 8u) { if (col.a <= inp.alphaRef) discard; if (inp.alphaRef > 0.05f && inp.alphaRef < 0.45f && fw > 1e-4f) col.a *= saturate((col.a - inp.alphaRef) / fw); }
 	if (inp.flags & 16u) col.rgb = lerp(fogColor.rgb, col.rgb, saturate(inp.fog));
 	col.rgb = saturate(col.rgb) * motionParams.yzw;
 	return col;
@@ -345,17 +331,11 @@ float4 FinishPsOpaque(VsOut inp, float4 tex)
 	return col;
 }
 
-float4 PsRetainedArray(VsOut inp) : SV_TARGET
-{
-	float4 tex = (inp.flags & 1u) ? g_texArray.Sample(g_smpLinear, float3(inp.uv0, (float)inp.texSlice)) : float4(1, 1, 1, 1);
-	return FinishPs(inp, tex);
-}
-
-float4 PsRetainedSingle(VsOut inp) : SV_TARGET
-{
-	float4 tex = (inp.flags & 1u) ? g_texSingle.Sample(g_smpLinear, inp.uv0) : float4(1, 1, 1, 1);
-	return FinishPs(inp, tex);
-}
+float4 PsRetainedArray(VsOut inp) : SV_TARGET { return FinishPs(inp, (inp.flags & 1u) ? g_texArray.Sample(g_smpLinear, float3(inp.uv0, (float)inp.texSlice)) : float4(1, 1, 1, 1)); }
+float4 PsRetainedSingle(VsOut inp) : SV_TARGET { return FinishPs(inp, (inp.flags & 1u) ? g_texSingle.Sample(g_smpLinear, inp.uv0) : float4(1, 1, 1, 1)); }
+float4 FinishPsMsaa(VsOutMsaa inp, float4 tex) { float4 col = (inp.flags & 1u) ? (tex * inp.color) : inp.color; if ((inp.flags & 8u) && col.a <= inp.alphaRef) discard; if (inp.flags & 16u) col.rgb = lerp(fogColor.rgb, col.rgb, saturate(inp.fog)); col.rgb = saturate(col.rgb) * motionParams.yzw; return col; }
+float4 PsRetainedArrayMsaa(VsOutMsaa inp) : SV_TARGET { return FinishPsMsaa(inp, (inp.flags & 1u) ? g_texArray.Sample(g_smpLinear, float3(inp.uv0, (float)inp.texSlice)) : float4(1, 1, 1, 1)); }
+float4 PsRetainedSingleMsaa(VsOutMsaa inp) : SV_TARGET { return FinishPsMsaa(inp, (inp.flags & 1u) ? g_texSingle.Sample(g_smpLinear, inp.uv0) : float4(1, 1, 1, 1)); }
 
 [earlydepthstencil]
 float4 PsRetainedArrayOpaque(VsOut inp) : SV_TARGET
@@ -376,7 +356,14 @@ float4 PsRetainedArrayMergedCutout(VsOutCutout inp) : SV_TARGET
 {
 	float4 col = g_texArray.Sample(g_smpLinear, float3(inp.uvFog.xy, (float)inp.texSlice)) * inp.color;
 	float fw = fwidth(col.a);
-	if (inp.alphaRef >= 0.0f) { if (col.a <= inp.alphaRef) discard; if (inp.alphaRef > 0.05f && fw > 1e-4f) col.a *= saturate((col.a - inp.alphaRef) / fw); }
+	if (inp.alphaRef >= 0.0f) { if (col.a <= inp.alphaRef) discard; if (inp.alphaRef > 0.05f && inp.alphaRef < 0.45f && fw > 1e-4f) col.a *= saturate((col.a - inp.alphaRef) / fw); }
+	col.rgb = saturate(lerp(fogColor.rgb, col.rgb, inp.uvFog.z)) * motionParams.yzw;
+	return col;
+}
+float4 PsRetainedArrayMergedCutoutMsaa(VsOutCutoutMsaa inp) : SV_TARGET
+{
+	float4 col = g_texArray.Sample(g_smpLinear, float3(inp.uvFog.xy, (float)inp.texSlice)) * inp.color;
+	if (inp.alphaRef >= 0.0f && col.a <= inp.alphaRef) discard;
 	col.rgb = saturate(lerp(fogColor.rgb, col.rgb, inp.uvFog.z)) * motionParams.yzw;
 	return col;
 }
@@ -933,9 +920,9 @@ bool RetainedShaders::Init(ID3D11Device *dev)
 	if (!makeVS("VsRetainedRigid", vsRigid, &vsBc) || !makeVS("VsRetainedMerged", vsMerged, &vsMrgBc) ||
 	    !makeVS("VsRetainedMergedOpaque", vsMergedOpaque) || !makeVS("VsRetainedMergedCutout", vsMergedCutout) ||
 	    !makeVS("VsRetainedSkinned", vsSkinned, &vsSkinBc) || !makeVS("VsRetainedIm3D", vsIm3D, &vsIm3DBc) ||
-	    !makePS("PsRetainedArray", psArray) || !makePS("PsRetainedSingle", psSingle) ||
+	    !makePS("PsRetainedArray", psArray) || !makePS("PsRetainedArrayMsaa", psArrayMsaa) || !makePS("PsRetainedSingle", psSingle) || !makePS("PsRetainedSingleMsaa", psSingleMsaa) ||
 	    !makePS("PsRetainedArrayOpaque", psArrayOpaque) || !makePS("PsRetainedArrayMergedOpaque", psArrayMergedOpaque) ||
-	    !makePS("PsRetainedArrayMergedCutout", psArrayMergedCutout) || !makePS("PsRetainedSingleOpaque", psSingleOpaque) ||
+	    !makePS("PsRetainedArrayMergedCutout", psArrayMergedCutout) || !makePS("PsRetainedArrayMergedCutoutMsaa", psArrayMergedCutoutMsaa) || !makePS("PsRetainedSingleOpaque", psSingleOpaque) ||
 	    !makePS("PsRetainedArrayCar", psArrayCar) || !makePS("PsRetainedSingleCar", psSingleCar) ||
 	    !makePS("PsRetainedIm3D", psIm3D) || !makePS("PsRetainedIm3DOpaque", psIm3DOpaque) ||
 	    !makeCS("CsHiZInit4Mips", csHiZInit4) || !makeCS("CsHiZDown3Mips", csHiZDown3) ||
@@ -990,7 +977,7 @@ void RetainedShaders::Shutdown()
 {
 	auto rel = [](auto *&p) { if (p) { p->Release(); p = nullptr; } };
 	rel(vsRigid); rel(vsMerged); rel(vsMergedOpaque); rel(vsMergedCutout); rel(vsSkinned); rel(vsIm3D);
-	rel(psArray); rel(psSingle); rel(psArrayOpaque); rel(psArrayMergedOpaque); rel(psArrayMergedCutout); rel(psSingleOpaque); rel(psArrayCar); rel(psSingleCar); rel(psIm3D); rel(psIm3DOpaque);
+	rel(psArray); rel(psArrayMsaa); rel(psSingle); rel(psSingleMsaa); rel(psArrayOpaque); rel(psArrayMergedOpaque); rel(psArrayMergedCutout); rel(psArrayMergedCutoutMsaa); rel(psSingleOpaque); rel(psArrayCar); rel(psSingleCar); rel(psIm3D); rel(psIm3DOpaque);
 	rel(csHiZInit4); rel(csHiZDown3); rel(csCull); rel(csCullSB); rel(csPackRefs); rel(csPackStatic);
 	rel(ilRigid); rel(ilMerged); rel(ilSkinned); rel(ilIm3D);
 }

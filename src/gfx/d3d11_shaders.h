@@ -17,8 +17,10 @@ struct FfpShaders {
 	ID3D11VertexShader  *vs3d            = nullptr;
 	ID3D11VertexShader  *vsRhw           = nullptr;
 	ID3D11PixelShader   *psFfp           = nullptr;
+	ID3D11PixelShader   *psFfpATMsaa     = nullptr;
 	ID3D11PixelShader   *psFfpTexModNoAT = nullptr;
 	ID3D11PixelShader   *psFfpTexModAT   = nullptr;
+	ID3D11PixelShader   *psFfpTexModATMsaa = nullptr;
 	ID3D11PixelShader   *psFfpTexOnlyNoAT    = nullptr;
 	ID3D11PixelShader   *psFfpColorNoAT      = nullptr;
 	ID3D11PixelShader   *psFfpColorAT        = nullptr;
@@ -46,7 +48,7 @@ bool CompileHlsl(const char *src, size_t len, const char *entry, const char *pro
                  std::vector<uint8_t> &outDxbc, bool silent = false);
 bool TranspileD3D9Shader(ID3D11Device *dev, const DWORD *bytecode, size_t dwords, TranspiledShader &out);
 ID3D11PixelShader *SelectFastFfpPs(const FfpShaders &sh, uint32_t ffpStageCnt, bool hasTex0,
-                                   bool hasTex1, bool hasAT, bool hasSpec,
+                                   bool hasTex1, bool hasAT, bool hasSpec, bool useMsaaAt,
                                    const uint32_t (&tss0)[33], const uint32_t (&tss1)[33]);
 
 // Exact double-precision Reversed-Z projection (col2_rev = col3 - col2): eliminates float32

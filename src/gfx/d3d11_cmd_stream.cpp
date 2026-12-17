@@ -144,7 +144,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 	const bool snapsOk = !keepReplay && !directToBb && mainColorRes && (isReplay || (willPinReplay && !mtInfo.overwritesMainFirst)) && EnsureSimColorSnapshots(mainColorRes);
 	const bool wantMsaa2d = !keepReplay && !directToBb && !m_prepSkipDraw && mtInfo.mainIsMsaa &&
 	                        mtInfo.msaa2dStartOff != UINT32_MAX && mainColorRes && EnsureMsaa2dTarget(mainColorRes);
-	bool msaa2dActive = false;
+	bool msaa2dActive = false; m_curRtIsMsaa = false; if (m_retainedReady) m_retained.SetRtIsMsaa(false);
 	if (!isReplay && !keepReplay) { m_lastPrepSkippedDraw = prepSkip; m_lastSimDirectBb = directToBb && !mtInfo.reusesOffscreenRt && !effBindsMain2; }
 	if (m_retainedReady && prepSkip) m_retained.SetPrepSkipDraw(true);
 	if (m_retainedReady && !keepReplay && !isReplay && !buf.MotionDeltas().empty())
@@ -278,6 +278,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			flushSimDynPrimBatch(); m_canCoalesceDynPrim = false;
 			m_ctx->ResolveSubresource(m_msaa2dTex, 0u, mainColorRes, 0u, DXGI_FORMAT_B8G8R8A8_UNORM);
 			msaa2dActive = true; activeMainRtv = m_msaa2dRtv; m_execMainRtv = m_msaa2dRtv;
+			m_curRtIsMsaa = false; if (m_retainedReady) m_retained.SetRtIsMsaa(false);
 			if (m_curRtv == effectiveMainRtv) {
 				if (m_curRtRes) m_curRtRes->Release();
 				m_curRtRes = m_msaa2dTex; m_curRtRes->AddRef();
@@ -380,6 +381,7 @@ bool D3D11Executor::Execute(const FrameCmdBuffer &buf, bool isReplay,
 			}
 			if (boundDsv != m_curDsv && m_retainedReady) m_retained.InvalidateHiZ();
 			m_curRtv = boundRtv; m_curDsv = boundDsv; m_curRoDsv = (isMainTarget && msaa2dActive) ? nullptr : c.roDsv;
+			m_curRtIsMsaa = isMainTarget && mtInfo.mainIsMsaa && !msaa2dActive && !directToBb; if (m_retainedReady) m_retained.SetRtIsMsaa(m_curRtIsMsaa && !m_isVirtualGpu);
 			m_curDsSrv = (isMainTarget && msaa2dActive) ? nullptr : c.dsSrv; m_dsvBoundRo = false;
 			m_curRtW = c.rtW; m_curRtH = c.rtH;
 			// Force CB/SRV re-bind on RT switch so Sim records CbReplayEntry for Replay (both MAIN and reused OFF).

@@ -254,6 +254,7 @@ public:
 	void BeginFrame(uint32_t frameSeq, bool isReplay, float subTickAlpha = 1.0f, bool hasLiveView = false);
 	void InvalidateCache();
 	void InvalidateHiZ() { m_hiZValid = false; m_hiZBuiltThisFrame = false; m_hiZDepthSrv = nullptr; }
+	void SetRtIsMsaa(bool v) { m_rtIsMsaa = v; }
 
 	void ExecuteBatch(const RetainedFrameEnv &env, const RetainedDrawSubmit *items, uint32_t count,
 	                  ID3D11RenderTargetView *curRtv, ID3D11DepthStencilView *curDsv,
@@ -707,6 +708,7 @@ private:
 	ID3D11SamplerState         *m_smpTrilinear = nullptr;
 	uint8_t                     m_anisoTier    = 2u;
 	bool                        m_isLowEndIgpu = false;
+	bool                        m_rtIsMsaa     = false;
 	ID3D11SamplerState *ActiveWorldSampler() const {
 		if ((m_useDefaultSrvRing || m_anisoTier == 0u) && m_smpTrilinear) return m_smpTrilinear;
 		if (m_anisoTier == 1u && m_smpAniso4) return m_smpAniso4;

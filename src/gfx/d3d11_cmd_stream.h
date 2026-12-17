@@ -962,7 +962,7 @@ private:
 	uint32_t                  m_replayClSeqCount = 0u, m_replayClPoolEpoch = 0u;
 	uint32_t                  m_replayClDrawCalls = 0u, m_replayClHudSaved = 0u;
 	ID3D11RenderTargetView   *m_replayClRtv = nullptr;
-	bool                      m_replayClDirectBb = false, m_replayClUsedMsaa2d = false, m_replayClOverwritesMain = true, m_replayClReusesOffRt = false, m_replayClBindsMain = false;
+	bool                      m_replayClDirectBb = false, m_replayClUsedMsaa2d = false, m_replayClOverwritesMain = true, m_replayClReusesOffRt = false, m_replayClBindsMain = false, m_curRtIsMsaa = false;
 	VsFrameSlotDesc           m_clVsFrameSlots[128]{};
 	uint32_t                  m_clVsFrameSlotCount = 0u, m_clPassMotionSlotCount = 0u;
 	PassMotionSlotDesc        m_clPassMotionSlots[1024]{};

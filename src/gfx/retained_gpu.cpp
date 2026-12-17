@@ -523,7 +523,7 @@ void RetainedGpuRenderer::RunCullAndDrawPass(const FrameCB &baseCb, uint32_t pha
 	m_ctx->OMSetBlendState(bs, bf, 0xFFFFFFFFu);
 	m_ctx->OMSetDepthStencilState(ds, 0);
 
-	RigidBindState st{};
+	RigidBindState st{}; st.curDs = ds;
 	for (uint32_t g = 0; g < nGroups; ++g) {
 		const MeshGroup &mg = groups[g];
 		// CPU conservative frustum pre-cull: skip driver DrawIndexedInstancedIndirect for groups 100% outside frustum.

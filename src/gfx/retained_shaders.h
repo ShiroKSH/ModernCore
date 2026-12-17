@@ -15,10 +15,13 @@ struct RetainedShaders {
 	ID3D11VertexShader  *vsSkinned            = nullptr;
 	ID3D11VertexShader  *vsIm3D               = nullptr;
 	ID3D11PixelShader   *psArray              = nullptr;
+	ID3D11PixelShader   *psArrayMsaa          = nullptr;
 	ID3D11PixelShader   *psSingle             = nullptr;
+	ID3D11PixelShader   *psSingleMsaa         = nullptr;
 	ID3D11PixelShader   *psArrayOpaque        = nullptr;
 	ID3D11PixelShader   *psArrayMergedOpaque  = nullptr;
 	ID3D11PixelShader   *psArrayMergedCutout  = nullptr;
+	ID3D11PixelShader   *psArrayMergedCutoutMsaa = nullptr;
 	ID3D11PixelShader   *psSingleOpaque      = nullptr;
 	ID3D11PixelShader   *psArrayCar          = nullptr;
 	ID3D11PixelShader   *psSingleCar         = nullptr;

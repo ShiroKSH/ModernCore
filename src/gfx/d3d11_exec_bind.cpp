@@ -748,11 +748,15 @@ void D3D11Executor::BindPipelineForDraw(bool isReplay, uint32_t cmdOff, D3DPRIMI
 			(m_rs[D3DRS_ALPHABLENDENABLE] != 0u && m_rs[D3DRS_SRCBLEND] == D3DBLEND_ZERO && m_rs[D3DRS_DESTBLEND] == D3DBLEND_ONE &&
 			 m_rs[D3DRS_BLENDOP] == D3DBLENDOP_ADD && (!m_rs[D3DRS_SEPARATEALPHABLENDENABLE] ||
 			  (m_rs[D3DRS_SRCBLENDALPHA] == D3DBLEND_ZERO && m_rs[D3DRS_DESTBLENDALPHA] == D3DBLEND_ONE && m_rs[D3DRS_BLENDOPALPHA] == D3DBLENDOP_ADD))));
+		const bool useMsaaAt = m_curRtIsMsaa && !m_isVirtualGpu && !isRhw && hasAT && (m_rs[D3DRS_ZENABLE] != 0u) &&
+		                       (atFn == D3DCMP_GREATER || atFn == D3DCMP_GREATEREQUAL || atFn == D3DCMP_LESS || atFn == D3DCMP_LESSEQUAL);
 		if (noColorWr && !hasAT) {
 			targetPs = nullptr;
 		} else if (!prepSkip && ffpStageCnt <= 2u) {
 			targetPs = SelectFastFfpPs(m_shaders, ffpStageCnt, m_boundTex[0] != nullptr, m_boundTex[1] != nullptr,
-			                           hasAT, hasSpec, m_tss[0], m_tss[1]);
+			                           hasAT, hasSpec, useMsaaAt, m_tss[0], m_tss[1]);
+		} else if (useMsaaAt && m_shaders.psFfpATMsaa) {
+			targetPs = m_shaders.psFfpATMsaa;
 		}
 		if (targetPs != m_boundPs) { if (!prepSkip) m_ctx->PSSetShader(targetPs, nullptr, 0); m_boundPs = targetPs; }
 		if (targetPs != nullptr) {
