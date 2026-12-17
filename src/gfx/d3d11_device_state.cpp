@@ -497,8 +497,6 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::SetRenderState(D3DRENDERSTATETYPE s
 {
 	const uint32_t s = static_cast<uint32_t>(state);
 	if (s >= 256u) return D3D_OK;
-	const uintptr_t retAddr = reinterpret_cast<uintptr_t>(_ReturnAddress());
-	if (retAddr < 0x007E0000u || retAddr >= 0x00825000u) FlushRwDirtyStatesIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	if (m_recordingSb) {
 		m_recordingSb->Snap().rs[s] = val;
@@ -729,8 +727,6 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetFVF(DWORD *fvf)
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::SetVertexShader(IDirect3DVertexShader9 *vs)
 {
-	const uintptr_t retAddr = reinterpret_cast<uintptr_t>(_ReturnAddress());
-	if (retAddr < 0x007E0000u || retAddr >= 0x00825000u) FlushRwDirtyStatesIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	auto *s = static_cast<D11VertexShader9 *>(vs);
 	if (m_recordingSb) {
@@ -761,8 +757,6 @@ HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::GetVertexShader(IDirect3DVertexShad
 
 HRESULT STDMETHODCALLTYPE ProxyD3D11Device9::SetPixelShader(IDirect3DPixelShader9 *ps)
 {
-	const uintptr_t retAddr = reinterpret_cast<uintptr_t>(_ReturnAddress());
-	if (retAddr < 0x007E0000u || retAddr >= 0x00825000u) FlushRwDirtyStatesIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	auto *s = static_cast<D11PixelShader9 *>(ps);
 	if (m_recordingSb) {

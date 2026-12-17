@@ -519,6 +519,8 @@ void ProxyD3D11Device9::RecordUploadTex2D(D11Surface9 *owner, ID3D11Texture2D *t
 		AcquireSRWLockExclusive(&m_asyncLock); m_asyncUploads.push_back(std::move(op)); m_hasAsyncUploads.store(true, std::memory_order_release); ReleaseSRWLockExclusive(&m_asyncLock);
 		return;
 	}
+	if (owner && owner->OwnerTex() && m_curCmd && owner->OwnerTex()->m_lastRetainFrame == m_curCmd->FrameSeq())
+		FlushRetainedIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	const bool firstStatic = owner && !owner->WasUploadedOnce() && !owner->IsGpuWritten() &&
 	                         !owner->IsMainBackBuffer() && ((owner->Desc().Usage & (D3DUSAGE_DYNAMIC | D3DUSAGE_RENDERTARGET)) == 0);
@@ -568,6 +570,8 @@ void ProxyD3D11Device9::RecordUploadTex2DConverted(D11Surface9 *owner, ID3D11Tex
 		AcquireSRWLockExclusive(&m_asyncLock); m_asyncUploads.push_back(std::move(op)); m_hasAsyncUploads.store(true, std::memory_order_release); ReleaseSRWLockExclusive(&m_asyncLock);
 		return;
 	}
+	if (owner && owner->OwnerTex() && m_curCmd && owner->OwnerTex()->m_lastRetainFrame == m_curCmd->FrameSeq())
+		FlushRetainedIfPending();
 	ApiLockGuard lock(&m_apiLock);
 	const bool firstStatic = owner && !owner->WasUploadedOnce() && !owner->IsGpuWritten() &&
 	                         !owner->IsMainBackBuffer() && ((owner->Desc().Usage & (D3DUSAGE_DYNAMIC | D3DUSAGE_RENDERTARGET)) == 0);
@@ -935,7 +939,8 @@ bool ProxyD3D11Device9::ReadbackSurfaceToCpu(D11Surface9 *surf, const char *reas
 	}
 
 	const bool isMain = (surf == m_mainColor);
-	const bool needFlush = !frontBuffer && (isMain || surf->IsGpuWritten()) && m_curCmd && m_curCmd->CmdBytes() > 0 && m_curSlot >= 0;
+	const bool curFrameWritten = (surf->m_mainCmdWriteFrame == m_frameId.load(std::memory_order_relaxed));
+	const bool needFlush = !frontBuffer && (isMain || surf->IsGpuWritten() || curFrameWritten) && m_curCmd && m_curCmd->CmdBytes() > 0 && m_curSlot >= 0;
 	const bool canPreserve = !isMain && !m_mainColorDirtyThisFrame && !m_emittedRetainedThisFrame;
 	bool ok = false;
 	if (frontBuffer) {

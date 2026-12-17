@@ -64,10 +64,11 @@ public:
 		uint8_t *p = RawByteBufAlloc(n);
 		auto *nb = p ? new (std::nothrow) SharedBlock{ p, n, { 1u } } : nullptr;
 		if (!nb) { if (p) RawByteBufRecycle(p, n); return; }
-		if (preserveContents && m_blk->ptr)
+		if (m_blk->ptr)
 			memcpy(p, m_blk->ptr, n);
 		else if (p)
 			memset(p, 0, n);
+		(void)preserveContents;
 		m_blk->Release();
 		m_blk = nb;
 	}

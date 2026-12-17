@@ -596,7 +596,8 @@ HRESULT ProxyD3D11Device9::ResetInternal(D3DPRESENT_PARAMETERS *pPP)
 	m_mainColorDirtyThisFrame  = false;
 	m_emittedRetainedThisFrame = false;
 	m_curPassthroughMotionId   = 0u;
-	ResetGammaRampToIdentity();
+	if (m_pp.Windowed != FALSE || m_extWindowed || m_userWindowed) ResetGammaRampToIdentity();
+	else m_presenter.SetGammaRamp(m_gamma);
 	InitDefaultState();
 
 	if (!m_curCmd)

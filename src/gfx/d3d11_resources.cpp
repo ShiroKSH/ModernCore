@@ -523,22 +523,23 @@ bool D11Surface9::TryTrimCpuBufIfTransient(bool forceDrop)
 HRESULT STDMETHODCALLTYPE D11Surface9::LockRect(D3DLOCKED_RECT *pLockedRect, CONST RECT *pRect, DWORD Flags)
 {
 	if (!pLockedRect) return D3DERR_INVALIDCALL;
-	const bool isReadOnly          = (Flags & D3DLOCK_READONLY) != 0;
-	const bool wasEmpty            = m_cpuBuf.empty();
-	const bool needReadOnlyRestore = wasEmpty && m_uploadedOnce && isReadOnly;
-	const bool willReadback        = (m_isMainBB || m_gpuWritten || needReadOnlyRestore) && m_dev && m_tex;
+	const bool isReadOnly         = (Flags & D3DLOCK_READONLY) != 0;
+	const bool isFullRect         = !pRect || (pRect->left == 0 && pRect->top == 0 &&
+	                                           static_cast<uint32_t>(pRect->right) == m_desc.Width &&
+	                                           static_cast<uint32_t>(pRect->bottom) == m_desc.Height);
+	const bool isDiscard          = ((Flags & D3DLOCK_DISCARD) != 0) && isFullRect;
+	const bool wasEmpty           = m_cpuBuf.empty();
+	const bool needEvictedRestore = wasEmpty && m_uploadedOnce && !isDiscard;
+	const bool willReadback       = (m_isMainBB || m_gpuWritten || needEvictedRestore) && m_dev && m_tex;
 	if ((!isReadOnly || willReadback) && HasInflightUploads() && m_dev)
 		m_dev->DrainStaticTexUploads();
-	const bool isFullRect = !pRect || (pRect->left == 0 && pRect->top == 0 &&
-	                                   static_cast<uint32_t>(pRect->right) == m_desc.Width &&
-	                                   static_cast<uint32_t>(pRect->bottom) == m_desc.Height);
 	// Skip pointless 1-8 MB memset(0) when ReadbackSurfaceToCpu or a full-rect write is about to overwrite the entire CPU buffer.
 	const bool wantZero = !willReadback && (!isFullRect || isReadOnly);
 	EnsureCpuBuf(wantZero);
 	if (m_cpuBuf.empty()) return D3DERR_OUTOFVIDEOMEMORY;
 
 	m_lockReadOnly = isReadOnly;
-	m_lockDiscard  = ((Flags & D3DLOCK_DISCARD) != 0) && isFullRect;
+	m_lockDiscard  = isDiscard;
 	if (!isReadOnly || willReadback)
 		m_cpuBuf.ensureWritable(!willReadback && !m_lockDiscard);
 	if (m_lockDiscard) m_hasPartialLock = false;
@@ -546,19 +547,18 @@ HRESULT STDMETHODCALLTYPE D11Surface9::LockRect(D3DLOCKED_RECT *pLockedRect, CON
 	if (pRect) m_lockRect = *pRect;
 	if (!isFullRect) m_hasPartialLock = true;
 	if (!isFullRect || m_uploadedOnce)
-		m_keepCpuBuf = true; // Sub-rect / repeated updaters (CEF, ID3DXFont) retain CPU backing without GPU readback.
+		m_keepCpuBuf = true; // Sub-rect / repeated updaters (CEF, ID3DXFont, AmazingPainter) retain CPU backing without GPU readback.
 
-	// Only read back from GPU if the GPU actually wrote to this surface (RT / mainBB / StretchRect),
-	// or if the caller explicitly requested D3DLOCK_READONLY after the CPU buffer was evicted.
-	// Never stall on write locks of D3DPOOL_MANAGED textures (D3DLOCK_DISCARD is illegal on MANAGED, and
-	// UnlockRect uploads only the locked D3D11_BOX sub-rect).
-	if (needReadOnlyRestore && m_desc.Pool == D3DPOOL_MANAGED && !m_gpuWritten && m_cpuBuf.size() <= 4u * 1024u * 1024u)
-		m_keepCpuBuf = true; // Keep CPU copy on managed textures that get read back repeatedly (eliminates streaming stalls).
+	// Restore evicted D3DPOOL_MANAGED textures from VRAM once on non-discard re-lock (e.g. AmazingPainter
+	// RGB-only updates preserving startup alpha=0xFF) and pin m_keepCpuBuf so future locks never stall.
+	if (needEvictedRestore && m_desc.Pool == D3DPOOL_MANAGED && !m_gpuWritten && m_cpuBuf.size() <= 4u * 1024u * 1024u)
+		m_keepCpuBuf = true;
 	if (willReadback) {
-		if (m_dev->ReadbackSurfaceToCpu(this, m_lockReadOnly ? "LockRect(RO)" : "LockRect(RW)")) {
+		const char *rbTag = m_lockReadOnly ? "LockRect(RO)" : ((m_gpuWritten || m_isMainBB) ? "LockRect(RW)" : "LockRect(Restore)");
+		if (m_dev->ReadbackSurfaceToCpu(this, rbTag)) {
 			if (!m_isMainBB) {
 				m_gpuWritten = false;
-				if (m_lockReadOnly && m_cpuBuf.size() <= 4u * 1024u * 1024u)
+				if ((m_lockReadOnly || needEvictedRestore) && m_cpuBuf.size() <= 4u * 1024u * 1024u)
 					m_keepCpuBuf = true;
 			}
 		} else if (wasEmpty) {
