@@ -187,6 +187,14 @@ const uint8_t *FindMem(const uint8_t *hay, size_t hayLen, const void *needle, si
 using CreateWaitableTimerExWFn = HANDLE(WINAPI *)(LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD);
 constexpr DWORD kCreateWaitableTimerHighRes = 0x00000002u;
 
+bool IsGetFpsPrologue(const uint8_t *fn)
+{
+	if (fn[0] == 0xD9u && fn[1] == 0x41u && fn[2] == 0x08u && fn[3] == 0xC3u) return true; // fld dword ptr [ecx+8]; ret
+	if (fn[0] == 0xF3u && fn[1] == 0x0Fu && fn[2] == 0x10u && fn[3] == 0x41u && fn[4] == 0x08u && fn[5] == 0xC3u) return true; // movss xmm0, [ecx+8]; ret
+	if (fn[0] == 0x8Bu && fn[1] == 0x41u && fn[2] == 0x08u && fn[3] == 0xC3u) return true; // mov eax, [ecx+8]; ret
+	return false;
+}
+
 bool TryHookSampfuncsFpsSeh(HMODULE hSf)
 {
 	__try {
@@ -199,15 +207,19 @@ bool TryHookSampfuncsFpsSeh(HMODULE hSf)
 		const IMAGE_SECTION_HEADER *secs = IMAGE_FIRST_SECTION(nt);
 		const WORD nSecs = nt->FileHeader.NumberOfSections;
 
+		// Pass 0 searches non-exec sections (.rdata); Pass 1 also scans RWX packed sections (e.g. UPX0 in SAMPFUNCS 5.3/5.4 R1).
 		const uint8_t *strPos = nullptr;
-		for (WORD s = 0; s < nSecs && !strPos; ++s) {
-			if ((secs[s].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0) continue;
-			if (secs[s].VirtualAddress >= imgSize) continue;
-			const size_t sz = (std::min)(static_cast<size_t>(secs[s].Misc.VirtualSize),
-			                             static_cast<size_t>(imgSize - secs[s].VirtualAddress));
-			const uint8_t *p = base + secs[s].VirtualAddress;
-			if (sz == 0 || !IsReadableRange(p, sz)) continue;
-			strPos = FindMem(p, sz, "FPS \0", 5);
+		for (int pass = 0; pass < 2 && !strPos; ++pass) {
+			for (WORD s = 0; s < nSecs && !strPos; ++s) {
+				const bool isExec = (secs[s].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0;
+				if ((pass == 0 && isExec) || (pass == 1 && !isExec)) continue;
+				if (secs[s].VirtualAddress >= imgSize) continue;
+				const size_t sz = (std::min)(static_cast<size_t>(secs[s].Misc.VirtualSize),
+				                             static_cast<size_t>(imgSize - secs[s].VirtualAddress));
+				const uint8_t *p = base + secs[s].VirtualAddress;
+				if (sz == 0 || !IsReadableRange(p, sz)) continue;
+				strPos = FindMem(p, sz, "FPS \0", 5);
+			}
 		}
 		if (!strPos) return false;
 
@@ -216,6 +228,8 @@ bool TryHookSampfuncsFpsSeh(HMODULE hSf)
 		memcpy(pushStr + 1, &strVa, 4);
 
 		uintptr_t sfRenderVa = 0;
+		const uintptr_t imgStart = reinterpret_cast<uintptr_t>(base);
+		const uintptr_t imgEnd   = imgStart + imgSize;
 		for (WORD s = 0; s < nSecs && !sfRenderVa; ++s) {
 			if ((secs[s].Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) continue;
 			if (secs[s].VirtualAddress >= imgSize) continue;
@@ -226,20 +240,29 @@ bool TryHookSampfuncsFpsSeh(HMODULE hSf)
 			if (sz == 0 || !IsReadableRange(secBegin, sz)) continue;
 			const uint8_t *cur = secBegin;
 			while (const uint8_t *hit = FindMem(cur, static_cast<size_t>(secEnd - cur), pushStr, 5)) {
-				for (size_t back = 10u; back <= 64u && hit >= secBegin + back; ++back) {
+				for (size_t back = 10u; back <= 128u && hit >= secBegin + back; ++back) {
 					const uint8_t *cand = hit - back;
-					if (cand[0] != 0xB9 || cand[5] != 0xE8) continue;
-					uint32_t objVa = 0;
-					int32_t rel = 0;
-					memcpy(&objVa, cand + 1, 4);
-					memcpy(&rel, cand + 6, 4);
-					const uintptr_t fnVa = reinterpret_cast<uintptr_t>(cand + 10) + static_cast<intptr_t>(rel);
-					if (objVa < reinterpret_cast<uintptr_t>(base) || objVa + 12u > reinterpret_cast<uintptr_t>(base + imgSize))
+					uintptr_t objVa = 0u, fnVa = 0u;
+					if (cand[0] == 0xB9u && cand[5] == 0xE8u) {
+						uint32_t va = 0u; int32_t rel = 0;
+						memcpy(&va, cand + 1, 4); memcpy(&rel, cand + 6, 4);
+						objVa = va;
+						fnVa  = reinterpret_cast<uintptr_t>(cand + 10) + static_cast<intptr_t>(rel);
+					} else if (back >= 11u && cand[0] == 0x8Bu && cand[1] == 0x0Du && cand[6] == 0xE8u) {
+						uint32_t ptrVa = 0u; int32_t rel = 0;
+						memcpy(&ptrVa, cand + 2, 4); memcpy(&rel, cand + 7, 4);
+						if (ptrVa >= imgStart && ptrVa + 4u <= imgEnd) {
+							uint32_t deref = 0u; memcpy(&deref, reinterpret_cast<const void *>(ptrVa), 4);
+							if (deref >= 0x10000u && IsReadableRange(reinterpret_cast<const void *>(deref), 12u))
+								objVa = deref;
+						}
+						fnVa = reinterpret_cast<uintptr_t>(cand + 11) + static_cast<intptr_t>(rel);
+					} else {
 						continue;
-					if (fnVa < reinterpret_cast<uintptr_t>(base) || fnVa + 4u > reinterpret_cast<uintptr_t>(base + imgSize))
-						continue;
-					static constexpr uint8_t kGetFpsBytes[4] = { 0xD9, 0x41, 0x08, 0xC3 }; // fld dword ptr [ecx+8]; ret
-					if (memcmp(reinterpret_cast<const void *>(fnVa), kGetFpsBytes, 4) == 0) {
+					}
+					if (objVa < 0x10000u || fnVa < imgStart || fnVa + 6u > imgEnd) continue;
+					if (cand[0] == 0xB9u && (objVa < imgStart || objVa + 12u > imgEnd)) continue;
+					if (IsGetFpsPrologue(reinterpret_cast<const uint8_t *>(fnVa))) {
 						sfRenderVa = objVa;
 						break;
 					}
@@ -250,12 +273,12 @@ bool TryHookSampfuncsFpsSeh(HMODULE hSf)
 		}
 		if (!sfRenderVa) return false;
 
-		// Suppress SFRender::UpdateFps's 240ms Sim-rate overwrite (`sub eax, 0xF0` ... `movss [edi/esi+8], xmm0`).
+		// Suppress SFRender::UpdateFps's 240ms Sim-rate overwrite (`sub eax, 0xF0` ... `movss [reg+8], xmmN` or `fstp [reg+8]`).
 		bool patchedWrite = false;
 		static constexpr uint8_t kSubF0[5] = { 0x2D, 0xF0, 0x00, 0x00, 0x00 };
-		static constexpr uint8_t kMovEdi[5] = { 0xF3, 0x0F, 0x11, 0x47, 0x08 };
-		static constexpr uint8_t kMovEsi[5] = { 0xF3, 0x0F, 0x11, 0x46, 0x08 };
-		static constexpr uint8_t kNop5[5]   = { 0x90, 0x90, 0x90, 0x90, 0x90 };
+		static constexpr uint8_t kNop8[8]  = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+		static constexpr uint8_t kFstpPop[6] = { 0xDD, 0xD8, 0x90, 0x90, 0x90, 0x90 }; // fstp st(0); nop...
+		const uint32_t mfpsVa = static_cast<uint32_t>(sfRenderVa + 8u);
 		for (WORD s = 0; s < nSecs && !patchedWrite; ++s) {
 			if ((secs[s].Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) continue;
 			if (secs[s].VirtualAddress >= imgSize) continue;
@@ -266,13 +289,40 @@ bool TryHookSampfuncsFpsSeh(HMODULE hSf)
 			if (sz == 0 || !IsReadableRange(secBegin, sz)) continue;
 			const uint8_t *cur = secBegin;
 			while (const uint8_t *hit = FindMem(cur, static_cast<size_t>(secEnd - cur), kSubF0, 5)) {
-				const size_t win = (std::min)(static_cast<size_t>(secEnd - hit), static_cast<size_t>(160u));
-				const uint8_t *wr = FindMem(hit, win, kMovEdi, 5);
-				if (!wr) wr = FindMem(hit, win, kMovEsi, 5);
-				if (wr && PatchBytes(reinterpret_cast<uintptr_t>(wr), nullptr, kNop5, 5)) {
-					patchedWrite = true;
-					break;
+				const size_t win = (std::min)(static_cast<size_t>(secEnd - hit), static_cast<size_t>(192u));
+				for (size_t off = 5u; off + 3u <= win; ++off) {
+					const uint8_t *w = hit + off;
+					// movss [eax/ecx/edx/ebx/esi/edi + 8], xmm0..xmm7 (e.g. R1 uses xmm0=0x47, R3-1 uses xmm1=0x4F)
+					if (off + 5u <= win && w[0] == 0xF3u && w[1] == 0x0Fu && w[2] == 0x11u && w[4] == 0x08u) {
+						const uint8_t rm = w[3] & 0xC7u;
+						if (rm == 0x47u || rm == 0x46u || rm == 0x43u || rm == 0x41u || rm == 0x42u || rm == 0x40u) {
+							if (PatchBytes(reinterpret_cast<uintptr_t>(w), nullptr, kNop8, 5)) {
+								patchedWrite = true; break;
+							}
+						}
+					}
+					// movss [sfRenderVa + 8], xmmN
+					if (off + 8u <= win && w[0] == 0xF3u && w[1] == 0x0Fu && w[2] == 0x11u && (w[3] & 0xC7u) == 0x05u) {
+						uint32_t absVa = 0u; memcpy(&absVa, w + 4, 4);
+						if (absVa == mfpsVa && PatchBytes(reinterpret_cast<uintptr_t>(w), nullptr, kNop8, 8)) {
+							patchedWrite = true; break;
+						}
+					}
+					// x87 fstp dword ptr [reg + 8] -> replace with `fstp st(0); nop` to preserve x87 stack depth
+					if (w[0] == 0xD9u && (w[1] & 0xF8u) == 0x58u && (w[1] & 7u) != 4u && w[2] == 0x08u) {
+						if (PatchBytes(reinterpret_cast<uintptr_t>(w), nullptr, kFstpPop, 3)) {
+							patchedWrite = true; break;
+						}
+					}
+					// x87 fstp dword ptr [sfRenderVa + 8]
+					if (off + 6u <= win && w[0] == 0xD9u && w[1] == 0x1Du) {
+						uint32_t absVa = 0u; memcpy(&absVa, w + 2, 4);
+						if (absVa == mfpsVa && PatchBytes(reinterpret_cast<uintptr_t>(w), nullptr, kFstpPop, 6)) {
+							patchedWrite = true; break;
+						}
+					}
 				}
+				if (patchedWrite) break;
 				cur = hit + 1;
 			}
 		}
@@ -392,9 +442,11 @@ void SyncExternalFpsCounters()
 {
 	if ((++g_sfProbeTick & 63u) == 1u) {
 		if (!g_sfFpsPtr) {
+			static uint32_t s_sfRetries = 0u;
 			HMODULE hSf = GetModuleHandleA("SAMPFUNCS.asi");
-			if (hSf && hSf != g_sfScannedMod) {
-				g_sfScannedMod = hSf;
+			if (hSf && (hSf != g_sfScannedMod || s_sfRetries < 8u)) {
+				if (hSf != g_sfScannedMod) { g_sfScannedMod = hSf; s_sfRetries = 0u; }
+				++s_sfRetries;
 				TryHookSampfuncsFpsSeh(hSf);
 			}
 		}

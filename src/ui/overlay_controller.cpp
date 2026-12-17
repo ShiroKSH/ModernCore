@@ -767,9 +767,12 @@ LRESULT CALLBACK MenuGetMsgHook(int code, WPARAM wp, LPARAM lp)
 {
 	if (code == HC_ACTION && wp == PM_REMOVE && lp && g_gameHwnd) {
 		auto *msg = reinterpret_cast<MSG *>(lp);
-		if ((msg->hwnd == g_gameHwnd || IsChild(g_gameHwnd, msg->hwnd)) &&
-		    FilterQueuedInputMessage(msg->hwnd, msg->message, msg->wParam, msg->lParam)) {
-			msg->message = WM_NULL;
+		if (msg->hwnd == g_gameHwnd || IsChild(g_gameHwnd, msg->hwnd)) {
+			// Swallow WM_SYSCHAR/WM_SYSDEADCHAR above all GWLP_WNDPROC subclasses (SAMPFUNCS/samp) so Alt+WASD never triggers MessageBeep.
+			if (msg->message == WM_SYSCHAR || msg->message == WM_SYSDEADCHAR ||
+			    FilterQueuedInputMessage(msg->hwnd, msg->message, msg->wParam, msg->lParam)) {
+				msg->message = WM_NULL;
+			}
 		}
 	}
 	return CallNextHookEx(g_getMsgHook, code, wp, lp);

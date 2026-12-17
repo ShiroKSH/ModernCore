@@ -560,7 +560,7 @@ Im3DVsOut VsRetainedIm3D(Im3DVsIn inp)
 			if (abs(u) > 1e-4f) {
 				float4 q = normalize(lerp(float4(0, 0, 0, 1), normalize(float4(0, 0, m.backQuat.z, m.backQuat.w + 1e-6f)), u));
 				float3 pivRel = m.pivot.xyz - camPosDn.xyz, rel = posRel - pivRel, t = 2.0f * cross(q.xyz, rel);
-				posRel = pivRel + rel + q.w * t + cross(q.xyz, t) + m.negDeltaPos.xyz * u;
+				posRel = pivRel + rel + q.w * t + cross(q.xyz, t) + float3(m.negDeltaPos.xy * u, max(0.0f, m.negDeltaPos.z * u));
 			}
 		} else ApplySubTickMotionRel(inp.motionId, posRel, dummyN, false);
 	}
@@ -573,7 +573,7 @@ Im3DVsOut VsRetainedIm3D(Im3DVsIn inp)
 	float4 clip = mul(float4(posRel, 1.0f), mViewProj);
 	if ((d.flags & 320u) == 320u && clip.w > 0.0f) { float nc = (float)((d.flags >> 16u) & 0xFFu) * 0.02f, cd = length(corCtr); if (nc > 0.0f && cd > 0.1f) { float4 cp = mul(float4(corCtr * (max(0.05f, cd - nc) / cd), 1.0f), mViewProj); if (cp.w > 0.0f) clip.z = (cp.z / cp.w) * clip.w; } }
 	if ((d.flags & 64u) == 0u) { float zb = asfloat(inp.zBiasBits); if (zb > 0.0f) { clip.z += zb * clip.w; if (clip.w > 0.0f) clip.z = min(clip.w, clip.z); } }
-	if ((d.flags & 128u) != 0u && clip.w > 0.0f) clip.z = min(clip.w, clip.z * 1.002f);
+	if ((d.flags & 128u) != 0u && clip.w > 0.0f) clip.z = min(clip.w, clip.z * 1.006f);
 	o.pos   = clip;
 	o.color = inp.color;
 	o.uv    = inp.uv;

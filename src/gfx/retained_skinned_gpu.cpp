@@ -176,6 +176,16 @@ bool RetainedGpuRenderer::InitSkinnedAndIm3DResources()
 	sc.MaxLOD         = D3D11_FLOAT32_MAX;
 	m_dev->CreateSamplerState(&sc, &m_smpClamp);
 
+	// Biased rasterizer states for Z-tested non-Z-writing Im3D overlays (car/static shadows on sloped roads in Reversed-Z).
+	D3D11_RASTERIZER_DESC rsb{};
+	rsb.FillMode = D3D11_FILL_SOLID; rsb.CullMode = D3D11_CULL_BACK; rsb.DepthClipEnable = TRUE; rsb.MultisampleEnable = TRUE;
+	rsb.DepthBias = 64; rsb.SlopeScaledDepthBias = 1.5f;
+	m_dev->CreateRasterizerState(&rsb, &m_rsIm3dBiasCcw);
+	D3D11_RASTERIZER_DESC rsbCw = rsb; rsbCw.FrontCounterClockwise = TRUE;
+	m_dev->CreateRasterizerState(&rsbCw, &m_rsIm3dBiasCw);
+	D3D11_RASTERIZER_DESC rsbNone = rsb; rsbNone.CullMode = D3D11_CULL_NONE;
+	m_dev->CreateRasterizerState(&rsbNone, &m_rsIm3dBiasNone);
+
 	if (!m_useDefaultSrvRing) {
 		D3D11_BUFFER_DESC stg{ kMegaStageBytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
 		m_dev->CreateBuffer(&stg, nullptr, &m_megaStageBuf);
@@ -189,6 +199,7 @@ bool RetainedGpuRenderer::InitSkinnedAndIm3DResources()
 void RetainedGpuRenderer::ShutdownSkinnedAndIm3DResources()
 {
 	auto rel = [](auto *&p) { if (p) { p->Release(); p = nullptr; } };
+	rel(m_rsIm3dBiasNone); rel(m_rsIm3dBiasCw); rel(m_rsIm3dBiasCcw);
 	rel(m_smpClamp); rel(m_dsAlwaysWrite); rel(m_dsOff); rel(m_bsNoColor); rel(m_bsAddOne); rel(m_bsAdditive);
 	for (uint32_t s = 0; s < kRingCount; ++s) {
 		rel(m_im3dIb[s]);
@@ -758,7 +769,10 @@ void RetainedGpuRenderer::ExecuteIm3DBatch(const RetainedFrameEnv &env, const Wo
 			ds = d.zWrite ? m_dsAlwaysWrite : m_dsOff;
 		else
 			ds = d.zWrite ? m_dsWrite : m_dsReadOnly;
-		ID3D11RasterizerState *rs = (d.cullMode == 1u) ? m_rsCullNone : ((d.cullMode == 2u) ? m_rsCullCw : m_rsCullCcw);
+		const bool useShadowBias = (d.zEnable != 0u && d.zWrite == 0u && d.zFunc != D3DCMP_ALWAYS && (d.flags & 64u) == 0u);
+		ID3D11RasterizerState *rs = useShadowBias
+			? ((d.cullMode == 1u) ? m_rsIm3dBiasNone : ((d.cullMode == 2u) ? m_rsIm3dBiasCw : m_rsIm3dBiasCcw))
+			: ((d.cullMode == 1u) ? m_rsCullNone     : ((d.cullMode == 2u) ? m_rsCullCw     : m_rsCullCcw));
 		ID3D11ShaderResourceView *effSrv = (d.flags & 1u) ? d.srv : nullptr;
 		const float effAlphaRef = (d.flags & 8u) ? d.alphaRef : 0.0f;
 

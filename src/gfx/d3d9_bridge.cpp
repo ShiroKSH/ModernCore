@@ -431,9 +431,9 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 		if (!keepDxgiFse) {
 			auto *ss = reinterpret_cast<STYLESTRUCT *>(lParam);
 			// GTA:SA's osw.cpp overwrites GWL_STYLE to raw WS_POPUP after CreateDevice; keep
-			// WS_MINIMIZEBOX|WS_SYSMENU so Win+D/Alt+Tab/taskbar minimize always work, and drop TOPMOST.
+			// WS_MINIMIZEBOX (without WS_SYSMENU, which triggers DefWindowProc Alt+key beep) and drop TOPMOST.
 			if (wParam == static_cast<WPARAM>(GWL_STYLE) && (ss->styleNew & WS_POPUP) != 0)
-				ss->styleNew |= WS_MINIMIZEBOX | WS_SYSMENU;
+				ss->styleNew = (ss->styleNew & ~WS_SYSMENU) | WS_MINIMIZEBOX;
 			else if (wParam == static_cast<WPARAM>(GWL_EXSTYLE))
 				ss->styleNew = (ss->styleNew & ~(WS_EX_TOPMOST | WS_EX_TOOLWINDOW)) | WS_EX_APPWINDOW;
 		}
@@ -459,7 +459,7 @@ LRESULT CALLBACK hkGameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 	}
 
 	if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0u) == SC_KEYMENU) return 0; // Block Alt/F10 modal menu loop.
-	if (msg == WM_MENUCHAR) return MAKELRESULT(0, MNC_CLOSE); if (msg == WM_SYSCHAR) return 0;
+	if (msg == WM_MENUCHAR) return MAKELRESULT(0, MNC_CLOSE); if (msg == WM_SYSCHAR || msg == WM_SYSDEADCHAR) return 0;
 
 	if (g_wndProcFilter && g_wndProcFilter(hwnd, msg, wParam, lParam))
 		return (msg == WM_SETCURSOR) ? TRUE : 0;

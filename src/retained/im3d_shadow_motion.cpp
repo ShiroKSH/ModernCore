@@ -109,12 +109,46 @@ void RecordRenderedVehicleMotion(const void *veh, uint32_t motionId)
 	g_vehPos[g_vehPosCount++] = { x, y, z, motionId };
 }
 
+const uint8_t *ResolveShadowsStoredArraySeh()
+{
+	static const uint8_t *s_cached = nullptr;
+	if (s_cached) return s_cached;
+	uintptr_t resolved = gta::kShadowsStoredArray;
+	__try {
+		// Probe CShadows::RenderStoredShadows (0x0070A9EE: `mov eax, asShadowsStored+0x32`; 0x0070AA10: `mov al, [ebp+asShadowsStored+0x32]`)
+		// and StoreShadowToBeRendered (0x007073B0: `add eax, asShadowsStored`) for OLA/FLA-relocated shadow arrays.
+		const auto *pMov = reinterpret_cast<const uint8_t *>(0x0070A9EEu);
+		const auto *pLd  = reinterpret_cast<const uint8_t *>(0x0070AA10u);
+		const auto *pAdd = reinterpret_cast<const uint8_t *>(0x007073B0u);
+		uintptr_t candA = 0u, candB = 0u, candC = 0u;
+		if (pMov[0] == 0xB8u) {
+			uint32_t v = 0u; memcpy(&v, pMov + 1, 4);
+			if (v > 0x10032u) candA = static_cast<uintptr_t>(v - 0x32u);
+		}
+		if (pLd[0] == 0x8Au && pLd[1] == 0x85u) {
+			uint32_t v = 0u; memcpy(&v, pLd + 2, 4);
+			if (v > 0x10032u) candB = static_cast<uintptr_t>(v - 0x32u);
+		}
+		if (pAdd[0] == 0x05u) {
+			uint32_t v = 0u; memcpy(&v, pAdd + 1, 4);
+			if (v > 0x10000u) candC = static_cast<uintptr_t>(v);
+		}
+		if (candA != 0u && (candA == candB || candA == candC)) resolved = candA;
+		else if (candB != 0u && candB == candC)               resolved = candB;
+		else if (candA != 0u && candA != gta::kShadowsStoredArray) resolved = candA;
+	} __except (EXCEPTION_EXECUTE_HANDLER) {
+		resolved = gta::kShadowsStoredArray;
+	}
+	s_cached = reinterpret_cast<const uint8_t *>(resolved);
+	return s_cached;
+}
+
 void BuildStoredShadowMotionBoxes(const uint32_t *slotMotionIds, uint32_t slotCap)
 {
 	g_boxCount = 0u;
 	if (!IsSubTickInterpActive()) return;
 	const uint16_t cnt = *reinterpret_cast<const uint16_t *>(gta::kShadowsStoredCount);
-	const auto *arr = reinterpret_cast<const uint8_t *>(gta::kShadowsStoredArray);
+	const uint8_t *arr = ResolveShadowsStoredArraySeh();
 	for (uint16_t i = 0; i < cnt && i < kMaxShadowBoxes; ++i) {
 		const uint8_t *s = arr + static_cast<size_t>(i) * 0x34u;
 		const float cx = *reinterpret_cast<const float *>(s + 0x00u);
@@ -236,6 +270,14 @@ void ApplyStoredShadowMotionToMesh(mc::gfx::WorldIm3DVertex *verts, uint32_t num
 		if (s_parent[v] == v && s_compMid[v] == 0u && s_cnt[v] > 0u) {
 			const float inv = 1.0f / static_cast<float>(s_cnt[v]);
 			s_compMid[v] = MatchBoxByObb(s_sumX[v] * inv, s_sumY[v] * inv);
+		}
+	}
+	// If a large unclipped road triangle's centroid fell outside the vehicle OBB, test individual component vertices.
+	for (uint32_t v = 0; v < numVerts; ++v) {
+		const uint16_t root = findRoot(static_cast<uint16_t>(v));
+		if (s_compMid[root] == 0u) {
+			const uint32_t mid = MatchBoxByObb(verts[v].posW[0], verts[v].posW[1]);
+			if (mid != 0u) s_compMid[root] = mid;
 		}
 	}
 

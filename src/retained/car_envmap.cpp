@@ -387,11 +387,35 @@ bool FillMatFxMaterialRetained(mc::gfx::ProxyD3D11Device9 *dev, const rw::RpMate
 
 namespace {
 
-bool IsExternalCarHookTarget(uintptr_t target, uintptr_t selfBase, uintptr_t selfEnd, char (&modBuf)[64], uintptr_t &modOff)
+bool IsGtaMainImageAddr(uintptr_t addr)
+{
+	static uintptr_t s_exeBase = 0u, s_exeEnd = 0u;
+	if (s_exeBase == 0u) {
+		HMODULE hExe = GetModuleHandleA(nullptr);
+		s_exeBase = reinterpret_cast<uintptr_t>(hExe);
+		s_exeEnd  = s_exeBase + 0x01000000u;
+		if (hExe) {
+			const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(hExe);
+			if (dos->e_magic == IMAGE_DOS_SIGNATURE) {
+				const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(reinterpret_cast<const uint8_t *>(hExe) + dos->e_lfanew);
+				if (nt->Signature == IMAGE_NT_SIGNATURE)
+					s_exeEnd = s_exeBase + nt->OptionalHeader.SizeOfImage;
+			}
+		}
+	}
+	return addr >= s_exeBase && addr < s_exeEnd;
+}
+
+bool IsExternalCarHookTarget(uintptr_t target, uintptr_t selfBase, uintptr_t selfEnd, char (&modBuf)[64], uintptr_t &modOff, bool *outWhitelisted = nullptr)
 {
 	modBuf[0] = '\0'; modOff = 0u;
-	if (target < 0x10000u || (target >= 0x00401000u && target < 0x00857000u)) return false;
-	if (target >= selfBase && target < selfEnd) return false;
+	if (outWhitelisted) *outWhitelisted = false;
+	if (target < 0x10000u || (target >= 0x00401000u && target < 0x00857000u)) {
+		if (outWhitelisted && target >= 0x00401000u && target < 0x00857000u) *outWhitelisted = true;
+		return false;
+	}
+	if (IsGtaMainImageAddr(target)) return false;
+	if (target >= selfBase && target < selfEnd) { if (outWhitelisted) *outWhitelisted = true; return false; }
 	MEMORY_BASIC_INFORMATION mbi{};
 	if (!VirtualQuery(reinterpret_cast<const void *>(target), &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
 	const DWORD p = mbi.Protect & 0xFFu;
@@ -403,9 +427,12 @@ bool IsExternalCarHookTarget(uintptr_t target, uintptr_t selfBase, uintptr_t sel
 		if (GetModuleFileNameA(hm, path, MAX_PATH) > 0u) {
 			const char *base = path;
 			for (const char *c = path; *c; ++c) if (*c == '\\' || *c == '/') base = c + 1;
-			if (_stricmp(base, "d3d9.dll") == 0 || _stricmp(base, "SilentPatchSA.asi") == 0 ||
-			    _stricmp(base, "samp.dll") == 0 || _stricmp(base, "crashes.asi") == 0 ||
-			    _stricmp(base, "SAMPGraphicRestore.asi") == 0) return false;
+			if (_stricmp(base, "gta_sa.exe") == 0 || _stricmp(base, "d3d9.dll") == 0 ||
+			    _stricmp(base, "SilentPatchSA.asi") == 0 || _stricmp(base, "samp.dll") == 0 ||
+			    _stricmp(base, "crashes.asi") == 0 || _stricmp(base, "SAMPGraphicRestore.asi") == 0) {
+				if (outWhitelisted) *outWhitelisted = true;
+				return false;
+			}
 			strncpy_s(modBuf, base, _TRUNCATE);
 			modOff = target - reinterpret_cast<uintptr_t>(hm);
 			return true;
@@ -468,6 +495,7 @@ ExtCarHookKind ProbeExternalCarPipeSeh(uintptr_t expectedCarCbTarget, uintptr_t 
 			}
 		}
 		// 3) Mid-function patches inside CustomPipeRenderCB body (0x005D9909..0x005DA038).
+		// Skip the 4-byte rel32 operand of valid calls/jmps so operand bytes (0xE8/0xE9) are never misread as hooks.
 		const auto *body = reinterpret_cast<const uint8_t *>(gta::kCarEnvMapRenderCB);
 		for (uintptr_t off = 9u; off + 5u <= 0x740u; ++off) {
 			const uint8_t op = body[off];
@@ -475,9 +503,11 @@ ExtCarHookKind ProbeExternalCarPipeSeh(uintptr_t expectedCarCbTarget, uintptr_t 
 			int32_t rel = 0; memcpy(&rel, body + off + 1u, 4);
 			const uintptr_t site = gta::kCarEnvMapRenderCB + off;
 			const uintptr_t dst  = static_cast<uintptr_t>(static_cast<intptr_t>(site + 5u) + rel);
-			if (IsExternalCarHookTarget(dst, selfBase, selfEnd, modBuf, modOff)) {
+			bool whitelisted = false;
+			if (IsExternalCarHookTarget(dst, selfBase, selfEnd, modBuf, modOff, &whitelisted)) {
 				outSite = site; return ExtCarHookKind::DirectCarPipe;
 			}
+			if (whitelisted) off += 4u;
 		}
 		// 4) Generic RW D3D9 material/texture/draw helpers and D3D9 device vtable slots.
 		static constexpr uintptr_t kGenericRwFns[] = { 0x007FDE70u, 0x007FE0A0u, 0x007FA1C0u };

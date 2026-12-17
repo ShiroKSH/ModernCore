@@ -58,7 +58,8 @@ std::vector<mc::gfx::Im3DDrawSubmit>  g_draws;
 // Sub-tick motion tracking for moving vehicle headlight beams, road light reflections, shadows & coronas.
 uint32_t g_activeIm3DMotionId    = 0;
 bool     g_inRenderStoredShadows = false;
-uint32_t g_shadowSlotMotion[64]  = {};
+constexpr uint32_t kShadowSlotMotionCap = 256u;
+uint32_t g_shadowSlotMotion[kShadowSlotMotionCap] = {};
 
 using VehHeadBeamFn      = void(__fastcall *)(void *veh, void *edx, int dummy, void *mat, uint8_t isRight);
 using VehHeadReflSglFn   = void(__fastcall *)(void *veh, void *edx, void *mat);
@@ -150,7 +151,7 @@ void __fastcall hkVehDoHeadLightReflSingle(void *veh, void *edx, void *mat)
 		const uint16_t after = *reinterpret_cast<const uint16_t *>(gta::kShadowsStoredCount);
 		if (after > before) {
 			const uint32_t mid = MotionTracker::Instance().TrackEntity(veh, g_dev->CurrentFrameId());
-			for (uint16_t i = before; i < after && i < 64u; ++i)
+			for (uint16_t i = before; i < after && i < kShadowSlotMotionCap; ++i)
 				g_shadowSlotMotion[i] = mid;
 		}
 	}
@@ -164,7 +165,7 @@ void __fastcall hkVehDoHeadLightReflTwin(void *veh, void *edx, void *mat, uint32
 		const uint16_t after = *reinterpret_cast<const uint16_t *>(gta::kShadowsStoredCount);
 		if (after > before) {
 			const uint32_t mid = MotionTracker::Instance().TrackEntity(veh, g_dev->CurrentFrameId());
-			for (uint16_t i = before; i < after && i < 64u; ++i)
+			for (uint16_t i = before; i < after && i < kShadowSlotMotionCap; ++i)
 				g_shadowSlotMotion[i] = mid;
 		}
 	}
@@ -178,7 +179,7 @@ void __cdecl hkStoreShadowForVehicle(void *veh, int vehType)
 		const uint16_t after = *reinterpret_cast<const uint16_t *>(gta::kShadowsStoredCount);
 		if (after > before) {
 			const uint32_t mid = MotionTracker::Instance().TrackEntity(veh, g_dev->CurrentFrameId());
-			for (uint16_t i = before; i < after && i < 64u; ++i)
+			for (uint16_t i = before; i < after && i < kShadowSlotMotionCap; ++i)
 				g_shadowSlotMotion[i] = mid;
 		}
 	}
@@ -186,7 +187,7 @@ void __cdecl hkStoreShadowForVehicle(void *veh, int vehType)
 
 void __cdecl hkRenderStoredShadows()
 {
-	BuildStoredShadowMotionBoxes(g_shadowSlotMotion, 64u);
+	BuildStoredShadowMotionBoxes(g_shadowSlotMotion, kShadowSlotMotionCap);
 	g_inRenderStoredShadows = true;
 	g_origRenderStoredShd();
 	g_inRenderStoredShadows = false;

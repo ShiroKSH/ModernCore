@@ -718,6 +718,9 @@ private:
 	ID3D11RasterizerState      *m_rsCullCcw    = nullptr;
 	ID3D11RasterizerState      *m_rsCullCw     = nullptr;
 	ID3D11RasterizerState      *m_rsCullNone   = nullptr;
+	ID3D11RasterizerState      *m_rsIm3dBiasCcw  = nullptr;
+	ID3D11RasterizerState      *m_rsIm3dBiasCw   = nullptr;
+	ID3D11RasterizerState      *m_rsIm3dBiasNone = nullptr;
 
 	struct GroupKey {
 		uint32_t  indexStart;

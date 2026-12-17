@@ -363,8 +363,8 @@ void ProxyD3D11Device9::ApplyWindowModeForPP(const D3DPRESENT_PARAMETERS &pp)
 	LONG style   = GetWindowLongA(m_hwnd, GWL_STYLE);
 	LONG exStyle = GetWindowLongA(m_hwnd, GWL_EXSTYLE);
 	if (borderless) {
-		style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX);
-		style |= WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_VISIBLE;
+		style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_SYSMENU);
+		style |= WS_POPUP | WS_MINIMIZEBOX | WS_VISIBLE;
 		exStyle = (exStyle & ~(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE)) | WS_EX_APPWINDOW;
 		SetWindowLongA(m_hwnd, GWL_STYLE, style);
 		SetWindowLongA(m_hwnd, GWL_EXSTYLE, exStyle);
